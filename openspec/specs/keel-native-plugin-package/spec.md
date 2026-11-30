@@ -405,3 +405,22 @@ The plugin MUST ship the skills `align-expectations`, `debug-failure`, `review-c
 #### Scenario: The retired export says so
 - **WHEN** `keel docx setup` or `keel docx convert a.md` runs
 - **THEN** it prints that `keel docx` was retired and exits nonzero, and installs or converts nothing
+
+### Requirement: Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex
+Keel MUST package `plugins/keel/plugin.json` and `plugins/keel/hooks.json` directly at the plugin root for Google Antigravity (AGY) without altering `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, or `hooks/hooks.json`, and MUST keep `plugins/keel/plugin.json` aligned with the package version.
+
+#### Scenario: AGY root manifest and hooks are valid and version-aligned
+- **WHEN** the plugin source is validated by Keel's baseline and version-alignment checks
+- **THEN** `plugins/keel/plugin.json` declares name `keel` and the exact `package.json` version
+- **AND THEN** `plugins/keel/hooks.json` declares a named hook with flat `SessionStart` handler and grouped `PreToolUse` matcher `edit_file|write_file|run_command` using relative script paths under `./scripts/`
+- **AND THEN** `scripts/bump_version.js` updates `plugins/keel/plugin.json` alongside the Claude and Codex plugin manifests
+
+#### Scenario: AGY SessionStart hook projects context in AGY envelope format
+- **WHEN** `plugins/keel/scripts/session-start.js` runs for an AGY session (`--host agy` or AGY camelCase stdin containing `conversationId` / `hookEventName: "SessionStart"`)
+- **THEN** it invokes the shared Keel context projection without writing project state and emits `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}`
+- **AND THEN** version comparison reads `plugins/keel/plugin.json` on AGY while Claude and Codex sessions continue emitting `hookSpecificOutput` and reading their own manifests unchanged
+
+#### Scenario: Global update gives a read-only notice for AGY without accepting --target
+- **WHEN** `keel --update` runs on a machine whose AGY configuration mounts a Keel plugin
+- **THEN** `keel --update` continues rejecting `--target`
+- **AND THEN** it reports a read-only AGY plugin notice without mutating `~/.gemini/config/`

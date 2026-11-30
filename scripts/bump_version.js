@@ -179,6 +179,9 @@ function main() {
 
   bumpPackageFiles(newVersion);
   bumpClaudeMarketplace(newVersion);
+  replaceInFile("plugins/keel/plugin.json", [
+    [`"version": "${oldVersion}"`, `"version": "${newVersion}"`],
+  ]);
   replaceInFile("plugins/keel/.claude-plugin/plugin.json", [
     [`"version": "${oldVersion}"`, `"version": "${newVersion}"`],
   ]);

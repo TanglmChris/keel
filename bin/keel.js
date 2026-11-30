@@ -50,7 +50,7 @@ const INSTALL_SCRIPT = path.join(PACKAGE_ROOT, "scripts", "install_to_repo.py");
 const DEFAULT_UPDATE_SOURCE = "@christang/keel";
 // `dsh` is a host, not a surface of its own: DSH reads the files the Codex target
 // writes, so parseArgs turns it into target `codex` and remembers the host (#504).
-const VALID_TARGETS = new Set(["claude", "codex", "opencode", "dsh", "both"]);
+const VALID_TARGETS = new Set(["claude", "codex", "opencode", "dsh", "agy", "both"]);
 const KEEL_SKILLS = [
   "align-expectations",
   "debug-failure",
@@ -88,8 +88,8 @@ const HELP = `keel ${PACKAGE_JSON.version}
 
 Usage:
   keel context [repo] [--change name] [--task id] [--json] [--clear-handoff]
-  keel capabilities [repo] [--target claude|codex|opencode|dsh] [--json]
-  keel project --target claude|codex|opencode|dsh --event startup|resume|compaction|worktree [--expected-owner owner] [--change name] [--task id] [--json]
+  keel capabilities [repo] [--target claude|codex|opencode|dsh|agy] [--json]
+  keel project --target claude|codex|opencode|dsh|agy --event startup|resume|compaction|worktree [--expected-owner owner] [--change name] [--task id] [--json]
   keel gate task-start|task-complete [repo] [--change name] [--task id] [--base git-ref] [--no-guard] [--record] [--keep-evidence M1,M3] [--json]
   keel gate change-close [repo] [--change name] --action sync|archive [--base git-ref] [--json]
   keel guard start|status|clear [repo] [--change name] [--task id] [--force] [--json]
@@ -118,19 +118,19 @@ Usage:
   keel codex migration-status --plan <json-file> [--json]
   keel tick [--repo <path>] [--json]                   (one model-free step for a host scheduler; keel tick task prints the job)
   keel openspec [args...]
-  keel --init [repo] [--target claude|codex|opencode|dsh] [--dry-run] [--force-template-update]
-  keel --install [repo] [--target claude|codex|opencode|dsh] [--dry-run] [--force-template-update] [--with-git-hooks]
-  keel --clear [repo] [--target claude|codex|opencode|dsh] [--dry-run]
-  keel --uninstall [repo] [--target claude|codex|opencode|dsh] [--dry-run]
+  keel --init [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update]
+  keel --install [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update] [--with-git-hooks]
+  keel --clear [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run]
+  keel --uninstall [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run]
   keel --update [--dry-run] [--source npm-package-or-git-spec] [--adopt]
-  keel --check [repo] [--target claude|codex|opencode|dsh]
-  keel --doctor [repo] [--target claude|codex|opencode|dsh]
+  keel --check [repo] [--target claude|codex|opencode|dsh|agy]
+  keel --doctor [repo] [--target claude|codex|opencode|dsh|agy]
   keel --version
   keel --help
 
 Defaults:
   repo defaults to the current working directory.
-  target defaults to claude. dsh is DSH (DeepSeek Harness), which reads the files the codex target writes.
+  target defaults to claude. dsh is DSH (DeepSeek Harness) and agy is Google Antigravity (AGY); both share Codex's repository surface (AGENTS.md and .agents/skills).
   --update refreshes the global keel CLI and the Claude and Codex plugins it
   finds installed, not project protocol files.
   update source defaults to ${DEFAULT_UPDATE_SOURCE}.
@@ -382,7 +382,7 @@ function parseArgs(argv) {
     if (arg === "--target") {
       index += 1;
       if (index >= argv.length) {
-        fail("--target requires claude, codex, opencode, or dsh");
+        fail("--target requires claude, codex, opencode, dsh, or agy");
       }
       parsed.target = argv[index];
       continue;
@@ -475,7 +475,7 @@ function parseArgs(argv) {
     fail(`invalid target: ${parsed.target}`);
   }
   parsed.host = parsed.target;
-  if (parsed.target === "dsh") {
+  if (parsed.target === "dsh" || parsed.target === "agy") {
     parsed.target = "codex";
   }
   if (
@@ -1421,11 +1421,94 @@ function updateGlobalCli(options, npm, source) {
   }
 }
 
+function agyConfigDir() {
+  const configured = (process.env.KEEL_AGY_CONFIG_DIR || "").trim();
+  return path.resolve(configured || path.join(os.homedir(), ".gemini", "config"));
+}
+
+function expandHome(value) {
+  if (typeof value !== "string") return "";
+  if (value === "~") return os.homedir();
+  if (value.startsWith("~/")) return path.join(os.homedir(), value.slice(2));
+  return value;
+}
+
+function inspectAgyPlugins(repo) {
+  const configDir = agyConfigDir();
+  const globalPluginsJson = path.join(configDir, "plugins.json");
+  const globalPluginsDir = path.join(configDir, "plugins", "keel", "plugin.json");
+  const globalConfigJson = path.join(configDir, "config.json");
+  const sources = [];
+  let disabled = false;
+
+  if (fs.existsSync(globalPluginsJson)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(globalPluginsJson, "utf8"));
+      const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+      for (const entry of entries) {
+        const rawPath = entry && typeof entry.path === "string" ? entry.path : "";
+        if (!rawPath) continue;
+        const resolved = path.resolve(expandHome(rawPath));
+        const hasKeel =
+          fs.existsSync(path.join(resolved, "keel", "plugin.json"))
+          || (path.basename(resolved) === "keel" && fs.existsSync(path.join(resolved, "plugin.json")));
+        if (hasKeel) {
+          sources.push(`${globalPluginsJson} -> ${rawPath}`);
+        }
+      }
+    } catch {
+      sources.push(`${globalPluginsJson} (unreadable)`);
+    }
+  }
+  if (fs.existsSync(globalPluginsDir)) {
+    sources.push(globalPluginsDir);
+  }
+  if (repo) {
+    const wsPluginsDir = path.join(repo, ".agents", "plugins", "keel", "plugin.json");
+    const wsPluginsJson = path.join(repo, ".agents", "plugins.json");
+    if (fs.existsSync(wsPluginsDir)) {
+      sources.push(".agents/plugins/keel/plugin.json");
+    }
+    if (fs.existsSync(wsPluginsJson)) {
+      sources.push(".agents/plugins.json");
+    }
+  }
+  if (fs.existsSync(globalConfigJson)) {
+    try {
+      const cfg = JSON.parse(fs.readFileSync(globalConfigJson, "utf8"));
+      if (cfg && cfg.plugins && cfg.plugins.keel && cfg.plugins.keel.enabled === false) {
+        disabled = true;
+      }
+    } catch {
+      // Ignore unreadable config.json for disabled probe.
+    }
+  }
+  return { configDir, globalPluginsJson, sources, disabled };
+}
+
+function noticeAgyPlugin(options) {
+  const info = inspectAgyPlugins(null);
+  if (info.sources.length === 0) return true;
+  if (options.dryRun) {
+    process.stdout.write(
+      `keel: would report read-only AGY plugin notice for ${info.sources.join(", ")} (leaves ${info.configDir} untouched)\n`
+    );
+    return true;
+  }
+  updateLine(
+    "agy plugin",
+    "manual",
+    `configured via ${info.sources.join(", ")}${info.disabled ? " (disabled in config.json)" : ""}; `
+      + "keel --update does not modify AGY config — update your Keel plugin checkout or reinstall via `agy plugin` and start a new AGY session"
+  );
+  return true;
+}
+
 function runGlobalUpdate(options) {
   if (options.repo !== null) {
     fail("--update refreshes the global keel CLI and does not accept a repo path");
   }
-  if (options.target !== "claude") {
+  if (options.target !== "claude" || (options.host && options.host !== "claude")) {
     fail("--update refreshes the global keel CLI and does not accept --target");
   }
   if (options.forceTemplateUpdate) {
@@ -1443,6 +1526,7 @@ function runGlobalUpdate(options) {
     updateClaudePlugin(options, npm),
     adoptClaudeSessions(options),
     updateCodexPlugin(options),
+    noticeAgyPlugin(options),
   ];
   return results.every(Boolean) ? 0 : 1;
 }
@@ -1568,7 +1652,8 @@ function runPython(script, args) {
 
 function installerArgs(options, extra = []) {
   const repo = path.resolve(options.repo || process.cwd());
-  const args = [repo, "--target", options.target, ...extra];
+  const installTarget = options.host === "agy" ? "agy" : options.target;
+  const args = [repo, "--target", installTarget, ...extra];
   if (options.dryRun) {
     args.push("--dry-run");
   }
@@ -2248,6 +2333,45 @@ function printDshSurface() {
   );
 }
 
+function printAgySurface(repo) {
+  const probe = spawnSync("agy", ["--version"], { encoding: "utf8", timeout: 5000 });
+  const version = probe.error || probe.status !== 0
+    ? null
+    : String(probe.stdout || "").trim().split("\n")[0];
+  if (version) {
+    printDoctorLine("AGY CLI", "ok", version);
+  } else if (probe.error && probe.error.code !== "ENOENT") {
+    printDoctorLine("AGY CLI", "unreadable", `agy --version did not answer (${probe.error.code || "error"})`);
+  } else {
+    printDoctorLine("AGY CLI", "not found", "no agy on PATH; the repository surface does not need it");
+  }
+  const info = inspectAgyPlugins(repo);
+  if (info.sources.length === 0) {
+    printDoctorLine(
+      "AGY plugin config",
+      "not found",
+      `no Keel plugin entry found in ${info.globalPluginsJson}, ${path.join(info.configDir, "plugins")}, or .agents/plugins`
+    );
+  } else if (info.disabled) {
+    printDoctorLine(
+      "AGY plugin config",
+      "warning",
+      `found at ${info.sources.join(", ")}, but disabled in ${path.join(info.configDir, "config.json")} (plugins.keel.enabled=false)`
+    );
+  } else {
+    printDoctorLine(
+      "AGY plugin config",
+      "ok",
+      `found at ${info.sources.join(", ")}; runtime activation, trust, and hook blocking stay manual/advisory until verified in an AGY session`
+    );
+  }
+  printDoctorLine(
+    "AGY surface",
+    "ok",
+    "shared with Codex and DSH: AGENTS.md and .agents/skills, which AGY reads"
+  );
+}
+
 function printTargetSurface(repo, target, host = target) {
   process.stdout.write("\nTarget surface:\n");
 
@@ -2286,12 +2410,14 @@ function printTargetSurface(repo, target, host = target) {
         + "compatibility-only outside v4 support"
     );
   } else {
-    const manifestRelative = path.join(
-      "plugins",
-      "keel",
-      target === "codex" ? ".codex-plugin" : ".claude-plugin",
-      "plugin.json"
-    );
+    const manifestRelative = host === "agy"
+      ? path.join("plugins", "keel", "plugin.json")
+      : path.join(
+        "plugins",
+        "keel",
+        target === "codex" ? ".codex-plugin" : ".claude-plugin",
+        "plugin.json"
+      );
     const manifestPath = path.join(repo, manifestRelative);
     let sourceStatus = "missing";
     let sourceDetail = `plugin source absent at ${manifestRelative}`;
@@ -2327,9 +2453,11 @@ function printTargetSurface(repo, target, host = target) {
       "manual",
       "marketplace install, enablement, hook trust/activation, and behavior "
         + `need runtime evidence; install via ${
-          target === "codex"
-            ? "codex plugin add keel@<marketplace>"
-            : "claude plugin install keel@<marketplace>"
+          host === "agy"
+            ? "~/.gemini/config/plugins.json, .agents/plugins/, or `agy plugin install`"
+            : target === "codex"
+              ? "codex plugin add keel@<marketplace>"
+              : "claude plugin install keel@<marketplace>"
         } and verify in a fresh session`
     );
     if (target === "claude") {
@@ -2535,6 +2663,7 @@ function runDoctor(options) {
 
   printTargetSurface(repo, options.target, options.host || options.target);
   if (options.host === "dsh") printDshSurface();
+  if (options.host === "agy") printAgySurface(repo);
   printAdditionalOverlayHealth(repo, options.target);
   printLensSurface(repo, options.target);
   const authorizationOk = printStandingAuthorizationSurface(repo);
@@ -3189,7 +3318,10 @@ function runAction(options) {
     const repo = path.resolve(options.repo || process.cwd());
     let result;
     try {
-      result = runGate(repo, options.gateStage, options);
+      result = runGate(repo, options.gateStage, {
+        ...options,
+        target: options.host || options.target,
+      });
     } catch (error) {
       if (error instanceof GateInputError) {
         process.stderr.write(`keel: gate input error: ${error.message}\n`);
@@ -3335,6 +3467,13 @@ function runAction(options) {
       process.stdout.write(
         "keel: DSH's files are shared with Codex (AGENTS.md and .agents/skills); "
           + "removing them removes them for Codex too, and Keel cannot tell from "
+          + "the files which host the repository was set up for\n"
+      );
+    }
+    if (options.host === "agy") {
+      process.stdout.write(
+        "keel: AGY's repository files are shared with Codex and DSH (AGENTS.md and .agents/skills); "
+          + "removing them removes them for those hosts too, and Keel cannot tell from "
           + "the files which host the repository was set up for\n"
       );
     }

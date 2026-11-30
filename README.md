@@ -2,11 +2,11 @@
 
 **English** | [中文](README.zh-CN.md)
 
-> Execution and coordination for AI coding agents — Claude Code, Codex, OpenCode, and DSH.
+> Execution and coordination for AI coding agents — Claude Code, Codex, OpenCode, DSH, and AGY.
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen.svg)
-![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH-blue.svg)
+![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH%20%C2%B7%20AGY-blue.svg)
 
 ## What Keel is for
 
@@ -202,8 +202,10 @@ In your project's root, set it up once:
 
 ```bash
 keel --init                 # default target: claude
-keel --init --target codex  # or: opencode, dsh
+keel --init --target codex  # or: opencode, dsh, agy
 ```
+
+`--target agy` (Google Antigravity) shares the `AGENTS.md` and `.agents/skills` repository surface with Codex and DSH, and ships a native AGY plugin manifest (`plugins/keel/plugin.json` and `plugins/keel/hooks.json`) providing `SessionStart` context projection and `PreToolUse` Touch/push guards (`edit_file`, `write_file`, `run_command`). Mount `plugins/` via `~/.gemini/config/plugins.json` or `.agents/plugins/` and run `keel --doctor --target agy` to inspect local AGY plugin configuration.
 
 `--target dsh` (DSH, DeepSeek Harness) writes, checks and removes exactly the files `--target codex` does: DSH reads the repository `AGENTS.md` and `.agents/skills`, so there is no separate DSH copy, and uninstalling one removes them for the other. DSH's factory profiles carry no session-start hook, so every capability is `manual` and the `AGENTS.md` bootstrap ("run `keel context` first") is the entry; `keel --doctor --target dsh` reports whether a `dsh` is on PATH and says so.
 

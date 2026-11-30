@@ -73,12 +73,13 @@ MANAGED_START = _bootstrap_marker()
 CLAUDE_IMPORT_BLOCK = f"{MANAGED_START}\n@AGENTS.md\n{MANAGED_END}\n"
 KEEL_HOOK_NAME = "keel-gate"
 KEEL_HOOK_ROOT = Path(".claude") / "hooks" / KEEL_HOOK_NAME
-SUPPORTED_TARGETS = ("claude", "codex", "opencode")
-AGENT_PROTOCOL_TARGETS = {"codex", "opencode"}
+SUPPORTED_TARGETS = ("claude", "codex", "opencode", "agy")
+AGENT_PROTOCOL_TARGETS = {"codex", "opencode", "agy"}
 TARGET_ADAPTER_PATHS = {
     "claude": Path(".claude") / "keel" / "keel-adapter.js",
     "codex": Path(".agents") / "keel" / "keel-adapter.js",
     "opencode": Path(".opencode") / "keel" / "keel-adapter.js",
+    "agy": Path(".agents") / "keel" / "keel-adapter.js",
 }
 HANDOFF_FIELDS = {"schema", "owner", "action", "reason"}
 HANDOFF_ACTIONS = {
@@ -1445,7 +1446,7 @@ def main() -> int:
     parser.add_argument("repo", help="Target repository path.")
     parser.add_argument(
         "--target",
-        choices=["both", "claude", "codex", "opencode"],
+        choices=["both", "claude", "codex", "opencode", "agy"],
         default="claude",
         help="Protocol target to install. Defaults to claude; both is a legacy alias for claude.",
     )

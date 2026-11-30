@@ -75,11 +75,15 @@ def validate_manifest(errors: list[str]) -> None:
             "plugin release"
         )
 
-    for runtime in (".codex-plugin", ".claude-plugin"):
-        manifest_path = ROOT / "plugins" / "keel" / runtime / "plugin.json"
+    manifest_specs = (
+        ("agy", ROOT / "plugins" / "keel" / "plugin.json"),
+        (".codex-plugin", ROOT / "plugins" / "keel" / ".codex-plugin" / "plugin.json"),
+        (".claude-plugin", ROOT / "plugins" / "keel" / ".claude-plugin" / "plugin.json"),
+    )
+    for runtime, manifest_path in manifest_specs:
         if not manifest_path.is_file():
             errors.append(
-                f"missing native plugin manifest: plugins/keel/{runtime}/plugin.json"
+                f"missing native plugin manifest: {manifest_path.relative_to(ROOT).as_posix()}"
             )
             continue
         try:
@@ -99,6 +103,18 @@ def validate_manifest(errors: list[str]) -> None:
                 f"native plugin manifest {runtime} version {version!r} must equal "
                 f"package version {package_version!r}"
             )
+
+    agy_hooks_path = ROOT / "plugins" / "keel" / "hooks.json"
+    if not agy_hooks_path.is_file():
+        errors.append("missing AGY root hook manifest: plugins/keel/hooks.json")
+    else:
+        try:
+            agy_hooks = json.loads(agy_hooks_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"plugins/keel/hooks.json is not valid JSON: {exc}")
+        else:
+            if not isinstance(agy_hooks, dict) or not isinstance(agy_hooks.get("keel"), dict):
+                errors.append("plugins/keel/hooks.json must declare a named hook 'keel'")
 
     skills_root = ROOT / "plugins" / "keel" / "skills"
     if not skills_root.is_dir():

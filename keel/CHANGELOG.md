@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 5.232.0 - Google Antigravity (AGY) native single-session adapter
+
+- Package AGY native plugin root manifest (`plugins/keel/plugin.json`) and root hooks (`plugins/keel/hooks.json`) alongside `.claude-plugin/` and `.codex-plugin/`, keeping `plugins/keel/plugin.json` version-aligned in `scripts/bump_version.js`, `scripts/validation/baseline.py`, and `scripts/validation/hosts.py`.
+- Adapt `plugins/keel/scripts/session-start.js` (plain `injectSteps` envelope + root `plugin.json` version check) and `plugins/keel/scripts/pretooluse-guard.js` (`edit_file`, `write_file`, `run_command`; empty-stdout pass-through, `deny` on out-of-Touch edits and unauthorized pushes, `force_ask` on `push-protected` branches), and write `keel/guard.json` by default on passing `keel gate task-start --target agy`.
+- Add `--target agy` across `bin/keel.js`, `src/core/capabilities.js`, `src/core/projection.js`, and `scripts/install_to_repo.py` sharing `AGENTS.md` and `.agents/skills/openspec-*`, with honest `manual`/`advisory` capabilities, read-only `~/.gemini/config/` & `.agents/plugins/` checks in `keel --doctor --target agy`, and a read-only AGY notice in `keel --update` without accepting `--target`.
+- Version alignment: the npm package, Claude/Codex/AGY native plugin manifests, protocol docs, and this changelog share Keel 5.232.0; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 5.231.13 - Preserve damaged delivery claims on retry
 
 - Managed receipt queries now distinguish a missing key from an existing unusable claim. Retrying an ambiguous record preserves its registration and starts no additional Codex turn (#574).

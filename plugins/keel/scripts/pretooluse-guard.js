@@ -43,10 +43,28 @@ function readStdin() {
   }
 }
 
+function cliHost(argv = process.argv.slice(2)) {
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--host" && argv[i + 1]) return argv[i + 1].trim().toLowerCase();
+    if (argv[i].startsWith("--host=")) return argv[i].slice("--host=".length).trim().toLowerCase();
+  }
+  return "";
+}
+
+function isAgyEvent(event) {
+  if (cliHost() === "agy") return true;
+  return Boolean(event && typeof event === "object" && event.toolCall && typeof event.toolCall === "object");
+}
+
+let agyMode = cliHost() === "agy";
 let denied = false;
 
 function deny(reason) {
   denied = true;
+  if (agyMode) {
+    process.stdout.write(`${JSON.stringify({ decision: "deny", reason })}\n`);
+    return;
+  }
   process.stdout.write(
     `${JSON.stringify({
       hookSpecificOutput: {
@@ -59,8 +77,13 @@ function deny(reason) {
 }
 
 // Hand the decision to the user for this one call (#280): the host asks, and
-// nothing is stored, so the next call is asked again.
+// nothing is stored, so the next call is asked again. On AGY, `force_ask`
+// ignores any cached Always Allow rule so every protected push asks again.
 function ask(reason) {
+  if (agyMode) {
+    process.stdout.write(`${JSON.stringify({ decision: "force_ask", reason })}\n`);
+    return;
+  }
   process.stdout.write(
     `${JSON.stringify({
       hookSpecificOutput: {
@@ -773,6 +796,7 @@ function main(suppliedEvent = null) {
   } catch {
     event = {};
   }
+  agyMode = isAgyEvent(event);
   const repo =
     typeof event.cwd === "string" && event.cwd ? event.cwd : process.cwd();
 
@@ -782,6 +806,23 @@ function main(suppliedEvent = null) {
   if (!fs.existsSync(path.join(repo, "keel", "guard.json"))) {
     const handed = handOff(__filename, input, 8000);
     if (handed !== null) return handed;
+  }
+
+  // Normalize AGY `toolCall` payloads into the shared Touch and push evaluators.
+  // Pass-through returns 0 with empty stdout so AGY's own permission policy
+  // remains authoritative and is never bypassed by an explicit allow.
+  if (event.toolCall && typeof event.toolCall === "object") {
+    const toolName = event.toolCall.name;
+    const args = event.toolCall.args && typeof event.toolCall.args === "object"
+      ? event.toolCall.args
+      : {};
+    if (toolName === "edit_file" || toolName === "write_file") {
+      event = { ...event, tool_name: "Edit", tool_input: { file_path: args.Path } };
+    } else if (toolName === "run_command") {
+      event = { ...event, tool_name: "Bash", tool_input: { command: args.CommandLine } };
+    } else {
+      return 0;
+    }
   }
 
   if (event.tool_name === "apply_patch") {

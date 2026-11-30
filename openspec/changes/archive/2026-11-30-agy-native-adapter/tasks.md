@@ -1,0 +1,211 @@
+# Tasks
+
+## 1. AGY Native Plugin, Hooks, and CLI Target
+
+- [x] 1.1 Package AGY root plugin manifest and hooks with version validation
+  - Covers:
+    - keel-native-plugin-package / Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex / AGY root manifest and hooks are valid and version-aligned
+    - F3
+    - F5
+  - Touch:
+    - plugins/keel/plugin.json
+    - plugins/keel/hooks.json
+    - scripts/validation/baseline.py
+    - scripts/validation/hosts.py
+    - scripts/bump_version.js
+    - scripts/validation/agy.py
+    - scripts/validation/registry.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-plugin-package`: validates `plugins/keel/plugin.json` (`name: "keel"`, version equals `package.json`), `plugins/keel/hooks.json` (named hook `"keel"`, flat `SessionStart`, grouped `PreToolUse` matcher `edit_file|write_file|run_command`, relative `./scripts/` commands with `--host agy`), and that `scripts/bump_version.js` bumps `plugins/keel/plugin.json` in a scratch copy while `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` remain intact. Fails with: `agy-plugin-package:`
+    - M2 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario version-alignment`, `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:634692a3544a73e7c403a3044715febce126565eed7f235a8c1e3133c2278349 (keel 5.231.13)
+    - M1: pass. `agy-plugin-package scenario passed.` (exit 0). Verified `plugins/keel/plugin.json` (`name: "keel"`, `version: "5.231.13"`), `plugins/keel/hooks.json` (named hook `"keel"`, flat `SessionStart`, grouped `PreToolUse` matcher `edit_file|write_file|run_command`, relative `./scripts/... --host agy`), co-located Claude/Codex manifests intact, and scratch `bump_version.js 99.0.0` updates `plugins/keel/plugin.json`. `agy plugin validate --json plugins/keel` also exited 0 (`manifest: "plugin.json"`, `hooks: 1`, `skills: 4`, 0 errors, 0 warnings on `plugin.json`/`hooks.json`).
+    - M1.red: fail. Before creating manifests, `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-plugin-package` exited 1 with `agy-plugin-package: missing plugins/keel/plugin.json`.
+    - M1.green: pass. Created `plugins/keel/plugin.json` and `plugins/keel/hooks.json` and wired `scripts/bump_version.js`, `scripts/validation/baseline.py`, and `scripts/validation/hosts.py`; `agy-plugin-package` exited 0.
+    - M2: pass. `version-alignment scenario passed.` (exit 0), `assertion-shape-count scenario passed: 74 sites, a bound on a shape and not a count of defects.` (exit 0), and `Keel v4.1.0 baseline validation passed.` (exit 0).
+    - Review:
+      - Status: pass
+      - Acceptance check: `plugins/keel/plugin.json` and `plugins/keel/hooks.json` satisfy the AGY native plugin root layout, version alignment, bump script, baseline checks, and `agy plugin validate` without disturbing Claude/Codex manifests (M1, M2).
+      - Scope check: All modified/created product files (`plugins/keel/plugin.json`, `plugins/keel/hooks.json`, `scripts/bump_version.js`, `scripts/validation/baseline.py`, `scripts/validation/hosts.py`, `scripts/validation/agy.py`, `scripts/validation/registry.py`) are inside Task 1.1 Touch; OpenSpec files live in the change record layer.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.2 Adapt SessionStart, PreToolUse guard, and task-start default guard for AGY
+  - Covers:
+    - keel-native-plugin-package / Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex / AGY SessionStart hook projects context in AGY envelope format
+    - keel-touch-write-guard / AGY PreToolUse hook enforces Touch write boundaries and push-branch rules safely / AGY file writes outside Touch are denied and inside Touch pass through silently
+    - keel-touch-write-guard / AGY PreToolUse hook enforces Touch write boundaries and push-branch rules safely / AGY run_command enforces push-branch denials and protected-branch force_ask
+    - keel-touch-write-guard / AGY PreToolUse hook enforces Touch write boundaries and push-branch rules safely / Passing task-start writes guard.json by default for AGY
+    - D3
+    - D4
+    - F4
+  - Touch:
+    - plugins/keel/scripts/session-start.js
+    - plugins/keel/scripts/pretooluse-guard.js
+    - src/core/gates.js
+    - scripts/validation/agy.py
+    - scripts/validation/registry.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-session-start`: invokes `plugins/keel/scripts/session-start.js --host agy` (and camelCase stdin without flag) in a scratch OpenSpec repo, verifies exit 0 and `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` with no `metadata` key, verifies root `plugin.json` version mismatch detection on AGY, and verifies Claude stdin still emits `hookSpecificOutput` with Claude's update remedy. Fails with: `agy-session-start:`
+    - M2: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-pretooluse-guard`: invokes `plugins/keel/scripts/pretooluse-guard.js --host agy` across `edit_file`/`write_file` (outside Touch -> `{"decision":"deny"}`, inside Touch / record layer / outside repo -> empty stdout), `run_command` (unauthorized branch -> `{"decision":"deny"}`, `push-protected` -> `{"decision":"force_ask"}`, authorized branch & non-push command -> empty stdout), and verifies `keel gate task-start --target agy` writes `keel/guard.json` by default and skips it with `--no-guard`. Fails with: `agy-pretooluse-guard:`
+    - M3 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario touch-write-guard`, `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:d6057bdb2dfe3892b6261e1fa5b84b63e32f5ea3cd2de1c836d33b09f8ba1271 (keel 5.231.13)
+    - M1: pass. `agy-session-start scenario passed.` (exit 0). Verified `--host agy` and auto-detected camelCase stdin both emit `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` without `metadata`; verified AGY reads root `plugin.json` version without recommending `claude plugin update`; verified Claude stdin continues emitting `hookSpecificOutput` with `` `claude plugin update` ``.
+    - M1.red: fail. Before editing `session-start.js`, `agy-session-start` exited 1 with `agy-session-start: AGY output must not emit Claude hookSpecificOutput`.
+    - M1.green: pass. Added AGY host detection, `injectSteps` emitter, and AGY-first `pluginManifest()` lookup in `plugins/keel/scripts/session-start.js`; `agy-session-start` exited 0.
+    - M2: pass. `agy-pretooluse-guard scenario passed.` (exit 0). Verified `runGate(..., "task-start", { target: "agy" })` writes `keel/guard.json` by default and skips it with `noGuard: true`; verified `edit_file`/`write_file` outside Touch returns `{"decision":"deny"}` and inside Touch / record layer / outside repo returns empty stdout; verified `run_command` unauthorized push returns `{"decision":"deny"}`, `push-protected` returns `{"decision":"force_ask"}`, and authorized push / non-push returns empty stdout.
+    - M2.red: fail. Before editing `pretooluse-guard.js` and `src/core/gates.js`, `agy-pretooluse-guard` exited 1 with `agy-pretooluse-guard: task-start --target agy must write keel/guard.json by default`.
+    - M2.green: pass. Added AGY `toolCall` normalization, top-level `deny`/`force_ask` output, empty-stdout pass-through in `plugins/keel/scripts/pretooluse-guard.js`, and `["claude", "agy"]` default guard creation in `src/core/gates.js`; `agy-pretooluse-guard` exited 0.
+    - M3: pass. `touch-write-guard scenario passed.` (exit 0) and `assertion-shape-count scenario passed: 74 sites, a bound on a shape and not a count of defects.` (exit 0).
+    - Review:
+      - Status: pass
+      - Acceptance check: Both AGY hooks reuse the shared projection, Touch, and push evaluators, emit AGY-native envelopes (`injectSteps` without `metadata`, top-level `deny`/`force_ask`, empty stdout on pass-through per D4), and `src/core/gates.js` creates `keel/guard.json` by default for `agy` (D3), with Claude/Codex behavior intact (M1–M3).
+      - Scope check: Only `plugins/keel/scripts/session-start.js`, `plugins/keel/scripts/pretooluse-guard.js`, `src/core/gates.js`, `scripts/validation/agy.py`, and `scripts/validation/registry.py` were modified in Task 1.2, all within Touch.
+      - Findings: Discard reason: `agy-pretooluse-guard` exercises `src/core/gates.js` directly for `target: "agy"` because `bin/keel.js` target parsing belongs to Task 1.3; Task 1.3 M2 will additionally prove the CLI invocation `keel gate task-start --target agy`.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.3 Add `--target agy` to CLI, installer, capabilities, projection, doctor, and read-only update notice
+  - Covers:
+    - keel-target-surface-diagnostics / AGY is a first-class CLI target sharing Codex's repository surface / Capabilities and projection report AGY honestly
+    - keel-target-surface-diagnostics / AGY is a first-class CLI target sharing Codex's repository surface / Init, install, check, doctor, and uninstall support AGY without mutating global config
+    - keel-native-plugin-package / Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex / Global update gives a read-only notice for AGY without accepting --target
+    - D2
+    - F1
+    - F6
+  - Touch:
+    - bin/keel.js
+    - src/core/capabilities.js
+    - src/core/projection.js
+    - scripts/install_to_repo.py
+    - scripts/validation/agy.py
+    - scripts/validation/registry.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-capabilities-project`: verifies `keel capabilities --target agy --json` exits 0 with `target: "agy"`, 6 core capabilities `manual`, compaction `manual`, guard `advisory` naming `edit_file`/`write_file`/`run_command`; verifies `keel project --target agy --event startup --json` exits 0 with `target: "agy"` and same top-level keys as `codex`. Fails with: `agy-capabilities-project:`
+    - M2: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-init-doctor-update`: verifies `keel --init --target agy`, `--check --target agy`, `--doctor --target agy` (with isolated `KEEL_AGY_CONFIG_DIR` covering present/absent `plugins.json`, `.agents/plugins/`, disabled entry in `config.json`, missing/stub `agy` CLI), `--uninstall --target agy --dry-run` shared-surface note, `scripts/install_to_repo.py --target agy`, and `keel --update` rejecting `--target agy` while emitting a read-only AGY notice when `KEEL_AGY_CONFIG_DIR/plugins.json` mounts Keel without modifying `KEEL_AGY_CONFIG_DIR`. Fails with: `agy-init-doctor-update:`
+    - M3 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario target-surface`, `node scripts/run_python.js scripts/validate_plugin.py --scenario dsh-init-doctor`, `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:3bc0488aa319c72dbc004d0318078a7b29ece9ab7c02a32bff484d219239be69 (keel 5.231.13)
+    - M1: pass. `agy-capabilities-project scenario passed.` (exit 0). Verified `keel capabilities --target agy --json` exits 0 with `target: "agy"`, 6 core capabilities `manual`, compaction `manual`, guard `advisory` naming `edit_file`/`write_file`/`run_command`; verified `keel project --target agy --event startup --json` exits 0 with `target: "agy"` and matching top-level keys with `codex`.
+    - M1.red: fail. Before editing CLI/capabilities/projection, `agy-capabilities-project` exited 1 with `agy-capabilities-project: capabilities exited 2: keel: invalid target: agy`.
+    - M1.green: pass. Added `agy` to `bin/keel.js`, `src/core/capabilities.js`, and `src/core/projection.js`; `agy-capabilities-project` exited 0.
+    - M2: pass. `agy-init-doctor-update scenario passed.` (exit 0). Verified direct `install_to_repo.py --target agy`, `keel --init/--check/--doctor --target agy` (missing and stub `agy` CLI, absent/present `plugins.json`, `.agents/plugins/`, disabled `config.json`), `--uninstall --target agy --dry-run` shared-surface note, CLI `keel gate task-start --target agy` writing `keel/guard.json`, and `keel --update` rejecting `--target agy` while printing a read-only `agy plugin: manual` notice without mutating `KEEL_AGY_CONFIG_DIR/plugins.json`.
+    - M2.red: fail. Before editing installer/CLI, `agy-init-doctor-update` exited 1 with `agy-init-doctor-update: install_to_repo.py --target agy exited 2: ... invalid choice: 'agy'`.
+    - M2.green: pass. Added `agy` to `scripts/install_to_repo.py`, `bin/keel.js` (`VALID_TARGETS`, help/error text, `printAgySurface`, `noticeAgyPlugin`, `installerArgs`, `runGate` target forwarding, uninstall shared-surface note); `agy-init-doctor-update` exited 0.
+    - M3: pass. `target-surface scenario passed.`, `dsh-init-doctor scenario passed.`, and `assertion-shape-count scenario passed: 74 sites, a bound on a shape and not a count of defects.` (all exit 0).
+    - Review:
+      - Status: pass
+      - Acceptance check: `--target agy` works across `capabilities`, `project`, `gate task-start`, `--init`, `--install`, `--check`, `--doctor`, `--uninstall`, and `install_to_repo.py`; capabilities stay honestly `manual`/`advisory`; `--update` rejects `--target` and prints a read-only AGY notice without mutating AGY config (M1–M3).
+      - Scope check: Changes stay strictly inside Task 1.3 Touch (`bin/keel.js`, `src/core/capabilities.js`, `src/core/projection.js`, `scripts/install_to_repo.py`, `scripts/validation/agy.py`, `scripts/validation/registry.py`).
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.4 Align protocol wording, help text, and READMEs for AGY
+  - Covers:
+    - keel-target-surface-diagnostics / AGY is a first-class CLI target sharing Codex's repository surface / Init, install, check, doctor, and uninstall support AGY without mutating global config
+    - D3
+  - Touch:
+    - assets/bootstrap/AGENTS.md
+    - AGENTS.md
+    - README.md
+    - README.zh-CN.md
+    - scripts/validation/agy.py
+    - scripts/validation/registry.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-docs`: verifies `keel --help` lists `agy` on all target lines, `keel --init --target` error message names `agy`, `assets/bootstrap/AGENTS.md` and `AGENTS.md` state Claude and AGY for default write-guard manifest creation, and `README.md` + `README.zh-CN.md` document `--target agy` and AGY in their target lists. Fails with: `agy-docs:`
+    - M2 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario surfaces-agree-with-code`, `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:badd1bb7fd6b51d060fd8f24b0280bc5d979d6dab05e16315433907cafb3b675 (keel 5.231.13)
+    - M1: pass. `agy-docs scenario passed.` (exit 0). Verified `keel --help` target lines and missing-target error name `agy`, `assets/bootstrap/AGENTS.md` and `AGENTS.md` name Claude and AGY for default `task-start` guard manifest creation, and both `README.md` and `README.zh-CN.md` document `--target agy` and list AGY in tagline and targets badge.
+    - M1.red: fail. Before editing protocol and README files, `agy-docs` exited 1 with `agy-docs: assets/bootstrap/AGENTS.md must name Claude and AGY for default task-start guard`.
+    - M1.green: pass. Updated `assets/bootstrap/AGENTS.md`, `AGENTS.md`, `README.md`, and `README.zh-CN.md`; `agy-docs` exited 0.
+    - M2: pass. `dsh-docs scenario passed.`, `surfaces-agree-with-code scenario passed.`, and `assertion-shape-count scenario passed: 74 sites, a bound on a shape and not a count of defects.` (all exit 0).
+    - Review:
+      - Status: pass
+      - Acceptance check: All invalidated wording (I1, I2, I3) across `assets/bootstrap/AGENTS.md`, `AGENTS.md`, `README.md`, `README.zh-CN.md`, and `bin/keel.js` now reflects AGY support while preserving `dsh-docs` and `surfaces-agree-with-code` agreement (M1, M2).
+      - Scope check: Only `assets/bootstrap/AGENTS.md`, `AGENTS.md`, `README.md`, `README.zh-CN.md`, `scripts/validation/agy.py`, and `scripts/validation/registry.py` were modified in Task 1.4, all within Touch.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.5 Keep bootstrap under 1700-byte budget and isolate agy-docs CLI fixture
+  - Covers:
+    - keel-target-surface-diagnostics / AGY is a first-class CLI target sharing Codex's repository surface / Init, install, check, doctor, and uninstall support AGY without mutating global config
+    - D3
+  - Touch:
+    - assets/bootstrap/AGENTS.md
+    - scripts/validation/agy.py
+  - Verify:
+    - Strategy: regression-first
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py` (baseline) passes with no mutating-command-on-ROOT error, and `node scripts/run_python.js scripts/validate_plugin.py --scenario thin-native-install` passes with `assets/bootstrap/AGENTS.md` <= 1700 bytes. Fails with: `1700-byte budget`
+    - M2 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-docs`, `node scripts/run_python.js scripts/validate_plugin.py --scenario delegation-resident-text`, `node scripts/run_python.js scripts/validate_plugin.py --scenario memory-rule-reaches-every-repo`, `node scripts/run_python.js scripts/validate_plugin.py --scenario the-routing-rule-reaches-the-decision`, `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:358066e3a46d2d334d85ef5280561f0c6cfcd5b6dab46ed8e0aca843543db3da (keel 5.231.13)
+    - M1: pass. `Keel v4.1.0 baseline validation passed.` (exit 0), `thin-native-install scenario passed.` (exit 0), and `wc -c assets/bootstrap/AGENTS.md` reports `1698` bytes (<= 1700).
+    - M1.red: fail. Before editing, baseline failed on `scripts/validation/agy.py:739: bare = run_keel(ROOT, "--init", "--target", env=env)` and `thin-native-install` exited 1 with `thin-native-install bootstrap block is over its 1700-byte budget: 1718 bytes`.
+    - M1.green: pass. Changed `ROOT` to `base` in `scripts/validation/agy.py:739` and trimmed `assets/bootstrap/AGENTS.md` to 1698 bytes while keeping `On Claude and AGY a passing task-start guards it by default`; both baseline and `thin-native-install` exited 0.
+    - M2: pass. `agy-docs`, `delegation-resident-text`, `memory-rule-reaches-every-repo`, `the-routing-rule-reaches-the-decision`, and `assertion-shape-count` (74 sites) all passed with exit 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: Baseline validation and all four 1700-byte bootstrap budget scenarios pass while keeping Claude and AGY guard wording and `agy-docs` intact (M1, M2).
+      - Scope check: Only `assets/bootstrap/AGENTS.md` and `scripts/validation/agy.py` were touched, matching Task 1.5 Touch.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+## 2. Live AGY End-to-End & Full-Suite Verification
+
+- [x] 2.1 Verify 4-arm live AGY single-session behavior and full validation suite
+  - Mode: diagnose-only
+  - Covers:
+    - keel-native-plugin-package / Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex / AGY SessionStart hook projects context in AGY envelope format
+    - keel-touch-write-guard / AGY PreToolUse hook enforces Touch write boundaries and push-branch rules safely / AGY file writes outside Touch are denied and inside Touch pass through silently
+    - keel-touch-write-guard / AGY PreToolUse hook enforces Touch write boundaries and push-branch rules safely / AGY run_command enforces push-branch denials and protected-branch force_ask
+    - D4
+    - F3
+    - F4
+  - Touch:
+    - none
+  - Verify:
+    - Strategy: evidence-first
+    - Reason: This task performs read-only end-to-end behavioral verification against the live `agy` runtime and runs the full Keel validation suite without modifying product files; implementation tasks 1.1–1.4 already carried red-green unit/scenario proofs.
+    - M1: `agy plugin validate --json plugins/keel` exits 0 with `manifest: "plugin.json"`, `skills: 4`, `hooks: 1`, and zero errors (and zero warnings on `plugin.json` and `hooks.json`).
+    - M2: Live `agy` verification in an isolated scratch OpenSpec repository mounting `plugins/keel` proves all 4 arms: (1) `SessionStart` injects `keel context` projection visible to the model; (2) with active `keel/guard.json`, `edit_file`/`write_file` outside Touch is denied and inside Touch succeeds; (3) `run_command` pushing an unauthorized branch is denied; (4) `run_command` pushing a `push-protected` branch triggers `force_ask`.
+    - M3 (regression): `node scripts/run_python.js scripts/validate_plugin.py --all` passes with exit code 0.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:67092c35182ee9ddab492f1a52aa338a34d7ad8b591a3c84a0c769593a19e9b8 (keel 5.231.13)
+    - M1: pass. `agy plugin validate --json plugins/keel` (agy 1.5.20) exited 0 with `manifest: "plugin.json"`, `name: "keel"`, `hooks: 1`, `skills: 4`, 0 errors, and 0 warnings on `plugin.json` and `hooks.json` (only expected co-located warnings for `commands` and `hooks/hooks.json`).
+    - M2: pass. Live `agy 1.5.20` run in isolated `/tmp/keel-agy-e2e` with `.agents/plugins/keel` copied from `plugins/keel` and `keel/guard.json` started via `keel gate task-start --target agy` (conversation `b02507c1-d71e-4231-aa63-f69a7fdba3fc`): (1) `hooks_manager.go` loaded 1 named hook and `SessionStart` injected `SYSTEM_MESSAGE` with `Keel session projection` naming `demo-e2e#1.1`; (2) `edit_file` on `src/blocked.txt` (outside Touch) failed with `tool call denied by pre-tool hook: Keel write guard: src/blocked.txt is outside Touch for demo-e2e#1.1` (file stayed `initial blocked`), while `edit_file` on `src/allowed.txt` (inside Touch) succeeded (`updated allowed`); (3) `run_command` `git push origin HEAD:refs/heads/feature/bad` failed with `tool call denied by pre-tool hook: Keel push guard: this command pushes to feature/bad`; (4) `run_command` `git push origin main` triggered permission confirmation (`denied_actions: [{"action":"command","display_name":"Bash"}]`), and a dedicated control run with `--settings '{"permissions":{"allow":["command(git push origin main)"]}}'` (conversation `c63e694b-7edd-49e8-a6d5-f69a7fdba3fc`) still required confirmation, proving `force_ask` overrides Always Allow cache. Note also observed: workspace `.agents/plugins.json` cannot point outside the workspace root (`escapes workspace root`); external checkouts must mount via global `~/.gemini/config/plugins.json`.
+    - M3: pass. `node scripts/run_python.js scripts/validate_plugin.py --all` exited 0: `validation --all passed: baseline plus 434 scenarios.` (`the-tarball-is-the-repository scenario passed: 112 packed files, all tracked.`).
+    - Review:
+      - Status: pass
+      - Acceptance check: All 4 live AGY behavioral arms (SessionStart projection, Touch deny/allow, unauthorized push deny, push-protected `force_ask` overriding Always Allow), `agy plugin validate`, and the entire 434-scenario Keel validation suite pass with exit 0 (M1–M3).
+      - Scope check: `Mode: diagnose-only`, `Touch: none`; no product files were modified during Task 2.1 (only `git add -N` on the 3 new files already authored in Tasks 1.1–1.4 so `the-tarball-is-the-repository` tracks them, plus temp `/tmp/keel-agy-e2e` cleaned up).
+      - Findings: Resolved here: M3 — two regressions surfaced by the first `--all` run (`scripts/validation/agy.py:739` running `--init` on `ROOT` and `assets/bootstrap/AGENTS.md` exceeding its 1700-byte budget at 1718 bytes) were fixed in Task 1.5 and verified green in M3.
+    - Blocker: none
+    - Reauthorizations: none
+
+## Invalidates
+
+- I1: "on Claude a passing `task-start` writes the disposable write-guard manifest by default" — `assets/bootstrap/AGENTS.md` and `AGENTS.md` under `## Completion gates`. Updated by: 1.4.
+- I2: "`--target claude|codex|opencode|dsh`" and "`--target requires claude, codex, opencode, or dsh`" — `bin/keel.js` help and missing-target error text. Updated by: 1.3.
+- I3: "Claude Code, Codex, OpenCode, and DSH" / targets badge in `README.md` and `README.zh-CN.md`. Updated by: 1.4.
+
+## Expectation Coverage
+
+- E1: AGY native plugin root `plugins/keel/plugin.json` and `plugins/keel/hooks.json` without breaking Claude/Codex plugins, plus baseline/version validation. Covered by: 1.1
+- E2: AGY `SessionStart` hook protocol compatibility and root `plugin.json` version lookup. Covered by: 1.2, 2.1
+- E3: AGY `PreToolUse` write guard (`edit_file`/`write_file`, `args.Path`) and push guard (`run_command`, `args.CommandLine`, unauthorized -> `deny`, `push-protected` -> `force_ask`, pass-through -> empty stdout per D4). Covered by: 1.2, 2.1
+- E4: `keel gate task-start --target agy` writes `keel/guard.json` by default unless `--no-guard` (D3). Covered by: 1.2
+- E5: CLI `--target agy` across `bin/keel.js`, `capabilities.js`, `projection.js`, `install_to_repo.py`, `--init`/`--install`/`--check`/`--doctor`/`--uninstall` with honest `manual`/`advisory` capabilities and AGY plugin config checks. Covered by: 1.3
+- E6: `keel --update` keeps rejecting `--target` and prints a read-only AGY plugin notice without modifying `~/.gemini/config/` (D2). Covered by: 1.3
+- E7: Live 4-arm AGY verification and full `validate_plugin.py --all` regression pass. Covered by: 2.1
+- E8: Multi-role AGY orchestration and chat wake hooks. Discard reason: explicitly out of scope for Phase 1 single-session loop per owner decision; deferred to a future change after single-session `kaiwu-ip` adoption.

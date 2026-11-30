@@ -110,12 +110,15 @@ def validate_version_alignment_scenario() -> int:
         report(f"version-alignment scenario package.json expected {PACKAGE_VERSION}.")
         return 1
 
-    for runtime in (".codex-plugin", ".claude-plugin"):
-        manifest_path = ROOT / "plugins" / "keel" / runtime / "plugin.json"
+    for label, manifest_path in (
+        ("agy", ROOT / "plugins" / "keel" / "plugin.json"),
+        (".codex-plugin", ROOT / "plugins" / "keel" / ".codex-plugin" / "plugin.json"),
+        (".claude-plugin", ROOT / "plugins" / "keel" / ".claude-plugin" / "plugin.json"),
+    ):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("version") != PACKAGE_VERSION:
             report(
-                f"version-alignment scenario native manifest {runtime} expected "
+                f"version-alignment scenario native manifest {label} expected "
                 f"{PACKAGE_VERSION}."
             )
             return 1
@@ -161,6 +164,7 @@ def validate_version_alignment_scenario() -> int:
             "npm-shrinkwrap.json",
             ".claude-plugin/marketplace.json",
             ".claude-plugin/plugin.json",
+            "plugins/keel/plugin.json",
             "plugins/keel/.claude-plugin/plugin.json",
             "plugins/keel/.codex-plugin/plugin.json",
             "scripts/bump_version.js",

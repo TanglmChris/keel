@@ -2,11 +2,11 @@
 
 [English](README.md) | **中文**
 
-> 面向 AI 编码 agent 的执行与协作，支持 Claude Code、Codex、OpenCode 和 DSH。
+> 面向 AI 编码 agent 的执行与协作，支持 Claude Code、Codex、OpenCode、DSH 和 AGY。
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen.svg)
-![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH-blue.svg)
+![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH%20%C2%B7%20AGY-blue.svg)
 
 ## Keel 是做什么的
 
@@ -173,8 +173,10 @@ Keel 托管的 Codex 团队通过 `keel codex start --role <role> --repo <worktr
 
 ```bash
 keel --init                 # 默认 target：claude
-keel --init --target codex  # 或 opencode、dsh
+keel --init --target codex  # 或 opencode、dsh、agy
 ```
+
+`--target agy`（Google Antigravity）与 Codex、DSH 共用仓库里的 `AGENTS.md` 和 `.agents/skills`，并在插件根目录自带 AGY 原生 manifest（`plugins/keel/plugin.json` 与 `plugins/keel/hooks.json`），提供 `SessionStart` 上下文投影与 `PreToolUse` 写守卫/推分支守卫（覆盖 `edit_file`、`write_file`、`run_command`）。通过 `~/.gemini/config/plugins.json` 或 `.agents/plugins/` 挂载后，可用 `keel --doctor --target agy` 检查本机 AGY 插件配置。
 
 `--target dsh`（DSH，DeepSeek Harness）写入、检查、移除的文件与 `--target codex` 完全相同：DSH 读仓库的 `AGENTS.md` 和 `.agents/skills`，所以没有单独的 DSH 副本，卸载其中一个会让另一个也失去这些文件。DSH 的出厂 profile 没有 session-start hook，所以六项能力都是 `manual`，入口是 `AGENTS.md` 的 bootstrap（「先运行 `keel context`」）；`keel --doctor --target dsh` 会报告 PATH 上有没有 `dsh`。
 
