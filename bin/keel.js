@@ -1904,7 +1904,8 @@ function codexOpenSpecLayout(repo) {
     : "agents";
 }
 
-function openspecSkillRootForTarget(target, repo) {
+function openspecSkillRootForTarget(target, repo, host = target) {
+  if (host === "agy") return path.join(".agents", "skills");
   if (target === "claude") return path.join(".claude", "skills");
   if (target === "codex") {
     return codexOpenSpecLayout(repo) === "legacy"
@@ -1914,7 +1915,15 @@ function openspecSkillRootForTarget(target, repo) {
   return path.join(".opencode", "skills");
 }
 
-function commandSurfaceForTarget(target, repo) {
+function commandSurfaceForTarget(target, repo, host = target) {
+  if (host === "agy") {
+    return {
+      location: path.join(".agents", "skills"),
+      paths: [],
+      remediation: "run keel --init --target agy or openspec update --force",
+      skillsOnly: true,
+    };
+  }
   if (target === "claude") {
     const location = path.join(".claude", "commands", "opsx");
     return {
@@ -1958,7 +1967,8 @@ function commandSurfaceForTarget(target, repo) {
   };
 }
 
-function commandPathForAction(target, repo, action) {
+function commandPathForAction(target, repo, action, host = target) {
+  if (host === "agy") return null;
   if (target === "claude") {
     return path.join(repo, ".claude", "commands", "opsx", `${action}.md`);
   }
@@ -1970,8 +1980,8 @@ function commandPathForAction(target, repo, action) {
   return path.join(repo, ".opencode", "commands", `opsx-${action}.md`);
 }
 
-function openspecOverlaySurfacesForTarget(target, repo) {
-  const skillRoot = openspecSkillRootForTarget(target, repo);
+function openspecOverlaySurfacesForTarget(target, repo, host = target) {
+  const skillRoot = openspecSkillRootForTarget(target, repo, host);
   return OPENSPEC_OVERLAY_ACTIONS.flatMap((action) => {
     if (action === "propose" && target === "opencode") {
       return [];
@@ -1985,7 +1995,7 @@ function openspecOverlaySurfacesForTarget(target, repo) {
     // Claude and OpenCode command files are no longer generated (#406); one a
     // repository still holds from a `both` delivery keeps its overlay until
     // the next `keel --init` removes it.
-    const command = commandPathForAction(target, repo, action);
+    const command = commandPathForAction(target, repo, action, host);
     const keepsCommand = command !== null
       && (target === "codex" || fs.existsSync(command));
     return [
@@ -2374,6 +2384,7 @@ function printAgySurface(repo) {
 
 function printTargetSurface(repo, target, host = target) {
   process.stdout.write("\nTarget surface:\n");
+  const remedyTarget = host === "agy" ? "agy" : target;
 
   const agentsPath = path.join(repo, "AGENTS.md");
   const hasBootstrap =
@@ -2386,7 +2397,7 @@ function printTargetSurface(repo, target, host = target) {
     hasBootstrap ? "ok" : "missing",
     hasBootstrap
       ? "AGENTS.md carries the Keel managed bootstrap block"
-      : `AGENTS.md bootstrap missing; run keel --install --target ${target}`
+      : `AGENTS.md bootstrap missing; run keel --install --target ${remedyTarget}`
   );
   if (target === "claude") {
     const claudePath = path.join(repo, "CLAUDE.md");
@@ -2466,15 +2477,21 @@ function printTargetSurface(repo, target, host = target) {
     }
   }
 
-  const openspecSkillRoot = openspecSkillRootForTarget(target, repo);
+  const openspecSkillRoot = openspecSkillRootForTarget(target, repo, host);
   const openspecSkillPaths = OPENSPEC_SKILLS.map((skill) =>
     path.join(repo, openspecSkillRoot, skill, "SKILL.md")
   );
   const openspecSkillCounts = countExisting(openspecSkillPaths);
+  const agyLegacyNote =
+    host === "agy"
+    && openspecSkillCounts.existing < openspecSkillCounts.total
+    && codexOpenSpecLayout(repo) === "legacy"
+      ? "; legacy .codex/skills found, which AGY does not read — run keel --init --target agy"
+      : "";
   printDoctorLine(
     "OpenSpec action skills",
     surfaceStatus(openspecSkillCounts),
-    formatCount(openspecSkillCounts, openspecSkillRoot)
+    `${formatCount(openspecSkillCounts, openspecSkillRoot)}${agyLegacyNote}`
   );
 
   printDoctorLine(
@@ -2488,7 +2505,7 @@ function printTargetSurface(repo, target, host = target) {
         + "installation from this repository"
   );
 
-  const commands = commandSurfaceForTarget(target, repo);
+  const commands = commandSurfaceForTarget(target, repo, host);
   if (commands.retired) {
     const leftover = commands.paths.filter((file) => fs.existsSync(file));
     printDoctorLine(
@@ -2503,7 +2520,7 @@ function printTargetSurface(repo, target, host = target) {
     printDoctorLine(
       "OpenSpec commands",
       "ok",
-      `none; OpenSpec 1.13 and later surface Codex's workflows as the skills under `
+      `none; OpenSpec 1.13 and later surface ${host === "agy" ? "AGY" : "Codex"}'s workflows as the skills under `
         + `${commands.location}`
     );
   } else {
@@ -2519,7 +2536,7 @@ function printTargetSurface(repo, target, host = target) {
     );
   }
 
-  const overlayPaths = openspecOverlaySurfacesForTarget(target, repo).map(
+  const overlayPaths = openspecOverlaySurfacesForTarget(target, repo, host).map(
     (surface) => surface.path
   );
   const overlayCounts = countOpenSpecOverlays(overlayPaths);
@@ -2529,7 +2546,7 @@ function printTargetSurface(repo, target, host = target) {
       : `${overlayCountDetail(
           overlayCounts,
           `${overlayActionLabel()} skills and commands`
-        )}; ${overlayRemediation(target)}`;
+        )}; ${overlayRemediation(remedyTarget)}`;
   printDoctorLine(
     `Keel ${overlayActionLabel()} overlay`,
     overlayStatus(overlayCounts),
@@ -2621,6 +2638,7 @@ function runDoctor(options) {
 
   const surfaces = surfaceGeneratorVersion(repo);
   const running = openspec ? openspecReportedVersion(openspec) : null;
+  const doctorRemedyTarget = options.host === "agy" ? "agy" : options.target;
   if (surfaces && running) {
     const newer = compareVersions(surfaces, running) > 0;
     printDoctorLine(
@@ -2629,13 +2647,13 @@ function runDoctor(options) {
       newer
         ? `written by OpenSpec ${surfaces}, newer than the OpenSpec Keel runs `
           + `(${running}); keel --init leaves them unrewritten rather than `
-          + `downgrading them, and keel --install --target ${options.target} `
+          + `downgrading them, and keel --install --target ${doctorRemedyTarget} `
           + "refreshes the protocol without touching them"
         : `written by OpenSpec ${surfaces}; Keel runs ${running}`
     );
   }
 
-  printProtocolVersionDrift(repo, options.target);
+  printProtocolVersionDrift(repo, doctorRemedyTarget);
 
   process.stdout.write("\nProject status:\n");
   const checkStatus = runPython(

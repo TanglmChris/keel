@@ -254,6 +254,38 @@ def validate_agy_session_start_scenario() -> int:
         if "claude plugin update" in drift_body:
             report(f"agy-session-start: AGY drift message must not recommend claude plugin update: {drift_body!r}")
             return 1
+        if "/reload-plugins" in drift_body:
+            report(f"agy-session-start: AGY drift message must not mention Claude /reload-plugins: {drift_body!r}")
+            return 1
+        if "at the next session start" not in drift_body:
+            report(f"agy-session-start: AGY drift message missing next session start guidance: {drift_body!r}")
+            return 1
+
+        # 3b) AGY workspacePaths fallback when event.cwd is absent (hook runs in plugin dir)
+        ws_event = {
+            "conversationId": "conv-agy-ws",
+            "workspacePaths": [str(repo)],
+            "hookEventName": "SessionStart",
+        }
+        res_ws = subprocess.run(
+            ["node", str(plugin_copy / "scripts" / "session-start.js"), "--host", "agy"],
+            input=json.dumps(ws_event),
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=str(plugin_copy),
+            check=False,
+        )
+        if res_ws.returncode != 0:
+            report(f"agy-session-start: workspacePaths fallback exited {res_ws.returncode}: {res_ws.stderr.strip()}")
+            return 1
+        if not res_ws.stdout.strip():
+            report("agy-session-start: workspacePaths fallback emitted empty stdout when event.cwd was absent")
+            return 1
+        ws_body = json.loads(res_ws.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        if "Keel session projection" not in ws_body:
+            report(f"agy-session-start: workspacePaths fallback lacked projection header: {ws_body!r}")
+            return 1
 
         # 4) Claude stdin still emits hookSpecificOutput and reads .claude-plugin remedy
         claude_copy = base / "claude-copy"
@@ -281,6 +313,9 @@ def validate_agy_session_start_scenario() -> int:
             return 1
         if "`claude plugin update`" not in hso.get("additionalContext", ""):
             report(f"agy-session-start: Claude lost its update remedy: {hso!r}")
+            return 1
+        if "/reload-plugins" not in hso.get("additionalContext", ""):
+            report(f"agy-session-start: Claude lost its /reload-plugins guidance: {hso!r}")
             return 1
 
     print("agy-session-start scenario passed.")
@@ -632,6 +667,54 @@ def validate_agy_init_doctor_update_scenario() -> int:
         if "disabled" not in doc_present.stdout:
             report(f"agy-init-doctor-update: doctor did not report disabled keel entry from config.json: {doc_present.stdout!r}")
             return 1
+        if "OpenSpec action skills: ok - 5/5 under .agents/skills" not in doc_present.stdout:
+            report(f"agy-init-doctor-update: fresh AGY doctor did not report 5/5 under .agents/skills: {doc_present.stdout!r}")
+            return 1
+        if "Codex's workflows" in doc_present.stdout:
+            report(f"agy-init-doctor-update: fresh AGY doctor leaked Codex's workflows wording: {doc_present.stdout!r}")
+            return 1
+        if "--target codex" in doc_present.stdout:
+            report(f"agy-init-doctor-update: fresh AGY doctor leaked --target codex: {doc_present.stdout!r}")
+            return 1
+
+        # 3b) Legacy OpenSpec 1.6 repo (.codex/skills only, no .agents/skills): AGY must report missing honestly without Codex prompts leakage
+        legacy_repo = base / "legacy-repo"
+        legacy_repo.mkdir()
+        (legacy_repo / "AGENTS.md").write_text("<!-- keel:start version=5.0.0 -->\n# legacy\n<!-- keel:end -->\n", encoding="utf-8")
+        (legacy_repo / "keel").mkdir()
+        (legacy_repo / "openspec" / "schemas" / "keel-spec-driven").mkdir(parents=True)
+        for skill in ("openspec-propose", "openspec-explore", "openspec-apply-change", "openspec-archive-change", "openspec-sync-specs"):
+            sdir = legacy_repo / ".codex" / "skills" / skill
+            sdir.mkdir(parents=True)
+            (sdir / "SKILL.md").write_text(f"---\nname: {skill}\n---\n", encoding="utf-8")
+        doc_legacy = run_keel(legacy_repo, "--doctor", "--target", "agy", env=env_stub)
+        if doc_legacy.returncode != 0:
+            report(f"agy-init-doctor-update: legacy repo doctor exited {doc_legacy.returncode}: {(doc_legacy.stderr or doc_legacy.stdout).strip()}")
+            return 1
+        if "OpenSpec action skills: missing" not in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor must report OpenSpec action skills missing: {doc_legacy.stdout!r}")
+            return 1
+        if ".agents/skills" not in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor did not check .agents/skills: {doc_legacy.stdout!r}")
+            return 1
+        if "OpenSpec action skills: ok - 5/5 under .codex/skills" in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor falsely reported .codex/skills as ok: {doc_legacy.stdout!r}")
+            return 1
+        if ".codex/skills" not in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor did not mention legacy .codex/skills: {doc_legacy.stdout!r}")
+            return 1
+        if "AGY does not read" not in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor did not explain AGY does not read .codex/skills: {doc_legacy.stdout!r}")
+            return 1
+        if "prompts" in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor leaked Codex prompts check: {doc_legacy.stdout!r}")
+            return 1
+        if "--target codex" in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor leaked --target codex: {doc_legacy.stdout!r}")
+            return 1
+        if "--target agy" not in doc_legacy.stdout:
+            report(f"agy-init-doctor-update: legacy repo AGY doctor missing --target agy remedy: {doc_legacy.stdout!r}")
+            return 1
 
         # 4) --uninstall --target agy --dry-run states shared surface and keeps .claude untouched
         init_claude = run_keel(repo, "--init", "--target", "claude", env=env_stub)
@@ -764,6 +847,48 @@ def validate_agy_docs_scenario() -> int:
             return 1
         if "AGY" not in text.splitlines()[8]:
             report(f"agy-docs: {name} targets badge does not name AGY")
+            return 1
+
+    updating = (ROOT / "docs" / "updating.md").read_text(encoding="utf-8")
+    if "AGY" not in updating:
+        report("agy-docs: docs/updating.md does not document AGY")
+        return 1
+    if "agy plugin" not in updating:
+        report("agy-docs: docs/updating.md does not name agy plugin")
+        return 1
+
+    for name in ("docs/commands.md", "docs/commands.zh-CN.md"):
+        doc_text = (ROOT / name).read_text(encoding="utf-8")
+        if "AGY" not in doc_text:
+            report(f"agy-docs: {name} does not document AGY")
+            return 1
+
+    overlay_marker = f"<!-- keel:openspec-surface-overlay version={PACKAGE_VERSION} -->"
+    for skill in ("openspec-propose", "openspec-explore", "openspec-apply-change", "openspec-archive-change", "openspec-sync-specs"):
+        skill_path = ROOT / ".agents" / "skills" / skill / "SKILL.md"
+        if not skill_path.is_file():
+            report(f"agy-docs: missing repo AGY OpenSpec skill {skill_path.relative_to(ROOT)}")
+            return 1
+        if skill != "openspec-explore" and overlay_marker not in skill_path.read_text(encoding="utf-8"):
+            report(f"agy-docs: {skill_path.relative_to(ROOT)} missing current overlay marker {overlay_marker}")
+            return 1
+
+    if not (ROOT / ".codex" / "skills" / "openspec-apply-change" / "SKILL.md").is_file():
+        report("agy-docs: legacy .codex/skills/openspec-apply-change/SKILL.md must stay intact")
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="keel-agy-rootdoc-") as raw_doc:
+        doc_base = Path(raw_doc).resolve()
+        doc_env = _agy_cli_env(doc_base, doc_base / "agy-cfg")
+        root_doc = run_keel(ROOT, "--doctor", "--target", "agy", env=doc_env)
+        if root_doc.returncode != 0:
+            report(f"agy-docs: --doctor --target agy on ROOT exited {root_doc.returncode}")
+            return 1
+        if "OpenSpec action skills: ok - 5/5 under .agents/skills" not in root_doc.stdout:
+            report(f"agy-docs: --doctor --target agy on ROOT missing 5/5 under .agents/skills: {root_doc.stdout!r}")
+            return 1
+        if "Keel apply/archive/sync overlay: ok" not in root_doc.stdout:
+            report(f"agy-docs: --doctor --target agy on ROOT overlay not ok: {root_doc.stdout!r}")
             return 1
 
     print("agy-docs scenario passed.")
