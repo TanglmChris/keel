@@ -17,7 +17,7 @@ Each command orders the steps of one `keel` CLI flow; the CLI does the work and 
 | `/keel:shift` | `keel shift check`, `keel shift ready --wake` | change this session's shift: check loose ends, write the note, arm the wake |
 | `/keel:feedback <one sentence>` | `keel feedback` | draft a redacted issue for Keel from any project — version, reproduction, near-duplicates — and create it only after you agree |
 
-These six are Claude Code commands. Codex plugins carry skills and no commands, so on Codex run the `keel` CLI flow directly (`keel feedback` is a CLI first, and works the same on any host).
+These six are Claude Code commands. Codex and AGY plugins carry skills and no commands (AGY never loads plugin `commands/`), so on Codex and AGY run the `keel` CLI flow directly (`keel feedback` is a CLI first, and works the same on any host).
 
 ## Skills you can invoke
 

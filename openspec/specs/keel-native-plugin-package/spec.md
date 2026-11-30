@@ -417,8 +417,8 @@ Keel MUST package `plugins/keel/plugin.json` and `plugins/keel/hooks.json` direc
 
 #### Scenario: AGY SessionStart hook projects context in AGY envelope format
 - **WHEN** `plugins/keel/scripts/session-start.js` runs for an AGY session (`--host agy` or AGY camelCase stdin containing `conversationId` / `hookEventName: "SessionStart"`)
-- **THEN** it invokes the shared Keel context projection without writing project state and emits `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}`
-- **AND THEN** version comparison reads `plugins/keel/plugin.json` on AGY while Claude and Codex sessions continue emitting `hookSpecificOutput` and reading their own manifests unchanged
+- **THEN** it invokes the shared Keel context projection without writing project state, falls back from `event.cwd` to `event.workspacePaths[0]` when `event.cwd` is absent, and emits `{"injectSteps": [{"systemMessage": {"systemMessage": "..."}}]}`
+- **AND THEN** version comparison reads `plugins/keel/plugin.json` on AGY and omits Claude's `/reload-plugins` instruction in favor of starting a new session, while Claude and Codex sessions continue emitting `hookSpecificOutput`, reading their own manifests, and retaining `/reload-plugins` unchanged
 
 #### Scenario: Global update gives a read-only notice for AGY without accepting --target
 - **WHEN** `keel --update` runs on a machine whose AGY configuration mounts a Keel plugin
