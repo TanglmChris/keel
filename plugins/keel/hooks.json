@@ -1,0 +1,23 @@
+{
+  "keel": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./scripts/session-start.js --host agy",
+        "timeout": 15
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/pretooluse-guard.js --host agy",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

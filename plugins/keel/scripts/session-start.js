@@ -36,6 +36,25 @@ const TIMEOUT_MS = Number(process.env.KEEL_HOOK_TIMEOUT_MS || 8000) || 8000;
 const MAX_REASONS = 3;
 const MAX_REASON_LENGTH = 300;
 
+function cliHost(argv = process.argv.slice(2)) {
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--host" && argv[i + 1]) return argv[i + 1].trim().toLowerCase();
+    if (argv[i].startsWith("--host=")) return argv[i].slice("--host=".length).trim().toLowerCase();
+  }
+  return "";
+}
+
+function isAgyEvent(event) {
+  if (cliHost() === "agy") return true;
+  if (!event || typeof event !== "object") return false;
+  if (event.hookEventName === "SessionStart") return true;
+  if (typeof event.conversationId === "string" && event.conversationId) return true;
+  if (Array.isArray(event.workspacePaths)) return true;
+  return false;
+}
+
+let agyMode = cliHost() === "agy";
+
 function readStdin() {
   try {
     return fs.readFileSync(0, "utf8");
@@ -49,7 +68,18 @@ function readStdin() {
 // channel, not a replacement: `additionalContext` still carries the full
 // projection to the agent, and a host that does not recognize the field simply
 // ignores it and leaves today's behavior intact.
+// On AGY, SessionStart expects `injectSteps: [{ systemMessage: { systemMessage } }]`
+// without `metadata` (probed on agy 1.5.20: adding `metadata.user_markdown`
+// caused the injected step to be dropped).
 function emit(context, humanMessage) {
+  if (agyMode) {
+    process.stdout.write(
+      `${JSON.stringify({
+        injectSteps: [{ systemMessage: { systemMessage: context } }],
+      })}\n`
+    );
+    return;
+  }
   const payload = {};
   if (humanMessage) payload.systemMessage = humanMessage;
   payload.hookSpecificOutput = {
@@ -123,19 +153,29 @@ function precedentPointer(cwd) {
 // Keel has verified; an unprobed target gets a description instead of an
 // invented command line.
 const HOST_UPDATE = "your host's own plugin update command";
+const AGY_UPDATE = "updating your AGY Keel plugin source or reinstalling via `agy plugin`";
 
 // The plugin's own manifest sits beside this script, so its version is read
 // from `__dirname` rather than from CLAUDE_PLUGIN_ROOT: the path this file was
 // loaded from is a fact, while an environment variable is a claim the host may
 // not have made. Whichever target's manifest is present is the one that ran.
 function pluginManifest() {
-  const targets = [
-    [".claude-plugin", "`claude plugin update`"],
-    [".codex-plugin", HOST_UPDATE],
-  ];
+  const targets = agyMode
+    ? [
+      ["", AGY_UPDATE],
+      [".claude-plugin", "`claude plugin update`"],
+      [".codex-plugin", HOST_UPDATE],
+    ]
+    : [
+      [".claude-plugin", "`claude plugin update`"],
+      [".codex-plugin", HOST_UPDATE],
+      ["", AGY_UPDATE],
+    ];
   for (const [dir, remedy] of targets) {
     try {
-      const manifest = path.join(__dirname, "..", dir, "plugin.json");
+      const manifest = dir
+        ? path.join(__dirname, "..", dir, "plugin.json")
+        : path.join(__dirname, "..", "plugin.json");
       const value = JSON.parse(fs.readFileSync(manifest, "utf8")).version;
       if (typeof value === "string" && value.trim()) {
         return { version: value.trim(), remedy };
@@ -144,7 +184,7 @@ function pluginManifest() {
       // A missing or unreadable manifest is undiscoverable, not drift.
     }
   }
-  return { version: null, remedy: HOST_UPDATE };
+  return { version: null, remedy: agyMode ? AGY_UPDATE : HOST_UPDATE };
 }
 
 // On Claude the plugin is the repository's tagged tree, cached at
@@ -549,6 +589,7 @@ function main() {
   } catch {
     event = {};
   }
+  agyMode = isAgyEvent(event);
   const cwd =
     typeof event.cwd === "string" && event.cwd ? event.cwd : process.cwd();
 
