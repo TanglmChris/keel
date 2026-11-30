@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 5.232.1 - Polish AGY doctor diagnostics, SessionStart wording, and repo skills
+
+- Keep `keel --doctor --target agy` strictly scoped to `.agents/skills` (never falling back to legacy `.codex/skills` or `$CODEX_HOME/prompts` and reporting AGY-accurate remediation wording) (#576).
+- Remove Claude-only `/reload-plugins` drift wording from AGY `SessionStart` notices and fall back to `workspacePaths[0]` when `cwd` is absent (#576).
+- Populate `.agents/skills/openspec-*` in Keel's repository and document AGY read-only `--update` and plugin `commands/` behavior in `docs/updating.md`, `docs/commands.md`, and `docs/commands.zh-CN.md` (#576).
+- Version alignment: the npm package, Claude/Codex/AGY native plugin manifests, protocol docs, and this changelog share Keel 5.232.1; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 5.232.0 - Google Antigravity (AGY) native single-session adapter
 
 - Package AGY native plugin root manifest (`plugins/keel/plugin.json`) and root hooks (`plugins/keel/hooks.json`) alongside `.claude-plugin/` and `.codex-plugin/`, keeping `plugins/keel/plugin.json` version-aligned in `scripts/bump_version.js`, `scripts/validation/baseline.py`, and `scripts/validation/hosts.py`.

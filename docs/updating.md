@@ -1,6 +1,6 @@
 # Updating Keel
 
-A Keel release reaches a machine in four places: the global `keel` CLI, the Claude Code plugin, the Codex plugin, and each project's protocol block and overlays. As of 5.89.0, one command updates the first three. The fourth catches up in each project's own next session.
+A Keel release reaches a machine in five places: the global `keel` CLI, the Claude Code plugin, the Codex plugin, any local Google Antigravity (AGY) plugin mount, and each project's protocol block and overlays. As of 5.89.0, one command updates the first three, and as of 5.232.0 it also prints a read-only notice when AGY mounts the Keel plugin. The project protocol catches up in each project's own next session.
 
 ## One command for the machine
 
@@ -15,6 +15,7 @@ It updates the global CLI, then the Keel plugin of each host it finds installed,
 | CLI | `npm pack @christang/keel`, `npm install -g <tarball>` | the next command that runs `keel` |
 | Claude plugin | `claude plugin marketplace update keel-marketplace`, `claude plugin update keel@keel-marketplace` | a running session's next hook call; its skills after `/reload-plugins` |
 | Codex plugin | `codex plugin marketplace upgrade keel-marketplace`, `codex plugin add keel@keel-marketplace` | a running session's next hook call |
+| AGY plugin | read-only notice only (never modifies `~/.gemini/config/`); update your Keel plugin checkout or reinstall via `agy plugin` | the next AGY session start |
 
 Each component prints one line, `keel update: <component>: <status> - <detail>`, where the status is one of:
 - `updated A -> B` or `current B`; from the default source, the CLI line also names the version the npm registry served as its latest, so `current B` right after a release says the registry you reach does not serve the new one yet (#421);

@@ -350,9 +350,12 @@ function versionReport(cwd, cli, pathCli = null) {
       + "the command `keel context` names on its Protocol: line.");
   }
   const remedy = parts.join(" ");
+  const reloadAdvice = agyMode
+    ? "at the next session start."
+    : "after `/reload-plugins` or at the next session start.";
   return `runtime versions disagree: ${named}${missing}. A session's hooks are `
-    + "fixed when it loads the plugin, so an updated plugin applies after "
-    + `\`/reload-plugins\` or at the next session start. ${remedy}${shadow}`;
+    + `fixed when it loads the plugin, so an updated plugin applies ${reloadAdvice} `
+    + `${remedy}${shadow}`;
 }
 
 // A handed-off run (forward.js, #204) executes the installed version, so its
@@ -590,8 +593,16 @@ function main() {
     event = {};
   }
   agyMode = isAgyEvent(event);
+  const workspacePath =
+    Array.isArray(event.workspacePaths)
+    && typeof event.workspacePaths[0] === "string"
+    && event.workspacePaths[0]
+      ? event.workspacePaths[0]
+      : "";
   const cwd =
-    typeof event.cwd === "string" && event.cwd ? event.cwd : process.cwd();
+    typeof event.cwd === "string" && event.cwd
+      ? event.cwd
+      : (workspacePath || process.cwd());
 
   if (!fs.existsSync(path.join(cwd, "openspec"))) {
     return shiftOnly(cwd);
