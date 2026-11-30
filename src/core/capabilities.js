@@ -20,11 +20,16 @@ const CAPABILITY_COMMANDS = {
     "keel project --target <target> --event worktree --expected-owner <owner> --json",
 };
 
-const SUPPORTED_TARGETS = new Set(["claude", "codex", "opencode", "dsh"]);
+const SUPPORTED_TARGETS = new Set(["claude", "codex", "opencode", "dsh", "agy"]);
 
 function codexHome() {
   const configured = (process.env.CODEX_HOME || "").trim();
   return path.resolve(configured || path.join(os.homedir(), ".codex"));
+}
+
+function agyConfigDir() {
+  const configured = (process.env.KEEL_AGY_CONFIG_DIR || "").trim();
+  return path.resolve(configured || path.join(os.homedir(), ".gemini", "config"));
 }
 
 // Keel's own repository ships the plugin source under plugins/keel/. A project
@@ -57,12 +62,14 @@ function pluginObservation(repo, target) {
   }
   // The plugin source path is meaningful only in Keel's own repository.
   if (!isKeelSourceRepo(repo)) return PLUGIN_RUNTIME_OBSERVATION;
-  const manifestRelative = path.join(
-    "plugins",
-    "keel",
-    target === "codex" ? ".codex-plugin" : ".claude-plugin",
-    "plugin.json"
-  );
+  const manifestRelative = target === "agy"
+    ? path.join("plugins", "keel", "plugin.json")
+    : path.join(
+      "plugins",
+      "keel",
+      target === "codex" ? ".codex-plugin" : ".claude-plugin",
+      "plugin.json"
+    );
   const manifestPath = path.join(repo, manifestRelative);
   let sourceState = `plugin source absent at ${manifestRelative}`;
   if (fs.existsSync(manifestPath)) {
@@ -106,6 +113,20 @@ function targetObservation(repo, target) {
         + "no session-start, resume or compaction hook (probed with DSH "
         + "0.2.2-rc.1, 2026-11-08), so the AGENTS.md bootstrap is the entry; "
         + "installation, trust and behavior are not verifiable from Keel"
+    );
+  } else if (target === "agy") {
+    const configDir = agyConfigDir();
+    const globalPluginsJson = path.join(configDir, "plugins.json");
+    const globalPluginsDir = path.join(configDir, "plugins", "keel", "plugin.json");
+    const wsPluginsDir = path.join(repo, ".agents", "plugins", "keel", "plugin.json");
+    const wsPluginsJson = path.join(repo, ".agents", "plugins.json");
+    const hasConfig = [globalPluginsJson, globalPluginsDir, wsPluginsDir, wsPluginsJson]
+      .some((candidate) => fs.existsSync(candidate));
+    observations.push(
+      hasConfig
+        ? "AGY plugin configuration exists but enablement, trust, version, and "
+            + "blocking behavior are unverified"
+        : "AGY activation evidence is unavailable"
     );
   } else if (target === "codex") {
     const hooks = path.join(codexHome(), "hooks.json");
@@ -160,12 +181,12 @@ function probeCapabilities(repo, target) {
 }
 
 function guardDiagnostics(repo, target) {
-  // The write guard is Claude-only in v4: the plugin ships a deterministic
-  // manifest-gated PreToolUse denial, but runtime activation, trust, and
-  // reliable blocking cannot be verified from Keel Core, so the shipped
-  // level stays advisory until behaviorally probed. Other targets have no
-  // verified guard hook surface and stay manual.
-  if (target !== "claude") {
+  // The write guard ships native PreToolUse hooks for Claude and AGY: the
+  // plugin ships deterministic manifest-gated PreToolUse denial, but runtime
+  // activation, trust, and reliable blocking cannot be verified from Keel Core,
+  // so the shipped level stays advisory until behaviorally probed. Other
+  // targets have no verified guard hook surface and stay manual.
+  if (target !== "claude" && target !== "agy") {
     return {
       enforcement: {
         level: "manual",
@@ -176,6 +197,37 @@ function guardDiagnostics(repo, target) {
     };
   }
   const manifestState = guardStatus(repo).status;
+  if (target === "agy") {
+    return {
+      hookDelivery: {
+        level: "advisory",
+        evidence:
+          "The keel plugin ships an AGY root hooks.json PreToolUse hook; "
+          + "runtime activation, trust, and enablement need native runtime evidence.",
+      },
+      manifest: {
+        level: "advisory",
+        evidence: `keel/guard.json state observed as ${manifestState}.`,
+      },
+      enforcement: {
+        level: "advisory",
+        evidence:
+          "Out-of-Touch denial is deterministic in the shipped hook; promotion "
+          + "above advisory requires behavioral runtime probe evidence of an "
+          + "actual blocked call.",
+      },
+      boundary: {
+        level: "advisory",
+        evidence:
+          "The guard covers AGY file-edit tools (edit_file, write_file), and on "
+          + "run_command only `git push` while keel/config.yaml declares "
+          + "`push:<branch glob>`, `push-protected:<branch glob>`, or "
+          + "`push-tag:<tag glob>`; pass-through emits empty stdout so AGY's "
+          + "own permission policy stays authoritative, and paths outside the "
+          + "repository are not product writes.",
+      },
+    };
+  }
   return {
     hookDelivery: {
       level: "advisory",

@@ -1,0 +1,770 @@
+"""Keel validation: Google Antigravity (AGY) native single-session adapter."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from validation.common import PACKAGE_VERSION, ROOT, report, run_keel
+
+
+def _agy_hook_env(home: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "KEEL_"))}
+    env["HOME"] = str(home)
+    env["KEEL_CLI"] = f'"{shutil.which("node") or "node"}" "{ROOT / "bin" / "keel.js"}"'
+    return env
+
+
+def _init_git_repo(repo: Path) -> None:
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Keel Test"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "keel@example.com"], cwd=repo, check=True)
+
+
+def validate_agy_plugin_package_scenario() -> int:
+    plugin_root = ROOT / "plugins" / "keel"
+    manifest_path = plugin_root / "plugin.json"
+    if not manifest_path.is_file():
+        report("agy-plugin-package: missing plugins/keel/plugin.json")
+        return 1
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        report(f"agy-plugin-package: invalid JSON in plugins/keel/plugin.json: {exc}")
+        return 1
+    if manifest.get("name") != "keel":
+        report(f"agy-plugin-package: plugin.json name is {manifest.get('name')!r}, expected 'keel'")
+        return 1
+    if manifest.get("version") != PACKAGE_VERSION:
+        report(
+            f"agy-plugin-package: plugin.json version is {manifest.get('version')!r}, "
+            f"expected {PACKAGE_VERSION!r}"
+        )
+        return 1
+
+    hooks_path = plugin_root / "hooks.json"
+    if not hooks_path.is_file():
+        report("agy-plugin-package: missing plugins/keel/hooks.json")
+        return 1
+    try:
+        hooks = json.loads(hooks_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        report(f"agy-plugin-package: invalid JSON in plugins/keel/hooks.json: {exc}")
+        return 1
+    keel_hook = hooks.get("keel")
+    if not isinstance(keel_hook, dict):
+        report("agy-plugin-package: hooks.json must declare top-level named hook 'keel'")
+        return 1
+
+    session_start = keel_hook.get("SessionStart")
+    if not isinstance(session_start, list) or len(session_start) == 0:
+        report("agy-plugin-package: hooks.json keel.SessionStart must be a non-empty flat handler list")
+        return 1
+    ss_handler = session_start[0]
+    if not isinstance(ss_handler, dict):
+        report("agy-plugin-package: SessionStart handler must be an object")
+        return 1
+    if "hooks" in ss_handler:
+        report("agy-plugin-package: SessionStart must be flat, not grouped with a nested hooks key")
+        return 1
+    ss_cmd = ss_handler.get("command", "")
+    if "./scripts/session-start.js" not in ss_cmd:
+        report(f"agy-plugin-package: SessionStart command must use relative ./scripts/session-start.js: {ss_cmd!r}")
+        return 1
+    if "--host agy" not in ss_cmd:
+        report(f"agy-plugin-package: SessionStart command must pass --host agy: {ss_cmd!r}")
+        return 1
+
+    pre_tool = keel_hook.get("PreToolUse")
+    if not isinstance(pre_tool, list) or len(pre_tool) == 0:
+        report("agy-plugin-package: hooks.json keel.PreToolUse must be a non-empty grouped list")
+        return 1
+    pt_group = pre_tool[0]
+    if not isinstance(pt_group, dict):
+        report("agy-plugin-package: PreToolUse entry must be an object")
+        return 1
+    if pt_group.get("matcher") != "edit_file|write_file|run_command":
+        report(
+            f"agy-plugin-package: PreToolUse matcher is {pt_group.get('matcher')!r}, "
+            "expected 'edit_file|write_file|run_command'"
+        )
+        return 1
+    pt_handlers = pt_group.get("hooks")
+    if not isinstance(pt_handlers, list) or len(pt_handlers) == 0:
+        report("agy-plugin-package: PreToolUse matcher group must declare a non-empty hooks list")
+        return 1
+    pt_cmd = pt_handlers[0].get("command", "")
+    if "./scripts/pretooluse-guard.js" not in pt_cmd:
+        report(f"agy-plugin-package: PreToolUse command must use relative ./scripts/pretooluse-guard.js: {pt_cmd!r}")
+        return 1
+    if "--host agy" not in pt_cmd:
+        report(f"agy-plugin-package: PreToolUse command must pass --host agy: {pt_cmd!r}")
+        return 1
+
+    for runtime in (".claude-plugin", ".codex-plugin"):
+        other = plugin_root / runtime / "plugin.json"
+        if not other.is_file():
+            report(f"agy-plugin-package: co-located manifest missing: plugins/keel/{runtime}/plugin.json")
+            return 1
+
+    with tempfile.TemporaryDirectory(prefix="keel-agy-bump-") as raw:
+        scratch = Path(raw)
+        for relative in (
+            "package.json",
+            "npm-shrinkwrap.json",
+            ".claude-plugin/marketplace.json",
+            ".claude-plugin/plugin.json",
+            "plugins/keel/plugin.json",
+            "plugins/keel/.claude-plugin/plugin.json",
+            "plugins/keel/.codex-plugin/plugin.json",
+            "scripts/bump_version.js",
+            "scripts/validation/common.py",
+            "AGENTS.md",
+            "keel/CHANGELOG.md",
+        ):
+            (scratch / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / relative, scratch / relative)
+        bumped = subprocess.run(
+            ["node", str(scratch / "scripts/bump_version.js"), "99.0.0"],
+            cwd=scratch,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if bumped.returncode != 0:
+            report(f"agy-plugin-package: bump_version.js failed: {(bumped.stderr or bumped.stdout).strip()}")
+            return 1
+        bumped_manifest = json.loads((scratch / "plugins/keel/plugin.json").read_text(encoding="utf-8"))
+        if bumped_manifest.get("version") != "99.0.0":
+            report(
+                "agy-plugin-package: bump_version.js did not update plugins/keel/plugin.json "
+                f"(got {bumped_manifest.get('version')!r})"
+            )
+            return 1
+
+    print("agy-plugin-package scenario passed.")
+    return 0
+
+
+def validate_agy_session_start_scenario() -> int:
+    script = ROOT / "plugins" / "keel" / "scripts" / "session-start.js"
+    with tempfile.TemporaryDirectory(prefix="keel-agy-ss-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        (repo / "openspec" / "changes").mkdir(parents=True)
+        (repo / "AGENTS.md").write_text(
+            f"# Protocol\n<!-- keel:start version={PACKAGE_VERSION} -->\n<!-- keel:end -->\n",
+            encoding="utf-8",
+        )
+        env = _agy_hook_env(base)
+
+        agy_event = {
+            "conversationId": "conv-agy-1",
+            "workspacePaths": [str(repo)],
+            "transcriptPath": str(base / "transcript.jsonl"),
+            "artifactDirectoryPath": str(base / "artifacts"),
+            "modelName": "gemini-4",
+            "hookEventName": "SessionStart",
+            "cwd": str(repo),
+        }
+
+        # 1) Explicit --host agy invocation
+        res = subprocess.run(
+            ["node", str(script), "--host", "agy"],
+            input=json.dumps(agy_event),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if res.returncode != 0:
+            report(f"agy-session-start: --host agy exited {res.returncode}: {res.stderr.strip()}")
+            return 1
+        try:
+            payload = json.loads(res.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-session-start: stdout is not valid JSON: {exc}; raw={res.stdout!r}")
+            return 1
+        if "hookSpecificOutput" in payload:
+            report("agy-session-start: AGY output must not emit Claude hookSpecificOutput")
+            return 1
+        steps = payload.get("injectSteps")
+        if not isinstance(steps, list):
+            report(f"agy-session-start: missing injectSteps list in {payload!r}")
+            return 1
+        if len(steps) != 1:
+            report(f"agy-session-start: expected 1 injectStep, got {len(steps)}")
+            return 1
+        sys_msg = steps[0].get("systemMessage")
+        if not isinstance(sys_msg, dict):
+            report(f"agy-session-start: injectSteps[0].systemMessage must be an object: {steps[0]!r}")
+            return 1
+        if "metadata" in sys_msg:
+            report("agy-session-start: AGY SessionStart must not include metadata key (silently dropped on agy 1.5.20)")
+            return 1
+        body = sys_msg.get("systemMessage", "")
+        if "Keel session projection" not in body:
+            report(f"agy-session-start: injected message lacks projection header: {body!r}")
+            return 1
+
+        # 2) Auto-detected camelCase stdin without --host flag
+        res_auto = subprocess.run(
+            ["node", str(script)],
+            input=json.dumps(agy_event),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if res_auto.returncode != 0:
+            report(f"agy-session-start: auto-detect exited {res_auto.returncode}: {res_auto.stderr.strip()}")
+            return 1
+        auto_payload = json.loads(res_auto.stdout)
+        if not isinstance(auto_payload.get("injectSteps"), list):
+            report(f"agy-session-start: camelCase stdin without --host did not emit injectSteps: {auto_payload!r}")
+            return 1
+
+        # 3) Root plugin.json version mismatch detection on AGY copy
+        plugin_copy = base / "plugin-copy"
+        shutil.copytree(ROOT / "plugins" / "keel", plugin_copy)
+        m_path = plugin_copy / "plugin.json"
+        m_data = json.loads(m_path.read_text(encoding="utf-8"))
+        m_data["version"] = "5.0.0"
+        m_path.write_text(json.dumps(m_data), encoding="utf-8")
+        res_drift = subprocess.run(
+            ["node", str(plugin_copy / "scripts" / "session-start.js"), "--host", "agy"],
+            input=json.dumps(agy_event),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if res_drift.returncode != 0:
+            report(f"agy-session-start: drift probe exited {res_drift.returncode}")
+            return 1
+        drift_body = json.loads(res_drift.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+        if "plugin 5.0.0" not in drift_body:
+            report(f"agy-session-start: AGY did not read root plugin.json version 5.0.0: {drift_body!r}")
+            return 1
+        if "claude plugin update" in drift_body:
+            report(f"agy-session-start: AGY drift message must not recommend claude plugin update: {drift_body!r}")
+            return 1
+
+        # 4) Claude stdin still emits hookSpecificOutput and reads .claude-plugin remedy
+        claude_copy = base / "claude-copy"
+        shutil.copytree(ROOT / "plugins" / "keel", claude_copy)
+        cm_path = claude_copy / ".claude-plugin" / "plugin.json"
+        cm_data = json.loads(cm_path.read_text(encoding="utf-8"))
+        cm_data["version"] = "5.0.0"
+        cm_path.write_text(json.dumps(cm_data), encoding="utf-8")
+        claude_event = {"session_id": "sess-1", "cwd": str(repo), "source": "startup"}
+        res_claude = subprocess.run(
+            ["node", str(claude_copy / "scripts" / "session-start.js")],
+            input=json.dumps(claude_event),
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        if res_claude.returncode != 0:
+            report(f"agy-session-start: Claude regression exited {res_claude.returncode}")
+            return 1
+        c_payload = json.loads(res_claude.stdout)
+        hso = c_payload.get("hookSpecificOutput")
+        if not isinstance(hso, dict):
+            report(f"agy-session-start: Claude output missing hookSpecificOutput: {c_payload!r}")
+            return 1
+        if "`claude plugin update`" not in hso.get("additionalContext", ""):
+            report(f"agy-session-start: Claude lost its update remedy: {hso!r}")
+            return 1
+
+    print("agy-session-start scenario passed.")
+    return 0
+
+
+def validate_agy_pretooluse_guard_scenario() -> int:
+    script = ROOT / "plugins" / "keel" / "scripts" / "pretooluse-guard.js"
+    with tempfile.TemporaryDirectory(prefix="keel-agy-ptu-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        (repo / "src").mkdir()
+        (repo / "src" / "allowed.txt").write_text("a\n", encoding="utf-8")
+        (repo / "src" / "blocked.txt").write_text("b\n", encoding="utf-8")
+        (repo / "keel").mkdir()
+        (repo / "keel" / "config.yaml").write_text(
+            "authorize:\n"
+            "  - push:agy/*\n"
+            "  - push-protected:main\n",
+            encoding="utf-8",
+        )
+        change_dir = repo / "openspec" / "changes" / "demo"
+        (change_dir / "specs" / "demo-cap").mkdir(parents=True)
+        (change_dir / "proposal.md").write_text("# Proposal\n\n## Why\nDemo.\n\n## What Changes\n- Demo.\n", encoding="utf-8")
+        (change_dir / "design.md").write_text("# Design\n", encoding="utf-8")
+        (change_dir / "specs" / "demo-cap" / "spec.md").write_text(
+            "## ADDED Requirements\n\n### Requirement: Demo\nDemo MUST work.\n\n"
+            "#### Scenario: Demo works\n- **WHEN** tested\n- **THEN** it works\n",
+            encoding="utf-8",
+        )
+        (change_dir / "tasks.md").write_text(
+            "# Tasks\n\n## 1. Demo\n\n- [ ] 1.1 Demo task\n"
+            "  - Covers:\n    - demo-cap / Demo / Demo works\n"
+            "  - Touch:\n    - src/allowed.txt\n"
+            "  - Verify:\n    - Strategy: evidence-first\n    - Reason: test fixture\n    - M1: true\n"
+            "  - Evidence:\n    - Contract: pending\n    - M1: pending\n"
+            "    - Review:\n      - Status: pending\n      - Acceptance check: pending\n"
+            "      - Scope check: pending\n      - Findings: pending\n"
+            "    - Blocker: none\n    - Reauthorizations: none\n\n"
+            "## Invalidates\n\n- None.\n\n## Expectation Coverage\n\n- None.\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+
+        # Verify runGate task-start with target: "agy" writes keel/guard.json by default and skips with --no-guard
+        gate_js = (
+            'const { runGate } = require(process.argv[1]);'
+            'const r1 = runGate(process.argv[2], "task-start", { change: "demo", task: "1.1", target: "agy", noGuard: true });'
+            'const fs = require("fs"); const path = require("path");'
+            'const existsAfterNoGuard = fs.existsSync(path.join(process.argv[2], "keel", "guard.json"));'
+            'const r2 = runGate(process.argv[2], "task-start", { change: "demo", task: "1.1", target: "agy", noGuard: false });'
+            'const existsAfterDefault = fs.existsSync(path.join(process.argv[2], "keel", "guard.json"));'
+            'console.log(JSON.stringify({ s1: r1.status, existsAfterNoGuard, s2: r2.status, existsAfterDefault }));'
+        )
+        gate_res = subprocess.run(
+            ["node", "-e", gate_js, str(ROOT / "src" / "core" / "gates.js"), str(repo)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if gate_res.returncode != 0:
+            report(f"agy-pretooluse-guard: gateTaskStart probe failed: {gate_res.stderr.strip()}")
+            return 1
+        gate_data = json.loads(gate_res.stdout)
+        if gate_data.get("s1") != "pass":
+            report(f"agy-pretooluse-guard: task-start --no-guard did not pass: {gate_data!r}")
+            return 1
+        if gate_data.get("existsAfterNoGuard") is not False:
+            report("agy-pretooluse-guard: task-start --target agy --no-guard must not write keel/guard.json")
+            return 1
+        if gate_data.get("s2") != "pass":
+            report(f"agy-pretooluse-guard: task-start default did not pass: {gate_data!r}")
+            return 1
+        if gate_data.get("existsAfterDefault") is not True:
+            report("agy-pretooluse-guard: task-start --target agy must write keel/guard.json by default")
+            return 1
+
+        env = _agy_hook_env(base)
+
+        def call_guard(tool_name: str, args: dict, explicit_flag: bool = True) -> subprocess.CompletedProcess:
+            cmd = ["node", str(script)]
+            if explicit_flag:
+                cmd.extend(["--host", "agy"])
+            ev = {
+                "conversationId": "conv-agy-2",
+                "cwd": str(repo),
+                "hookEventName": "PreToolUse",
+                "stepIdx": 2,
+                "toolCall": {"id": "call-1", "name": tool_name, "args": args},
+            }
+            return subprocess.run(cmd, input=json.dumps(ev), capture_output=True, text=True, env=env, check=False)
+
+        # 1) edit_file & write_file outside Touch -> deny
+        for tool in ("edit_file", "write_file"):
+            r = call_guard(tool, {"Path": str(repo / "src" / "blocked.txt")})
+            if r.returncode != 0:
+                report(f"agy-pretooluse-guard: {tool} outside Touch exited {r.returncode}")
+                return 1
+            if not r.stdout.strip():
+                report(f"agy-pretooluse-guard: {tool} outside Touch returned empty stdout instead of deny")
+                return 1
+            d = json.loads(r.stdout)
+            if d.get("decision") != "deny":
+                report(f"agy-pretooluse-guard: {tool} outside Touch expected decision deny, got {d!r}")
+                return 1
+            if "hookSpecificOutput" in d:
+                report(f"agy-pretooluse-guard: {tool} AGY response must be top-level decision, not hookSpecificOutput")
+                return 1
+
+        # 2) edit_file inside Touch, record layer, and outside repo -> empty stdout (pass-through)
+        for label, target_path in (
+            ("inside Touch", repo / "src" / "allowed.txt"),
+            ("record layer", change_dir / "tasks.md"),
+            ("outside repo", base / "scratch.txt"),
+        ):
+            r = call_guard("write_file", {"Path": str(target_path)})
+            if r.returncode != 0:
+                report(f"agy-pretooluse-guard: {label} exited {r.returncode}")
+                return 1
+            if r.stdout.strip() != "":
+                report(f"agy-pretooluse-guard: {label} must emit empty stdout on pass-through, got {r.stdout!r}")
+                return 1
+
+        # 3) run_command unauthorized branch -> deny
+        r_unauth = call_guard("run_command", {"CommandLine": "git push origin feature/bad"}, explicit_flag=False)
+        if r_unauth.returncode != 0:
+            report(f"agy-pretooluse-guard: unauthorized push exited {r_unauth.returncode}")
+            return 1
+        d_unauth = json.loads(r_unauth.stdout or "{}")
+        if d_unauth.get("decision") != "deny":
+            report(f"agy-pretooluse-guard: unauthorized push expected decision deny, got {r_unauth.stdout!r}")
+            return 1
+
+        # 4) run_command push-protected branch -> force_ask
+        r_prot = call_guard("run_command", {"CommandLine": "git push origin main"})
+        if r_prot.returncode != 0:
+            report(f"agy-pretooluse-guard: protected push exited {r_prot.returncode}")
+            return 1
+        d_prot = json.loads(r_prot.stdout or "{}")
+        if d_prot.get("decision") != "force_ask":
+            report(f"agy-pretooluse-guard: push-protected expected decision force_ask, got {r_prot.stdout!r}")
+            return 1
+
+        # 5) run_command authorized branch & non-push command -> empty stdout
+        for label, cmdline in (
+            ("authorized push", "git push origin agy/ok"),
+            ("non-push command", "echo hello"),
+        ):
+            r_ok = call_guard("run_command", {"CommandLine": cmdline})
+            if r_ok.returncode != 0:
+                report(f"agy-pretooluse-guard: {label} exited {r_ok.returncode}")
+                return 1
+            if r_ok.stdout.strip() != "":
+                report(f"agy-pretooluse-guard: {label} must emit empty stdout, got {r_ok.stdout!r}")
+                return 1
+
+    print("agy-pretooluse-guard scenario passed.")
+    return 0
+
+
+def _agy_cli_env(home: Path, agy_config: Path | None = None, bin_dir: Path | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "KEEL_"))}
+    env["HOME"] = str(home)
+    env["CODEX_HOME"] = str(home / "codex-home")
+    if agy_config is not None:
+        env["KEEL_AGY_CONFIG_DIR"] = str(agy_config)
+    if bin_dir is not None:
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
+def validate_agy_capabilities_project_scenario() -> int:
+    with tempfile.TemporaryDirectory(prefix="keel-agy-cap-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        env = _agy_cli_env(base, base / "agy-cfg")
+
+        cap = run_keel(repo, "capabilities", "--target", "agy", "--json", env=env)
+        if cap.returncode != 0:
+            report(f"agy-capabilities-project: capabilities exited {cap.returncode}: {(cap.stderr or cap.stdout).strip()}")
+            return 1
+        payload = json.loads(cap.stdout)
+        if payload.get("target") != "agy":
+            report(f"agy-capabilities-project: target is {payload.get('target')!r}, expected 'agy'")
+            return 1
+        caps = payload.get("capabilities", {})
+        if len(caps) != 6:
+            report(f"agy-capabilities-project: expected 6 capabilities, got {sorted(caps)}")
+            return 1
+        not_manual = [name for name, item in caps.items() if item.get("level") != "manual"]
+        if not_manual:
+            report(f"agy-capabilities-project: core capabilities must stay manual: {not_manual}")
+            return 1
+        guard = payload.get("guard", {})
+        if guard.get("enforcement", {}).get("level") != "advisory":
+            report(f"agy-capabilities-project: guard.enforcement must be advisory, got {guard!r}")
+            return 1
+        boundary_ev = guard.get("boundary", {}).get("evidence", "")
+        for tool_name in ("edit_file", "write_file", "run_command"):
+            if tool_name not in boundary_ev:
+                report(f"agy-capabilities-project: guard.boundary evidence missing {tool_name!r}: {boundary_ev!r}")
+                return 1
+        comp = payload.get("compaction", {})
+        if comp.get("postCompactReinjection", {}).get("level") != "manual":
+            report(f"agy-capabilities-project: compaction must stay manual, got {comp!r}")
+            return 1
+
+        plain = run_keel(repo, "capabilities", "--target", "agy", env=env)
+        if plain.returncode != 0:
+            report(f"agy-capabilities-project: plain capabilities exited {plain.returncode}")
+            return 1
+        if "Target capabilities (agy):" not in plain.stdout:
+            report(f"agy-capabilities-project: plain capabilities missing header: {plain.stdout!r}")
+            return 1
+
+        # Projection structure matches codex
+        _init_git_repo(repo)
+        init = run_keel(repo, "--init", "--target", "codex", env=env)
+        if init.returncode != 0:
+            report(f"agy-capabilities-project: codex init failed: {(init.stderr or init.stdout).strip()}")
+            return 1
+        proj_agy = run_keel(repo, "project", "--target", "agy", "--event", "startup", "--json", env=env)
+        if proj_agy.returncode != 0:
+            report(f"agy-capabilities-project: project agy exited {proj_agy.returncode}: {(proj_agy.stderr or proj_agy.stdout).strip()}")
+            return 1
+        proj_codex = run_keel(repo, "project", "--target", "codex", "--event", "startup", "--json", env=env)
+        if proj_codex.returncode != 0:
+            report(f"agy-capabilities-project: project codex exited {proj_codex.returncode}")
+            return 1
+        agy_data = json.loads(proj_agy.stdout)
+        codex_data = json.loads(proj_codex.stdout)
+        if set(agy_data) != set(codex_data):
+            report(f"agy-capabilities-project: project keys differ: agy={sorted(agy_data)} codex={sorted(codex_data)}")
+            return 1
+        if agy_data.get("target") != "agy":
+            report(f"agy-capabilities-project: project target is {agy_data.get('target')!r}, expected 'agy'")
+            return 1
+
+    print("agy-capabilities-project scenario passed.")
+    return 0
+
+
+def validate_agy_init_doctor_update_scenario() -> int:
+    with tempfile.TemporaryDirectory(prefix="keel-agy-init-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        agy_cfg = base / "agy-config"
+        agy_cfg.mkdir()
+
+        # PATH with node/git/python3 but no agy binary
+        clean_bin = base / "clean-bin"
+        clean_bin.mkdir()
+        for tool in ("node", "git", "python3", "sh"):
+            found = shutil.which(tool)
+            if found:
+                (clean_bin / tool).symlink_to(found)
+        env_no_agy = _agy_cli_env(base, agy_cfg)
+        env_no_agy["PATH"] = str(clean_bin)
+
+        # 1) Direct install_to_repo.py --target agy works
+        direct_repo = base / "direct-repo"
+        direct_repo.mkdir()
+        direct = subprocess.run(
+            ["python3", str(ROOT / "scripts" / "install_to_repo.py"), str(direct_repo), "--target", "agy"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if direct.returncode != 0:
+            report(f"agy-init-doctor-update: install_to_repo.py --target agy exited {direct.returncode}: {(direct.stderr or direct.stdout).strip()}")
+            return 1
+        if not (direct_repo / "AGENTS.md").is_file():
+            report("agy-init-doctor-update: install_to_repo.py --target agy did not write AGENTS.md")
+            return 1
+
+        # 2) keel --init --target agy, --check, --doctor (missing agy CLI and absent plugins.json)
+        init = run_keel(repo, "--init", "--target", "agy", env=env_no_agy)
+        if init.returncode != 0:
+            report(f"agy-init-doctor-update: --init --target agy exited {init.returncode}: {(init.stderr or init.stdout).strip()}")
+            return 1
+        if not (repo / "AGENTS.md").is_file():
+            report("agy-init-doctor-update: --init --target agy did not create AGENTS.md")
+            return 1
+        if not (repo / ".agents" / "skills" / "openspec-apply-change" / "SKILL.md").is_file():
+            report("agy-init-doctor-update: --init --target agy did not create .agents/skills/openspec-apply-change/SKILL.md")
+            return 1
+        if (repo / ".claude").exists():
+            report("agy-init-doctor-update: --init --target agy must not create .claude/")
+            return 1
+
+        chk = run_keel(repo, "--check", "--target", "agy", env=env_no_agy)
+        if chk.returncode != 0:
+            report(f"agy-init-doctor-update: --check --target agy exited {chk.returncode}: {(chk.stderr or chk.stdout).strip()}")
+            return 1
+
+        doc_absent = run_keel(repo, "--doctor", "--target", "agy", env=env_no_agy)
+        if doc_absent.returncode != 0:
+            report(f"agy-init-doctor-update: --doctor --target agy without agy CLI exited {doc_absent.returncode}")
+            return 1
+        if "Target capabilities (agy):" not in doc_absent.stdout:
+            report(f"agy-init-doctor-update: doctor missing 'Target capabilities (agy):': {doc_absent.stdout!r}")
+            return 1
+        if "AGY CLI: not found" not in doc_absent.stdout:
+            report(f"agy-init-doctor-update: doctor missing 'AGY CLI: not found': {doc_absent.stdout!r}")
+            return 1
+        if "AGY plugin config: not found" not in doc_absent.stdout:
+            report(f"agy-init-doctor-update: doctor missing 'AGY plugin config: not found': {doc_absent.stdout!r}")
+            return 1
+
+        # 3) Configure stub agy CLI, plugins.json mounting keel, disabled config.json, and workspace .agents/plugins
+        stub_bin = base / "stub-bin"
+        stub_bin.mkdir()
+        for tool in ("node", "git", "python3", "sh"):
+            found = shutil.which(tool)
+            if found:
+                (stub_bin / tool).symlink_to(found)
+        stub_agy = stub_bin / "agy"
+        stub_agy.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '1.5.20'; exit 0; fi\nexit 0\n", encoding="utf-8")
+        stub_agy.chmod(0o755)
+        plugins_json = agy_cfg / "plugins.json"
+        plugins_json_content = json.dumps({"entries": [{"path": str(ROOT / "plugins")}]}) + "\n"
+        plugins_json.write_text(plugins_json_content, encoding="utf-8")
+        config_json = agy_cfg / "config.json"
+        config_json.write_text(json.dumps({"plugins": {"keel": {"enabled": False}}}) + "\n", encoding="utf-8")
+        (repo / ".agents" / "plugins" / "keel").mkdir(parents=True)
+        (repo / ".agents" / "plugins" / "keel" / "plugin.json").write_text('{"name":"keel"}\n', encoding="utf-8")
+
+        env_stub = _agy_cli_env(base, agy_cfg)
+        env_stub["PATH"] = str(stub_bin)
+        doc_present = run_keel(repo, "--doctor", "--target", "agy", env=env_stub)
+        if doc_present.returncode != 0:
+            report(f"agy-init-doctor-update: --doctor --target agy with stub exited {doc_present.returncode}")
+            return 1
+        if "AGY CLI: ok - 1.5.20" not in doc_present.stdout:
+            report(f"agy-init-doctor-update: doctor missing stub AGY CLI version: {doc_present.stdout!r}")
+            return 1
+        if "plugins.json" not in doc_present.stdout:
+            report(f"agy-init-doctor-update: doctor did not mention plugins.json: {doc_present.stdout!r}")
+            return 1
+        if ".agents/plugins" not in doc_present.stdout:
+            report(f"agy-init-doctor-update: doctor did not mention .agents/plugins: {doc_present.stdout!r}")
+            return 1
+        if "disabled" not in doc_present.stdout:
+            report(f"agy-init-doctor-update: doctor did not report disabled keel entry from config.json: {doc_present.stdout!r}")
+            return 1
+
+        # 4) --uninstall --target agy --dry-run states shared surface and keeps .claude untouched
+        init_claude = run_keel(repo, "--init", "--target", "claude", env=env_stub)
+        if init_claude.returncode != 0:
+            report(f"agy-init-doctor-update: claude init failed: {init_claude.stderr.strip()}")
+            return 1
+        uninst = run_keel(repo, "--uninstall", "--target", "agy", "--dry-run", env=env_stub)
+        if uninst.returncode != 0:
+            report(f"agy-init-doctor-update: --uninstall --target agy --dry-run exited {uninst.returncode}")
+            return 1
+        if "shared with Codex" not in uninst.stdout:
+            report(f"agy-init-doctor-update: uninstall plan missing shared-surface note: {uninst.stdout!r}")
+            return 1
+
+        # 5) keel gate task-start --target agy via CLI writes keel/guard.json by default
+        cdir = repo / "openspec" / "changes" / "cli-demo"
+        (cdir / "specs" / "cli-cap").mkdir(parents=True)
+        (cdir / "proposal.md").write_text("# Proposal\n\n## Why\nDemo.\n\n## What Changes\n- Demo.\n", encoding="utf-8")
+        (cdir / "design.md").write_text("# Design\n", encoding="utf-8")
+        (cdir / "specs" / "cli-cap" / "spec.md").write_text(
+            "## ADDED Requirements\n\n### Requirement: CliDemo\nCliDemo MUST work.\n\n"
+            "#### Scenario: CliDemo works\n- **WHEN** run\n- **THEN** ok\n",
+            encoding="utf-8",
+        )
+        (cdir / "tasks.md").write_text(
+            "# Tasks\n\n## 1. Demo\n\n- [ ] 1.1 Demo\n"
+            "  - Covers:\n    - cli-cap / CliDemo / CliDemo works\n"
+            "  - Touch:\n    - AGENTS.md\n"
+            "  - Verify:\n    - Strategy: evidence-first\n    - Reason: test fixture\n    - M1: true\n"
+            "  - Evidence:\n    - Contract: pending\n    - M1: pending\n"
+            "    - Review:\n      - Status: pending\n      - Acceptance check: pending\n      - Scope check: pending\n      - Findings: pending\n"
+            "    - Blocker: none\n    - Reauthorizations: none\n\n"
+            "## Invalidates\n\n- None.\n\n## Expectation Coverage\n\n- None.\n",
+            encoding="utf-8",
+        )
+        gate_cli = run_keel(repo, "gate", "task-start", "--change", "cli-demo", "--task", "1.1", "--target", "agy", "--json", env=env_stub)
+        if gate_cli.returncode != 0:
+            report(f"agy-init-doctor-update: CLI gate task-start --target agy failed: {(gate_cli.stderr or gate_cli.stdout).strip()}")
+            return 1
+        if not (repo / "keel" / "guard.json").is_file():
+            report("agy-init-doctor-update: CLI gate task-start --target agy did not write keel/guard.json")
+            return 1
+
+        # 6) keel --update rejects --target agy, and without --target emits read-only AGY notice without modifying agy_cfg
+        upd_bad = run_keel(repo, "--update", "--target", "agy", env=env_stub)
+        if upd_bad.returncode == 0:
+            report("agy-init-doctor-update: keel --update --target agy must exit non-zero")
+            return 1
+        if "does not accept --target" not in upd_bad.stderr:
+            report(f"agy-init-doctor-update: keel --update --target agy wrong error: {upd_bad.stderr!r}")
+            return 1
+
+        upd_env = dict(env_stub)
+        upd_env["KEEL_UPDATE_NPM"] = str(stub_bin / "npm")
+        upd_env["KEEL_UPDATE_CLAUDE"] = str(stub_bin / "missing-claude")
+        upd_env["KEEL_UPDATE_CODEX"] = str(stub_bin / "missing-codex")
+        stub_npm = stub_bin / "npm"
+        stub_npm.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"pack\" ]; then\n"
+            "  dest=\"\"\n"
+            "  while [ $# -gt 0 ]; do\n"
+            "    if [ \"$1\" = \"--pack-destination\" ]; then shift; dest=\"$1\"; fi\n"
+            "    shift\n"
+            "  done\n"
+            "  if [ -n \"$dest\" ]; then : > \"$dest/keel-0.0.0.tgz\"; fi\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        stub_npm.chmod(0o755)
+        upd_ok = run_keel(repo, "--update", env=upd_env)
+        if upd_ok.returncode != 0:
+            report(f"agy-init-doctor-update: keel --update exited {upd_ok.returncode}: {(upd_ok.stderr or upd_ok.stdout).strip()}")
+            return 1
+        if "agy plugin" not in upd_ok.stdout:
+            report(f"agy-init-doctor-update: keel --update missing read-only agy plugin notice: {upd_ok.stdout!r}")
+            return 1
+        if plugins_json.read_text(encoding="utf-8") != plugins_json_content:
+            report("agy-init-doctor-update: keel --update mutated KEEL_AGY_CONFIG_DIR/plugins.json")
+            return 1
+
+    print("agy-init-doctor-update scenario passed.")
+    return 0
+
+
+def validate_agy_docs_scenario() -> int:
+    with tempfile.TemporaryDirectory(prefix="keel-agy-docs-") as raw:
+        base = Path(raw).resolve()
+        env = _agy_cli_env(base, base / "agy-cfg")
+
+        help_res = run_keel(ROOT, "--help", env=env)
+        if help_res.returncode != 0:
+            report(f"agy-docs: --help exited {help_res.returncode}")
+            return 1
+        target_lines = [line for line in help_res.stdout.splitlines() if "--target claude|" in line]
+        if not target_lines:
+            report("agy-docs: --help printed no --target lines")
+            return 1
+        missing_agy = [line.strip() for line in target_lines if "agy" not in line]
+        if missing_agy:
+            report(f"agy-docs: --help target lines without agy: {missing_agy}")
+            return 1
+
+        bare = run_keel(base, "--init", "--target", env=env)
+        if bare.returncode == 0:
+            report("agy-docs: --init --target with no value unexpectedly succeeded")
+            return 1
+        if "agy" not in bare.stderr:
+            report(f"agy-docs: missing-target error does not name agy: {bare.stderr!r}")
+            return 1
+
+    bootstrap = (ROOT / "assets" / "bootstrap" / "AGENTS.md").read_text(encoding="utf-8")
+    if "On Claude and AGY a passing `task-start` guards it by default" not in bootstrap:
+        report("agy-docs: assets/bootstrap/AGENTS.md must name Claude and AGY for default task-start guard")
+        return 1
+
+    agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    if "on Claude and AGY a passing `task-start` writes the disposable write-guard manifest by default" not in agents_md:
+        report("agy-docs: AGENTS.md must name Claude and AGY for default task-start guard")
+        return 1
+
+    for name in ("README.md", "README.zh-CN.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        if "--target agy" not in text:
+            report(f"agy-docs: {name} does not document --target agy")
+            return 1
+        if "AGY" not in text.splitlines()[4]:
+            report(f"agy-docs: {name} tagline does not name AGY")
+            return 1
+        if "AGY" not in text.splitlines()[8]:
+            report(f"agy-docs: {name} targets badge does not name AGY")
+            return 1
+
+    print("agy-docs scenario passed.")
+    return 0

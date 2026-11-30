@@ -662,11 +662,11 @@ function taskStartChecked(repo, options) {
   );
   // The disposable guard manifest and the explicit --record anchor
   // replacement are the only permitted gate writes: each happens only on a
-  // passing task-start (guard: Claude target without --no-guard, replacing
-  // any previous task's manifest in the one-shot single-task model).
+  // passing task-start (guard: Claude or AGY target without --no-guard,
+  // replacing any previous task's manifest in the one-shot single-task model).
   if (
     result.status === "pass"
-    && (options.target || "claude") === "claude"
+    && ["claude", "agy"].includes(options.target || "claude")
     && !options.noGuard
   ) {
     const guard = startGuard(repo, {

@@ -14,6 +14,7 @@ from validation import skipspecs
 from validation import feedback
 from validation import sync
 from validation import codexhost
+from validation import agy
 
 
 
@@ -585,6 +586,12 @@ SCENARIOS: tuple = (
     ("dsh-binary", dsh.validate_dsh_binary_scenario),
     ("dsh-uninstall-shared", dsh.validate_dsh_uninstall_shared_scenario),
     ("dsh-docs", dsh.validate_dsh_docs_scenario),
+    ("agy-plugin-package", agy.validate_agy_plugin_package_scenario),
+    ("agy-session-start", agy.validate_agy_session_start_scenario),
+    ("agy-pretooluse-guard", agy.validate_agy_pretooluse_guard_scenario),
+    ("agy-capabilities-project", agy.validate_agy_capabilities_project_scenario),
+    ("agy-init-doctor-update", agy.validate_agy_init_doctor_update_scenario),
+    ("agy-docs", agy.validate_agy_docs_scenario),
     ("change-close-skip-specs", skipspecs.validate_change_close_skip_specs_scenario),
     ("chat-wake-once", chatwake.validate_chat_wake_once_scenario),
     ("chat-wake-race", chatwake.validate_chat_wake_race_scenario),
