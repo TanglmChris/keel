@@ -27,6 +27,35 @@ const RTL_TOOLCHAIN = "rtl_ppa_prj docs/toolchain.md (main 632ad85)";
 const DSH_MAC_BUNDLE = "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
 
 const BUNDLED = {
+  agy: {
+    executable: "agy",
+    command: 'cd {dir} && {executable} --sandbox --output-format text -p="$(cat {prompt})" > {out} 2> {out}.stderr',
+    sandbox: { helper: null, implementation: null },
+    ownSandbox: "--sandbox confines terminal commands only and does not restrict edit_file/write_file; headless mode auto-denies unapproved tools while exiting 0 (inspect {out}.stderr), and a separate worktree is a collaboration boundary rather than an OS write sandbox (agy 1.5.20, 2026-11-30)",
+    sendsTo: "Google, under the Google account or Gemini API key configured in Antigravity CLI",
+    pitfalls: [
+      {
+        date: "2026-11-30",
+        source: "agy 1.5.20 live probe & https://antigravity.google/docs/cli/headless.md (#576)",
+        text: "`-p` requires a value argument (bare `-p` exits 2 with `flag needs an argument: -p`, and `-p -` sends literal `\"-\"`). Passing `-p=\"$(cat {prompt})\"` handles leading `---` safely, strips trailing newlines and NULs, and hits Linux's 128 KiB `MAX_ARG_STRLEN` single-argument limit on oversized briefs (use `--input-format stream-json --output-format stream-json` for large prompts).",
+      },
+      {
+        date: "2026-11-30",
+        source: "agy 1.5.20 live probe & https://antigravity.google/docs/cli/headless.md (#576)",
+        text: "Unapproved tool calls in headless mode are auto-denied while still exiting 0 with a notice on stderr (`{out}.stderr`). Configure scoped `permissions.allow` rules in `~/.gemini/antigravity-cli/settings.json` for implementation runs (or pass `--dangerously-skip-permissions` only in a trusted isolated worktree), and always inspect `{out}.stderr` and `{out}` (or use `--output-format json` and check `.status == \"SUCCESS\"`).",
+      },
+      {
+        date: "2026-11-30",
+        source: "agy 1.5.20 live probe (#576)",
+        text: "`--mode plan` has no effect when `--disable-slash-commands` is passed (prints a warning), and `--sandbox` confines terminal commands rather than enforcing a read-only workspace, so always run in a separate worktree.",
+      },
+      {
+        date: "2026-11-30",
+        source: "https://antigravity.google/docs/cli/headless.md (#576)",
+        text: "Headless mode reuses cached credentials from an interactive `agy` session (or `modelProvider: \"gemini\"` with `GEMINI_API_KEY`); unauthenticated runs exit non-zero with `authentication required`.",
+      },
+    ],
+  },
   codex: {
     executable: "codex",
     command: "{executable} exec -s {sandbox} -C {dir} -o {out} - < {prompt}",
