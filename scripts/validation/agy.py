@@ -1,6 +1,7 @@
 """Keel validation: Google Antigravity (AGY) native single-session adapter."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -77,6 +78,35 @@ def validate_agy_plugin_package_scenario() -> int:
     if "--host agy" not in ss_cmd:
         report(f"agy-plugin-package: SessionStart command must pass --host agy: {ss_cmd!r}")
         return 1
+    ss_mail = [
+        h for h in session_start
+        if isinstance(h, dict) and "./scripts/agy-mail-hook.js" in str(h.get("command", ""))
+    ]
+    if len(ss_mail) != 1:
+        report(f"agy-plugin-package: SessionStart must declare one agy-mail-hook.js handler: {session_start!r}")
+        return 1
+    if "session-start" not in str(ss_mail[0].get("command", "")):
+        report(f"agy-plugin-package: SessionStart mail handler must pass session-start: {ss_mail[0]!r}")
+        return 1
+
+    pre_inv = keel_hook.get("PreInvocation")
+    if not isinstance(pre_inv, list) or len(pre_inv) == 0:
+        report("agy-plugin-package: hooks.json keel.PreInvocation must be a non-empty flat handler list")
+        return 1
+    pi_handler = pre_inv[0]
+    if not isinstance(pi_handler, dict):
+        report("agy-plugin-package: PreInvocation handler must be an object")
+        return 1
+    if "hooks" in pi_handler:
+        report("agy-plugin-package: PreInvocation must be flat, not grouped with a nested hooks key")
+        return 1
+    pi_cmd = pi_handler.get("command", "")
+    if "./scripts/agy-mail-hook.js" not in pi_cmd:
+        report(f"agy-plugin-package: PreInvocation command must use relative ./scripts/agy-mail-hook.js: {pi_cmd!r}")
+        return 1
+    if "pre-invocation" not in pi_cmd:
+        report(f"agy-plugin-package: PreInvocation command must pass pre-invocation: {pi_cmd!r}")
+        return 1
 
     pre_tool = keel_hook.get("PreToolUse")
     if not isinstance(pre_tool, list) or len(pre_tool) == 0:
@@ -143,6 +173,33 @@ def validate_agy_plugin_package_scenario() -> int:
                 "agy-plugin-package: bump_version.js did not update plugins/keel/plugin.json "
                 f"(got {bumped_manifest.get('version')!r})"
             )
+            return 1
+
+    agy_bin = shutil.which("agy")
+    if agy_bin:
+        validated = subprocess.run(
+            [agy_bin, "plugin", "validate", "--json", str(plugin_root)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if validated.returncode != 0:
+            report(f"agy-plugin-package: `agy plugin validate` exited {validated.returncode}: {(validated.stdout + validated.stderr).strip()[:400]}")
+            return 1
+        try:
+            v_payload = json.loads(validated.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-plugin-package: `agy plugin validate --json` emitted invalid JSON: {exc}")
+            return 1
+        err_findings = [f for f in (v_payload.get("findings") or []) if f.get("severity") == "error"]
+        if err_findings:
+            report(f"agy-plugin-package: `agy plugin validate` reported errors: {err_findings!r}")
+            return 1
+        skills_count = (v_payload.get("components") or {}).get("skills")
+        if skills_count != 10:
+            report(f"agy-plugin-package: `agy plugin validate` reported skills={skills_count!r}, expected 10")
             return 1
 
     print("agy-plugin-package scenario passed.")
@@ -832,9 +889,21 @@ def validate_agy_docs_scenario() -> int:
         report("agy-docs: assets/bootstrap/AGENTS.md must name Claude and AGY for default task-start guard")
         return 1
 
-    agents_md = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    agents_raw = (ROOT / "AGENTS.md").read_bytes()
+    if len(agents_raw) > 24000:
+        report(
+            f"agy-docs: AGENTS.md is {len(agents_raw)} bytes, exceeding AGY's 24000-byte per-file rule cap"
+        )
+        return 1
+    agents_md = agents_raw.decode("utf-8")
     if "on Claude and AGY a passing `task-start` writes the disposable write-guard manifest by default" not in agents_md:
         report("agy-docs: AGENTS.md must name Claude and AGY for default task-start guard")
+        return 1
+    if "PreInvocation" not in agents_md:
+        report("agy-docs: AGENTS.md must name AGY PreInvocation mailbox notices")
+        return 1
+    if "agy, codex, dsh" not in agents_md:
+        report("agy-docs: AGENTS.md must name agy beside codex and dsh for external model CLIs")
         return 1
 
     for name in ("README.md", "README.zh-CN.md"):
@@ -892,4 +961,305 @@ def validate_agy_docs_scenario() -> int:
             return 1
 
     print("agy-docs scenario passed.")
+    return 0
+
+
+def validate_agy_mail_hook_scenario() -> int:
+    hook_script = ROOT / "plugins" / "keel" / "scripts" / "agy-mail-hook.js"
+    if not hook_script.is_file():
+        report("agy-mail-hook: missing plugins/keel/scripts/agy-mail-hook.js")
+        return 1
+
+    def mail_store_hashes(repo: Path) -> dict[str, str]:
+        hashes: dict[str, str] = {}
+        for sub in (".git/keel-chat", ".git/keel-mailbox"):
+            root_dir = repo / sub
+            if not root_dir.exists():
+                continue
+            for entry in sorted(root_dir.rglob("*")):
+                if entry.is_file():
+                    rel = entry.relative_to(repo).as_posix()
+                    hashes[rel] = hashlib.sha256(entry.read_bytes()).hexdigest()
+        return hashes
+
+    def run_hook(
+        event_arg: str | None,
+        payload: dict,
+        env: dict[str, str],
+        cwd: Path,
+    ) -> subprocess.CompletedProcess[str]:
+        cmd = ["node", str(hook_script)]
+        if event_arg is not None:
+            cmd.append(event_arg)
+        return subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="keel-agy-mail-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        (repo / "README.md").write_text("demo\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+
+        tmp_dedup = base / "tmp"
+        tmp_dedup.mkdir()
+        env = _agy_hook_env(base / "home")
+        env["TMPDIR"] = str(tmp_dedup)
+        env["KEEL_AGY_MAIL_CACHE_DIR"] = str(tmp_dedup)
+
+        # 1. Unbound worktree stays quiet.
+        unbound = run_hook(
+            "session-start",
+            {"cwd": str(repo), "conversationId": "conv-unbound", "hookEventName": "SessionStart"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if unbound.returncode != 0:
+            report(f"agy-mail-hook: unbound session-start exited {unbound.returncode}: {unbound.stderr}")
+            return 1
+        if unbound.stdout.strip():
+            report(f"agy-mail-hook: unbound worktree must stay quiet, got: {unbound.stdout!r}")
+            return 1
+
+        # Bind receiver role; empty inbox stays quiet.
+        bind = run_keel(repo, "mail", "role", "--set", "receiver", env=env)
+        if bind.returncode != 0:
+            report(f"agy-mail-hook: failed to bind role: {bind.stderr}")
+            return 1
+        empty = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-empty", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if empty.returncode != 0:
+            report(f"agy-mail-hook: empty inbox exited {empty.returncode}: {empty.stderr}")
+            return 1
+        if empty.stdout.strip():
+            report(f"agy-mail-hook: empty inbox must stay quiet, got: {empty.stdout!r}")
+            return 1
+
+        # Send first unread message from sender -> receiver.
+        sender_env = {**env, "KEEL_MAIL_ROLE": "sender"}
+        sent1 = run_keel(
+            repo,
+            "mail",
+            "send",
+            "--to",
+            "receiver",
+            "--subject",
+            "First AGY ping",
+            "--body",
+            "hello from sender",
+            env=sender_env,
+        )
+        if sent1.returncode != 0:
+            report(f"agy-mail-hook: failed to send first mail: {sent1.stderr}")
+            return 1
+        before_hashes = mail_store_hashes(repo)
+        if not before_hashes:
+            report("agy-mail-hook: expected mailbox/chat store files after mail send")
+            return 1
+
+        # 2. SessionStart announces unread mail in AGY injectSteps envelope without mutating store.
+        ss = run_hook(
+            "session-start",
+            {"cwd": str(repo), "conversationId": "conv-1", "hookEventName": "SessionStart"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if ss.returncode != 0:
+            report(f"agy-mail-hook: session-start with unread mail exited {ss.returncode}: {ss.stderr}")
+            return 1
+        try:
+            ss_out = json.loads(ss.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-mail-hook: session-start stdout is not JSON: {exc}: {ss.stdout!r}")
+            return 1
+        if "hookSpecificOutput" in ss_out:
+            report(f"agy-mail-hook: AGY output must not emit Claude hookSpecificOutput: {ss_out!r}")
+            return 1
+        if ss_out.get("terminationBehavior") == "terminate":
+            report(f"agy-mail-hook: notice must never set terminationBehavior=terminate: {ss_out!r}")
+            return 1
+        ss_steps = ss_out.get("injectSteps")
+        if not isinstance(ss_steps, list) or len(ss_steps) != 1:
+            report(f"agy-mail-hook: session-start injectSteps invalid: {ss_out!r}")
+            return 1
+        ss_text = ((ss_steps[0].get("systemMessage") or {}).get("systemMessage")) or ""
+        if "First AGY ping" not in ss_text:
+            report(f"agy-mail-hook: session-start notice missing subject: {ss_text!r}")
+            return 1
+        if "grants no" not in ss_text.lower() and "data" not in ss_text.lower():
+            report(f"agy-mail-hook: session-start notice missing data-only statement: {ss_text!r}")
+            return 1
+        after_hashes = mail_store_hashes(repo)
+        if after_hashes != before_hashes:
+            report(f"agy-mail-hook: hook mutated mailbox/chat store: before={before_hashes} after={after_hashes}")
+            return 1
+
+        # 3. Immediate PreInvocation(0) for same conversationId with unchanged unread is deduplicated.
+        dup = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if dup.returncode != 0:
+            report(f"agy-mail-hook: dedup pre-invocation exited {dup.returncode}: {dup.stderr}")
+            return 1
+        if dup.stdout.strip():
+            report(f"agy-mail-hook: identical notice for same conversationId must deduplicate: {dup.stdout!r}")
+            return 1
+
+        # 4. Send second unread message: invocationNum > 0 stays quiet; invocationNum == 0 emits updated notice.
+        sent2 = run_keel(
+            repo,
+            "mail",
+            "send",
+            "--to",
+            "receiver",
+            "--subject",
+            "Second AGY ping",
+            "--body",
+            "follow up",
+            env=sender_env,
+        )
+        if sent2.returncode != 0:
+            report(f"agy-mail-hook: failed to send second mail: {sent2.stderr}")
+            return 1
+        mid_turn = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 1, "hookEventName": "PreInvocation"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if mid_turn.returncode != 0:
+            report(f"agy-mail-hook: mid-turn pre-invocation exited {mid_turn.returncode}: {mid_turn.stderr}")
+            return 1
+        if mid_turn.stdout.strip():
+            report(f"agy-mail-hook: mid-turn invocationNum>0 must stay quiet: {mid_turn.stdout!r}")
+            return 1
+
+        next_turn = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if next_turn.returncode != 0:
+            report(f"agy-mail-hook: next-turn pre-invocation exited {next_turn.returncode}: {next_turn.stderr}")
+            return 1
+        try:
+            nt_out = json.loads(next_turn.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-mail-hook: next-turn stdout not JSON: {exc}: {next_turn.stdout!r}")
+            return 1
+        nt_text = (((nt_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
+        if "Second AGY ping" not in nt_text:
+            report(f"agy-mail-hook: next-turn notice missing new subject: {nt_text!r}")
+            return 1
+
+        # 5. workspacePaths[0] fallback when cwd is absent or empty.
+        wp_fallback = run_hook(
+            "pre-invocation",
+            {"cwd": "", "workspacePaths": [str(repo)], "conversationId": "conv-wp", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            env,
+            ROOT / "plugins" / "keel",
+        )
+        if wp_fallback.returncode != 0:
+            report(f"agy-mail-hook: workspacePaths fallback exited {wp_fallback.returncode}: {wp_fallback.stderr}")
+            return 1
+        try:
+            wp_out = json.loads(wp_fallback.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-mail-hook: workspacePaths fallback stdout not JSON: {exc}: {wp_fallback.stdout!r}")
+            return 1
+        wp_text = (((wp_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
+        if "Second AGY ping" not in wp_text:
+            report(f"agy-mail-hook: workspacePaths fallback did not resolve repo: {wp_text!r}")
+            return 1
+
+        # 6. Provider failure (missing CLI / timeout) emits non-blocking fallback at most once per conversationId.
+        bad_env = {**env, "KEEL_CLI": str(base / "nonexistent-keel-bin")}
+        fail1 = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-fail", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            bad_env,
+            ROOT / "plugins" / "keel",
+        )
+        if fail1.returncode != 0:
+            report(f"agy-mail-hook: missing CLI must exit 0, got {fail1.returncode}")
+            return 1
+        try:
+            fail1_out = json.loads(fail1.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-mail-hook: missing CLI fallback not JSON: {exc}: {fail1.stdout!r}")
+            return 1
+        fail1_text = (((fail1_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
+        if "keel mail list" not in fail1_text:
+            report(f"agy-mail-hook: fallback missing manual keel mail list hint: {fail1_text!r}")
+            return 1
+        if fail1_out.get("terminationBehavior") == "terminate":
+            report(f"agy-mail-hook: fallback must not terminate: {fail1_out!r}")
+            return 1
+
+        fail2 = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-fail", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            bad_env,
+            ROOT / "plugins" / "keel",
+        )
+        if fail2.returncode != 0:
+            report(f"agy-mail-hook: repeated failure must exit 0, got {fail2.returncode}")
+            return 1
+        if fail2.stdout.strip():
+            report(f"agy-mail-hook: repeated failure for same conversationId must dedup: {fail2.stdout!r}")
+            return 1
+
+        # Short-timeout hang stub.
+        hang_stub = base / "hang-keel.sh"
+        hang_stub.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+        hang_stub.chmod(0o755)
+        hang_env = {**env, "KEEL_CLI": str(hang_stub), "KEEL_HOOK_TIMEOUT_MS": "200"}
+        hung = run_hook(
+            "pre-invocation",
+            {"cwd": str(repo), "conversationId": "conv-timeout", "invocationNum": 0, "hookEventName": "PreInvocation"},
+            hang_env,
+            ROOT / "plugins" / "keel",
+        )
+        if hung.returncode != 0:
+            report(f"agy-mail-hook: timed-out provider must exit 0, got {hung.returncode}")
+            return 1
+        try:
+            hung_out = json.loads(hung.stdout)
+        except json.JSONDecodeError as exc:
+            report(f"agy-mail-hook: timeout fallback not JSON: {exc}: {hung.stdout!r}")
+            return 1
+        hung_text = (((hung_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
+        if "keel mail list" not in hung_text:
+            report(f"agy-mail-hook: timeout fallback missing manual keel mail list hint: {hung_text!r}")
+            return 1
+
+        # Verify unread count stayed intact after all hooks.
+        listed = run_keel(repo, "mail", "list", "--json", env=env)
+        if listed.returncode != 0:
+            report(f"agy-mail-hook: keel mail list failed: {listed.stderr}")
+            return 1
+        unread_payload = json.loads(listed.stdout)
+        unread_items = unread_payload.get("messages") or unread_payload.get("unread") or []
+        if len(unread_items) != 2:
+            report(f"agy-mail-hook: expected 2 unconsumed unread messages, got {len(unread_items)}: {unread_payload!r}")
+            return 1
+
+    print("agy-mail-hook scenario passed.")
     return 0

@@ -1,5 +1,13 @@
 # Keel Changelog
 
+## 5.233.0 - AGY mailbox notices, external agent catalog, workflow skills, and 24 KB rule fit
+
+- Add non-consuming AGY mailbox notice hook (`plugins/keel/scripts/agy-mail-hook.js`) registered under `SessionStart` and `PreInvocation` in `plugins/keel/hooks.json`, with turn-start (`invocationNum === 0`) gating, per-conversation `os.tmpdir()` dedup (`0o700`), `workspacePaths[0]` fallback, and non-blocking manual fallback notices (#576).
+- Bundle `agy` in `keel agents` (`src/core/agents.js`) with `-p="$(cat {prompt})"` prompt delivery, `2> {out}.stderr` stderr capture, honest terminal-only `--sandbox` boundary requiring a separate worktree, and dated headless pitfalls measured on `agy 1.5.20` (#576).
+- Ship canonical portable workflow skills (`context`, `start`, `done`, `chat`, `shift`, `feedback`) under `src/skills/` and `plugins/keel/skills/` with host-additive `user-invocable: false` and `disable-model-invocation: true`, enabling explicit `/keel:<name>` invocation on AGY without duplicating Claude's `/` menu or allowing model auto-invocation (#576).
+- Fit Keel's repository `AGENTS.md` under AGY's 24,000-byte per-file rule cap (`21,758` bytes, moving background anecdotes to `docs/project-conventions.md` with zero normative rule loss) and lock the cap against regression in validation (#576).
+- Version alignment: the npm package, Claude/Codex/AGY native plugin manifests, protocol docs, and this changelog share Keel 5.233.0; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 5.232.1 - Polish AGY doctor diagnostics, SessionStart wording, and repo skills
 
 - Keep `keel --doctor --target agy` strictly scoped to `.agents/skills` (never falling back to legacy `.codex/skills` or `$CODEX_HOME/prompts` and reporting AGY-accurate remediation wording) (#576).

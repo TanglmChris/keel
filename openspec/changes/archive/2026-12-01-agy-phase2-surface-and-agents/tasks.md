@@ -1,0 +1,228 @@
+# Tasks: AGY Phase 2 Surface, Mailbox Notices, External Agent Catalog, and 24 KB Rule Fit
+
+## 1. Implementation
+
+- [x] 1.1 Add AGY non-consuming mailbox notice hook (`SessionStart` and `PreInvocation`)
+  - Covers:
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / AGY announces unread mail on SessionStart and PreInvocation without consuming it
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / Mid-turn PreInvocation and duplicate notices stay quiet
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / AGY stays quiet when unbound or empty
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / Provider failure or timeout does not block AGY execution
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / AGY hook falls back to workspacePaths when cwd is absent
+    - keel-native-plugin-package / Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex / AGY root manifest and hooks are valid and version-aligned
+    - D1
+  - Touch:
+    - plugins/keel/scripts/agy-mail-hook.js
+    - plugins/keel/hooks.json
+    - docs/host-contract.md
+    - scripts/validation/agy.py
+    - scripts/validation/registry.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-mail-hook`: proves `agy-mail-hook.js` announces unread mail in AGY `injectSteps` format on `session-start` and turn-0 `pre-invocation` while keeping mailbox cursor/unread files byte-for-byte unchanged and creating no watcher; stays quiet on `invocationNum > 0`, repeated identical notices for the same `conversationId`, unbound worktrees, and empty inboxes; re-announces when a new message arrives; resolves `workspacePaths[0]` when `cwd` is absent or empty; and emits a non-blocking manual fallback notice once per conversation on provider failure or short-timeout hang. Fails with: `agy-mail-hook:`
+    - M2: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-plugin-package`: proves `plugins/keel/hooks.json` registers `agy-mail-hook.js` under `SessionStart` and `PreInvocation` and passes `agy plugin validate`. Fails with: `agy-plugin-package:`
+    - M3 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario codex-receiving`, `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-session-start`, `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:54cf9d0fe7601c3c7d51957caee89804905da1b64e281fb19b8c4440d649b648 (keel 5.232.1)
+    - M1: pass. `agy-mail-hook scenario passed.` (exit 0). Verified unread `injectSteps` delivery on `session-start` and turn-0 `pre-invocation` with unchanged mailbox/chat store SHA-256 hashes and 2 unconsumed unread messages, quiet `invocationNum > 0` and per-conversation dedup, re-announcement on new mail, `workspacePaths[0]` fallback, quiet unbound/empty inbox, and single-per-conversation non-blocking fallback on missing CLI and 200ms timeout.
+    - M1.red: fail. Before adding `plugins/keel/scripts/agy-mail-hook.js`, `agy-mail-hook` exited 1 with `agy-mail-hook: missing plugins/keel/scripts/agy-mail-hook.js`.
+    - M1.green: pass. Added `plugins/keel/scripts/agy-mail-hook.js`, wired `plugins/keel/hooks.json`, and updated `docs/host-contract.md`; `agy-mail-hook` exited 0.
+    - M2: pass. `agy-plugin-package scenario passed.` (exit 0). Verified `plugins/keel/hooks.json` registers `agy-mail-hook.js` under `SessionStart` and `PreInvocation` and passes `agy plugin validate`.
+    - M2.red: fail. Before updating `plugins/keel/hooks.json`, `agy-plugin-package` exited 1 with `agy-plugin-package: SessionStart must declare one agy-mail-hook.js handler: [{'type': 'command', 'command': 'node ./scripts/session-start.js --host agy', 'timeout': 15}]`.
+    - M2.green: pass. After wiring `plugins/keel/hooks.json`, `agy-plugin-package` exited 0.
+    - M3: pass. `codex-receiving`, `agy-session-start`, and `assertion-shape-count` (74 sites) all exited 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: All AGY mailbox hook behaviors (non-consuming `injectSteps` delivery, turn-0 gating, per-conversation `/tmp` dedup, `workspacePaths[0]` fallback, unbound/empty silence, and non-blocking error/timeout fallback) and `hooks.json` registration are proved through real `keel mail` and hook subprocesses (M1, M2, M3).
+      - Scope check: Modified only `plugins/keel/scripts/agy-mail-hook.js`, `plugins/keel/hooks.json`, `docs/host-contract.md`, `scripts/validation/agy.py`, and `scripts/validation/registry.py` (plus `tasks.md` evidence), all within Task 1.1 Touch.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.2 Add bundled `agy` entry to `keel agents` external agent catalog
+  - Covers:
+    - keel-external-agents / The external agent catalog records facts and is read on demand / Bundled entries list with their resolution
+    - keel-external-agents / The external agent catalog records facts and is read on demand / Bundled agy entry reports its headless command, sandbox boundary, and dated pitfalls
+    - keel-external-agents / The external agent catalog records facts and is read on demand / An agy brief requires a separate worktree and passes the prompt file safely to -p
+    - D2
+  - Touch:
+    - src/core/agents.js
+    - README.md
+    - README.zh-CN.md
+    - scripts/validation/guard.py
+    - scripts/validation/agy.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario external-agent-catalog`: proves `keel agents --json` lists `agy`, `codex`, and `dsh` as bundled with only fact fields and dated pitfalls, and `keel agents agy` prints its `-p="$(cat {prompt})"` + `2> {out}.stderr` command template, honest terminal-only `--sandbox` boundary, Google destination, and dated pitfalls. Fails with: `external-agent-catalog:`
+    - M2: `node scripts/run_python.js scripts/validate_plugin.py --scenario external-agent-brief`: proves an `agy` helper brief is refused in the current checkout, accepted in a separate worktree, and executing its printed command against a stub `agy` with prompts starting with `---` and containing quotes/`$`/backticks delivers the exact prompt text to `-p`, writes stderr to `{out}.stderr`, and records exit status. Fails with: `external-agent-brief:`
+    - M3 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario external-agents-are-documented`, `node scripts/run_python.js scripts/validate_plugin.py --scenario external-agent-exit-status`, `node scripts/run_python.js scripts/validate_plugin.py --scenario readme-states-the-cli`, `node scripts/run_python.js scripts/validate_plugin.py --scenario readme-zh-matches-english`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:ab8639550758a29b852e5094d78cc90e454609da38b6c7c0d58e42c62f05b68b (keel 5.232.1)
+    - M1: pass. `external-agent-catalog scenario passed.` (exit 0). Verified `keel agents --json` bundles `agy`, `codex`, and `dsh` with fact-only fields and dated pitfalls, and `keel agents agy` prints `-p="$(cat {prompt})"`, `2> {out}.stderr`, terminal-only `--sandbox` boundary, Google destination, and dated pitfalls (`MAX_ARG_STRLEN`, `auto-denied`, `--disable-slash-commands`).
+    - M1.red: fail. Before adding `agy` to `src/core/agents.js`, `external-agent-catalog` exited 1 with `external-agent-catalog: agy is not listed as a bundled entry: None`.
+    - M1.green: pass. Added bundled `agy` entry in `src/core/agents.js` and updated `README.md` / `README.zh-CN.md`; `external-agent-catalog` exited 0.
+    - M2: pass. `external-agent-brief scenario passed.` (exit 0). Verified `agy` helper brief refuses current checkout, succeeds in a separate worktree, passes leading `---` + single/double quotes + `$HOME` + backticks + `$(echo nope)` verbatim to stub `-p=...`, writes stderr diagnostic to `{out}.stderr`, and records exit status `7` in the exit file.
+    - M2.red: fail. Before adding `agy` to `src/core/agents.js`, `external-agent-brief` exited 1 with `external-agent-brief: an agy helper over the checkout was refused without naming 'sandbox': No catalog entry named agy; known: codex, dsh.`
+    - M2.green: pass. After implementing `BUNDLED.agy` and aligning stub exit-file key (`payload["exit"]`), `external-agent-brief` exited 0.
+    - M3: pass. `external-agents-are-documented`, `external-agent-exit-status`, `readme-states-the-cli`, and `readme-zh-matches-english` all exited 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: Bundled `agy` catalog entry, honest terminal-only `--sandbox` description, `-p="$(cat {prompt})"` + `2> {out}.stderr` command template, worktree enforcement, verbatim prompt delivery, and README EN/ZH updates are verified through public CLI and stub execution (M1, M2, M3).
+      - Scope check: Modified only `src/core/agents.js`, `README.md`, `README.zh-CN.md`, and `scripts/validation/guard.py` (plus `tasks.md` evidence), all within Task 1.2 Touch.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.3 Ship portable workflow skills (`context`, `start`, `done`, `chat`, `shift`, `feedback`) with explicit-only host metadata
+  - Covers:
+    - keel-native-plugin-package / The slash menu offers what a person runs / The plugin ships the renamed skills and the new commands
+    - keel-native-plugin-package / The slash menu offers what a person runs / The retired export says so
+    - keel-native-plugin-package / A skill's plugin copy carries every file of its source / Claude-only fields stay in the plugin copy
+    - D3
+  - Touch:
+    - src/skills/context/SKILL.md
+    - src/skills/start/SKILL.md
+    - src/skills/done/SKILL.md
+    - src/skills/chat/SKILL.md
+    - src/skills/shift/SKILL.md
+    - src/skills/feedback/SKILL.md
+    - plugins/keel/skills/context/SKILL.md
+    - plugins/keel/skills/start/SKILL.md
+    - plugins/keel/skills/done/SKILL.md
+    - plugins/keel/skills/chat/SKILL.md
+    - plugins/keel/skills/shift/SKILL.md
+    - plugins/keel/skills/feedback/SKILL.md
+    - docs/commands.md
+    - docs/commands.zh-CN.md
+    - scripts/validation/common.py
+    - scripts/validation/hosts.py
+    - scripts/validation/agy.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario slash-menu-ships`: proves all 10 skills exist with 1:1 `src/skills` parity, `user-invocable: false` on the 3 model-only discipline skills, both `user-invocable: false` and `disable-model-invocation: true` on the 6 workflow skills, `argument-hint` on `align-expectations`, command-vs-skill CLI parity with no raw `$ARGUMENTS` in skills, all 6 Claude commands intact, docs in sync, and `claude plugin validate` exits 0. Fails with: `slash-menu-ships:`
+    - M2: `node scripts/run_python.js scripts/validate_plugin.py --scenario native-plugin-manifests`: proves plugin skill inventory and portable projection parity across all 10 skills (including additive `disable-model-invocation`). Fails with: `native-plugin-manifests`
+    - M3: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-plugin-package`: proves `agy plugin validate --json plugins/keel` exits 0 reporting `skills: 10` and 0 errors. Fails with: `agy-plugin-package:`
+    - M4 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario skill-portability-policy`, `node scripts/run_python.js scripts/validate_plugin.py --scenario feedback-command-surface`, `node scripts/run_python.js scripts/validate_plugin.py --scenario docs-zh-match-english`, `node scripts/run_python.js scripts/validate_plugin.py --scenario thin-native-install`, `node scripts/run_python.js scripts/validate_plugin.py --scenario docx-retired`, `node scripts/run_python.js scripts/validate_plugin.py --scenario native-capabilities-unrestricted`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:da885fec8498e5001d0049297fa5da874e067481a794aec2c99bff6260c94c36 (keel 5.232.1)
+    - M1: pass. `slash-menu-ships scenario passed.` (exit 0), plus `/home/tlm/.local/bin/claude plugin validate plugins/keel` (Claude Code 2.1.325) exited 0 (`Validation passed`). Verified all 10 skills, `user-invocable: false` + `disable-model-invocation: true` on the 6 workflow skills, command-vs-skill CLI parity with no raw `$ARGUMENTS`, 6 Claude commands intact, and EN/ZH `docs/commands*.md` sync.
+    - M1.red: fail. Before adding the 6 workflow skills, `slash-menu-ships` exited 1 with `slash-menu-ships: the plugin's skills are ['align-expectations', 'debug-failure', 'review-checklist', 'tdd-or-test-first'], not [...]`.
+    - M1.green: pass. Added `src/skills/{context,start,done,chat,shift,feedback}/SKILL.md` and projected `plugins/keel/skills/...` with additive `user-invocable: false` + `disable-model-invocation: true`, scoped the 5.202.0 rename regex in `hosts.py` to the 4 renamed discipline skills, and updated `docs/commands*.md`; `slash-menu-ships` exited 0.
+    - M2: pass. `native-plugin-manifests scenario passed.` (exit 0 with `npm_config_cache=/tmp/keel-npm-cache`).
+    - M2.red: fail. Before adding the 6 workflow skills, `native-plugin-manifests` exited 1 with `native-plugin-manifests plugin skill inventory mismatch: align-expectations, debug-failure, review-checklist, tdd-or-test-first`.
+    - M2.green: pass. After projecting all 10 skills and adding `"disable-model-invocation"` to `CLAUDE_ADDITIVE_SKILL_FIELDS` in `scripts/validation/common.py`, `native-plugin-manifests` exited 0.
+    - M3: pass. `agy-plugin-package scenario passed.` (exit 0; `agy plugin validate --json plugins/keel` reported `skills: 10`, 0 errors).
+    - M3.red: fail. Before adding the 6 workflow skills, `agy-plugin-package` exited 1 with `agy-plugin-package: agy plugin validate reported skills=4, expected 10`.
+    - M3.green: pass. After projecting the 6 workflow skills, `agy-plugin-package` exited 0.
+    - M4: pass. `skill-portability-policy`, `feedback-command-surface`, `docs-zh-match-english`, `thin-native-install`, `docx-retired`, and `native-capabilities-unrestricted` all exited 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: All 6 workflow skills derive from Keel's own MIT-licensed `plugins/keel/commands/*.md` flows with canonical `src/skills/` parity, host-additive explicit-only metadata (`user-invocable: false`, `disable-model-invocation: true`), verified positive/negative invocation probes on AGY 1.5.20 (`/<name>` expands; hidden from model auto-trigger list), zero Claude menu duplication (`claude plugin validate` pass), and passing `agy plugin validate` (`skills: 10`) (M1–M4).
+      - Scope check: Modified only the 12 skill files, `docs/commands.md`, `docs/commands.zh-CN.md`, `scripts/validation/common.py`, `scripts/validation/hosts.py`, and `scripts/validation/agy.py` (plus `tasks.md` evidence), all within Task 1.3 Touch.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.4 Fit `ROOT/AGENTS.md` under AGY's 24,000-byte per-file rule cap and guard against regression
+  - Covers:
+    - keel-native-plugin-package / Keel's repository resident protocol fits within AGY's per-file rule cap / Repository AGENTS.md does not exceed 24,000 bytes
+    - D4
+  - Touch:
+    - AGENTS.md
+    - docs/project-conventions.md
+    - scripts/validation/agy.py
+    - scripts/validation/docs.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-docs`: proves `len((ROOT / "AGENTS.md").read_bytes()) <= 24000`, `AGENTS.md` names AGY mailbox hooks alongside Claude and Codex and `agy` beside `codex, dsh`, and existing AGY docs/repo checks remain green. Fails with: `agy-docs:`
+    - M2: `node scripts/run_python.js scripts/validate_plugin.py --scenario surfaces-agree-with-code`: proves host-neutral `AGENTS.md` byte cap (`<= 24,000`) and all resident protocol surface checks pass. Fails with: `surfaces-agree-with-code:`
+    - M3 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario native-capabilities-unrestricted`, `node scripts/run_python.js scripts/validate_plugin.py --scenario owner-language`, `node scripts/run_python.js scripts/validate_plugin.py --scenario anchor-reverification-bound`, `node scripts/run_python.js scripts/validate_plugin.py --scenario findings-resolved-here`, `node scripts/run_python.js scripts/validate_plugin.py --scenario invalidation-authoring-surface`, `node scripts/run_python.js scripts/validate_plugin.py --scenario docs-zh-match-english`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:1f365589be1c519df5ce8d94697f17aaabaac49039115cfe44ab61108e3756d8 (keel 5.232.1)
+    - M1: pass. `agy-docs scenario passed.` (exit 0). `wc -c AGENTS.md` reports `20051` bytes (<= 24,000 bytes, 3,949 bytes headroom), naming AGY `PreInvocation` mailbox notices and `agy, codex, dsh` external model CLIs.
+    - M1.red: fail. Before tightening `AGENTS.md`, `agy-docs` exited 1 with `agy-docs: AGENTS.md is 29891 bytes, exceeding AGY's 24000-byte per-file rule cap`.
+    - M1.green: pass. Tightened `AGENTS.md` to 20,051 bytes (moving repository background anecdotes/examples to `docs/project-conventions.md` while retaining every binding rule and validated phrase); `agy-docs` exited 0.
+    - M2: pass. `surfaces-agree-with-code scenario passed.` (exit 0).
+    - M2.red: fail. Before tightening `AGENTS.md`, `surfaces-agree-with-code` exited 1 with `surfaces-agree-with-code: AGENTS.md is 29891 bytes, exceeding the 24000-byte per-file rule cap.`
+    - M2.green: pass. After tightening `AGENTS.md`, `surfaces-agree-with-code` exited 0.
+    - M3: pass. `native-capabilities-unrestricted`, `owner-language`, `anchor-reverification-bound`, `findings-resolved-here`, `invalidation-authoring-surface`, `docs-zh-match-english`, plus extra protocol checks (`authoring-surface-owner-and-tags`, `continuation-docs`, `delegation-resident-text`, `resident-topic-matching`, `version-alignment`, `shift-cli-self-shift`) all exited 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: `ROOT/AGENTS.md` is now `20,051` bytes (well under AGY's 24,000-byte per-file cap), background anecdotes live in `docs/project-conventions.md`, every normative protocol rule and test-enforced phrase is preserved, and both AGY and host-neutral byte-cap guards pass (M1–M3).
+      - Scope check: Modified only `AGENTS.md`, `docs/project-conventions.md`, `scripts/validation/agy.py`, and `scripts/validation/docs.py` (plus `tasks.md` evidence), all within Task 1.4 Touch.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.5 Address Opus Gate 2 review findings across `AGENTS.md`, `agy-mail-hook.js`, `shift` skill, and AGY docs
+  - Covers:
+    - keel-native-plugin-package / Keel's repository resident protocol fits within AGY's per-file rule cap / Repository AGENTS.md does not exceed 24,000 bytes
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / Mid-turn PreInvocation and duplicate notices stay quiet
+    - keel-native-plugin-package / The slash menu offers what a person runs / The plugin ships the renamed skills and the new commands
+  - Touch:
+    - AGENTS.md
+    - docs/project-conventions.md
+    - plugins/keel/scripts/agy-mail-hook.js
+    - src/skills/shift/SKILL.md
+    - plugins/keel/skills/shift/SKILL.md
+    - docs/commands.md
+    - docs/commands.zh-CN.md
+    - docs/host-contract.md
+  - Verify:
+    - Strategy: regression-first
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario unattended-boundary`: proves `AGENTS.md` restores `may not merge` and all Opus Gate 2 normative clauses (A2–A10) while staying `<= 24,000` bytes. Fails with: `unattended-boundary:`
+    - M2 (regression): run one at a time, each passes: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-docs`, `node scripts/run_python.js scripts/validate_plugin.py --scenario surfaces-agree-with-code`, `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-mail-hook`, `node scripts/run_python.js scripts/validate_plugin.py --scenario slash-menu-ships`, `node scripts/run_python.js scripts/validate_plugin.py --scenario skill-portability-policy`, `node scripts/run_python.js scripts/validate_plugin.py --scenario docs-zh-match-english`.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:b903041adca49a3d8d3d0722dce04456c38dccdb87c4aeac1b809381df1cfb2f (keel 5.232.1)
+    - M1: pass. `unattended-boundary scenario passed.` (exit 0); `wc -c AGENTS.md` is `21758` bytes (<= 24,000 bytes, 2,242 bytes headroom).
+    - M1.red: fail. Before restoring exact normative clauses in `AGENTS.md`, `unattended-boundary` exited 1 with `unattended-boundary: protocol omits: may not merge`.
+    - M1.green: pass. Restored all Opus Gate 2 A2–A10 clauses (`may not merge`, `designed boundary rather than a failure`, `never from a precedent`, `refuses when it recorded no fingerprint`, `explicit reauthorization`, `naming tasks of this change`, `regression` definition, `Detects:` two-literal wording, `user-authored`, HANDOFF/Follow-up/token-discipline/preflight clauses) plus `agy-mail-hook.js` uid/0o700 + numeric string `invocationNum` hardening, AGY branch in `shift/SKILL.md`, `/keel:<name>` AGY namespace docs (verified live via `agy -p "/keel:context"`), and separated AGY manifest notes in `docs/host-contract.md`; `unattended-boundary` exited 0.
+    - M2: pass. `agy-docs`, `surfaces-agree-with-code`, `agy-mail-hook`, `slash-menu-ships`, `skill-portability-policy`, and `docs-zh-match-english` all exited 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: All Opus Gate 2 must-fix findings are addressed without exceeding the 24,000-byte `AGENTS.md` cap (`21,758` B), and live `agy -p "/keel:context"` confirmed AGY namespaces plugin skills under `/keel:<name>` avoiding collision with AGY built-in `/context` and `/feedback` (M1, M2).
+      - Scope check: Modified only the 8 files in Task 1.5 Touch (plus `tasks.md` evidence).
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+## 2. Full Verification
+
+- [x] 2.1 Run full validation suite, real host plugin validators, and Opus Gate 2 diff review
+  - Mode: diagnose-only
+  - Covers:
+    - keel-native-plugin-package / AGY receives non-consuming mailbox notices at session start and before invocation / AGY announces unread mail on SessionStart and PreInvocation without consuming it
+    - keel-external-agents / The external agent catalog records facts and is read on demand / Bundled agy entry reports its headless command, sandbox boundary, and dated pitfalls
+    - keel-native-plugin-package / The slash menu offers what a person runs / The plugin ships the renamed skills and the new commands
+    - keel-native-plugin-package / Keel's repository resident protocol fits within AGY's per-file rule cap / Repository AGENTS.md does not exceed 24,000 bytes
+  - Touch: none
+  - Verify:
+    - Strategy: evidence-first
+    - Reason: Read-only end-to-end verification and external Opus Gate 2 diff review after implementation tasks 1.1–1.5 complete; no product file edits occur here.
+    - M1: `agy plugin validate --json plugins/keel` (with binary path & version recorded) exits 0 with `skills: 10`, `hooks: 1`, 0 errors; `claude plugin validate plugins/keel` exits 0; `node bin/keel.js --doctor . --target agy` exits 0.
+    - M2: `npm test` (`validate_plugin.py --all`) and `node scripts/verify_installed_openspec.js` both exit 0, and Opus (`claude-opus-5-5-medium`) Gate 2 diff review reports no unaddressed must-fix defects.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:68d04504b099a69b85208231c48fb2b05ffeb9e9512c9d9cd7e55b08134ba222 (keel 5.232.1)
+    - M1: pass. `/home/tlm/.local/bin/agy` (`1.5.20`) `agy plugin validate --json plugins/keel` exited 0 (`manifest: "plugin.json"`, `hooks: 1`, `skills: 10`, 0 errors); `/home/tlm/.local/bin/claude` (`2.1.325`) `claude plugin validate plugins/keel` exited 0 (`Validation passed`); `node bin/keel.js --doctor . --target agy` exited 0 (`OpenSpec action skills: ok - 5/5 under .agents/skills`, `Keel apply/archive/sync overlay: ok - 4/4`); live `agy -p "/keel:context"` expanded and ran the plugin skill under `/keel:` namespace without colliding with AGY built-in `/context`.
+    - M2: pass. `npm test` (`validate_plugin.py --all`) exited 0 (`validation --all passed: baseline plus 435 scenarios.`, `the-tarball-is-the-repository scenario passed: 119 packed files, all tracked.`, `evidence: 283 deterministic, 152 against a stand-in host, none on a real host`); `node scripts/verify_installed_openspec.js` exited 0 (`clean-tarball` and `updater` both `39 passed, 0 failed`); Opus (`claude-opus-5-5-medium`) Gate 2 diff review findings (A2–A10, B2–B3 hardening, D2 namespace check, D3 AGY shift branch) were all resolved in Task 1.5 before this final full-suite pass.
+    - Review:
+      - Status: pass
+      - Acceptance check: All 435 validation scenarios, OpenSpec strict tarball/updater checks, real AGY (`1.5.20`) and Claude (`2.1.325`) plugin validators, live AGY `/keel:context` probe, and Opus Gate 2 review fixes are verified green (M1, M2).
+      - Scope check: `Mode: diagnose-only`, `Touch: none`; no product files were modified during Task 2.1.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+## Invalidates
+
+- I1: "Claude and Codex both deliver mailbox hints at SessionStart and UserPromptSubmit for bound roles when their hooks run." — `AGENTS.md` (omits AGY `SessionStart` and `PreInvocation` mailbox notices). Updated by: 1.4.
+- I2: "These six are Claude Code commands. Codex and AGY plugins carry skills and no commands (AGY never loads plugin `commands/`), so on Codex and AGY run the `keel` CLI flow directly" — `docs/commands.md` and `docs/commands.zh-CN.md` (AGY plugin now also loads the six explicit workflow skills alongside the CLI flows). Updated by: 1.3.
+- I3: "it lists `codex` and `dsh` as bundled" — `openspec/specs/keel-external-agents/spec.md`, plus `README.md` / `README.zh-CN.md` / `AGENTS.md` external-agent mentions (catalog now bundles `agy`, `codex`, and `dsh`). Updated by: 1.2, 1.4.
+- I4: "the skills are exactly the four names without a `keel-` prefix" — `openspec/specs/keel-native-plugin-package/spec.md` (plugin now ships the four core discipline skills plus the six explicit workflow skills). Updated by: 1.3.
+
+## Expectation Coverage
+
+- E1: AGY receives non-consuming mailbox notices on `SessionStart` and turn-0 `PreInvocation` without mutating mailbox state, blocking turns, or spamming mid-turn loops (D1). Covered by: 1.1.
+- E2: `keel agents` bundles an honest fact-only `agy` headless catalog entry (`-p="$(cat {prompt})"`, `2> {out}.stderr`, separate worktree enforcement, dated pitfalls) (D2). Covered by: 1.2.
+- E3: Six workflow skills (`context`, `start`, `done`, `chat`, `shift`, `feedback`) ship canonically under `src/skills/` and `plugins/keel/skills/` with `user-invocable: false` and `disable-model-invocation: true`, avoiding Claude menu duplication and model auto-trigger while enabling explicit `/keel:<name>` invocation on AGY (D3). Covered by: 1.3.
+- E4: Keel's repository `AGENTS.md` fits within AGY's 24,000-byte per-file rule cap (`21,758` bytes) with every normative rule preserved and guarded against regression (D4). Covered by: 1.4.

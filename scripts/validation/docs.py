@@ -1467,6 +1467,11 @@ def validate_surfaces_agree_with_code_scenario() -> int:
             report(f"{label} {surface.relative_to(ROOT)} tells the agent to use `keel openspec` {text.count('keel openspec …')} times, not once.")
             return 1
 
+    agents_size = len((ROOT / "AGENTS.md").read_bytes())
+    if agents_size > 24000:
+        report(f"{label} AGENTS.md is {agents_size} bytes, exceeding the 24000-byte per-file rule cap.")
+        return 1
+
     help_text = run_keel(ROOT, "--help").stdout
     for command in ("keel patrol", "keel tick"):
         if command not in help_text:

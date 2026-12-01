@@ -17,7 +17,7 @@
 | `/keel:shift` | `keel shift check`、`keel shift ready --wake` | 给本会话换班：检查遗留事项、写交接便条、安排唤醒 |
 | `/keel:feedback <一句话>` | `keel feedback` | 在任何项目里给 Keel 起草一份已脱敏的 issue（版本、复现、查重），经你同意后才创建 |
 
-这六个是 Claude Code 命令。Codex 和 AGY 插件只带技能、不带命令（AGY 不会加载插件的 `commands/` 目录），所以在 Codex 和 AGY 上直接运行对应的 `keel` 命令行流程（`keel feedback` 本身就是命令行，在任何宿主上用法相同）。
+这六个是 Claude Code 命令。AGY 不会加载插件的 `commands/` 目录，因此插件同时发运对应的六个工作流技能（`context`、`start`、`done`、`chat`、`shift`、`feedback`），并在插件投影中声明 `user-invocable: false` 与 `disable-model-invocation: true`——既不与 Claude 的 `/` 菜单重复、也不会被模型自动误触发，而 AGY 用户可通过插件命名空间显式输入 `/keel:context`、`/keel:start`、`/keel:done`、`/keel:chat`、`/keel:shift`、`/keel:feedback` 触发（避免与 AGY 内置 `/context`、`/feedback` 冲突）。在 Codex 或其他不支持插件斜杠调用的宿主上，直接运行对应的 `keel` 命令行流程（`keel feedback` 本身就是命令行）。
 
 ## 你可以手动调用的技能
 

@@ -35,10 +35,10 @@ os.environ["KEEL_UPDATE_CLAUDE"] = str(Path(tempfile.gettempdir()) / "keel-suite
 os.environ["KEEL_UPDATE_CODEX"] = str(Path(tempfile.gettempdir()) / "keel-suite-has-no-codex")
 
 
-PACKAGE_VERSION = "5.232.1"
+PACKAGE_VERSION = "5.233.0"
 
 
-PROTOCOL_VERSION = "5.232.1"
+PROTOCOL_VERSION = "5.233.0"
 
 
 LEGACY_MANAGED_START = "<!-- keel:start version=2.1 -->"
@@ -609,7 +609,11 @@ def parse_skill_frontmatter(path: Path, errors: list[str]) -> dict[str, str]:
 # Frontmatter fields only Claude Code reads (#464 D1). The plugin copy of a
 # skill may add them on top of the portable source, which must not carry them:
 # Keel keeps target metadata additive and outside the portable authority.
-CLAUDE_ADDITIVE_SKILL_FIELDS = ("user-invocable", "argument-hint")
+CLAUDE_ADDITIVE_SKILL_FIELDS = (
+    "user-invocable",
+    "argument-hint",
+    "disable-model-invocation",
+)
 
 
 def portable_projection_bytes(path: Path) -> bytes:
