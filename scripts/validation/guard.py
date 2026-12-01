@@ -5459,7 +5459,7 @@ def _external_agents_env(base: Path) -> tuple[dict[str, str], Path]:
     stub_bin = base / "bin"
     stub_bin.mkdir()
     calls = base / "calls.log"
-    for name in ("codex", "dsh"):
+    for name in ("agy", "codex", "dsh"):
         stub = stub_bin / name
         stub.write_text(f"#!/bin/sh\necho {name} \"$@\" >> '{calls}'\n", encoding="utf-8")
         stub.chmod(0o755)
@@ -5514,10 +5514,14 @@ def validate_external_agent_catalog_scenario() -> int:
         if payload is None:
             return 1
         agents = {item.get("name"): item for item in payload.get("agents") or []}
-        for name in ("codex", "dsh"):
+        for name in ("agy", "codex", "dsh"):
             if agents.get(name, {}).get("source") != "bundled":
                 report(f"{label} {name} is not listed as a bundled entry: {agents.get(name)}")
                 return 1
+        agy_stub = str(base / "bin" / "agy")
+        if agents["agy"].get("resolved") != agy_stub:
+            report(f"{label} agy resolved to {agents['agy'].get('resolved')!r}, not the stub on PATH.")
+            return 1
         stub = str(base / "bin" / "codex")
         if agents["codex"].get("resolved") != stub:
             report(f"{label} codex resolved to {agents['codex'].get('resolved')!r}, not the stub on PATH.")
@@ -5574,6 +5578,18 @@ def validate_external_agent_catalog_scenario() -> int:
                 return 1
             if needle not in text:
                 report(f"{label} `keel agents codex` does not print {needle!r}.")
+                return 1
+
+        # Issue #576: bundled agy headless entry describes terminal-only --sandbox,
+        # stderr capture, and measured pitfalls honestly.
+        agy_text = run_keel(repo, "agents", "agy", env=env).stdout
+        agy_sandbox = next((line for line in agy_text.splitlines() if line.startswith("Sandbox:")), "")
+        if "--sandbox" not in agy_sandbox or "edit_file/write_file" not in agy_sandbox:
+            report(f"{label} `keel agents agy` does not describe its terminal-only sandbox honestly: {agy_sandbox!r}")
+            return 1
+        for needle in ('-p="$(cat {prompt})"', "2> {out}.stderr", "Google", "MAX_ARG_STRLEN", "auto-denied", "--disable-slash-commands"):
+            if needle not in agy_text:
+                report(f"{label} `keel agents agy` missing {needle!r}.")
                 return 1
 
         # Issue #259: dsh's headless profile has a sandbox of its own, as measured.
@@ -5842,6 +5858,79 @@ def validate_external_agent_brief_scenario() -> int:
             return 1
         if calls.exists():
             report(f"{label} an agent was launched: {calls.read_text(encoding='utf-8').strip()}")
+            return 1
+
+        # Issue #576: agy helper brief refuses current checkout, accepts separate worktree,
+        # preserves leading `---` + quotes/`$`/backticks through -p="$(cat {prompt})",
+        # captures stderr into {out}.stderr, and records exit status.
+        write_authorize_config(repo, "external_agents:\n  allow: [agy, codex, dsh]\n")
+        agy_blocked, agy_blocked_out = brief("agy", "helper", repo)
+        if not refused(agy_blocked, agy_blocked_out, "sandbox", "worktree", what="an agy helper over the checkout"):
+            return 1
+        agy_prompt = base / "agy-brief.md"
+        agy_res = run_keel(repo, "agents", "brief", "agy", "--mode", "helper",
+                           "--dir", str(worktree), "--out", str(agy_prompt),
+                           "--change", "demo", "--task", "1.1", "--json", env=env)
+        try:
+            agy_payload = json.loads(agy_res.stdout)
+        except json.JSONDecodeError:
+            report(f"{label} agy brief printed no JSON: {(agy_res.stdout + agy_res.stderr)[:400]}")
+            return 1
+        if agy_payload.get("status") != "ready":
+            report(f"{label} agy helper brief over separate worktree was refused: {agy_payload}")
+            return 1
+        agy_cmd = agy_payload.get("run") or ""
+        if '-p="$(cat ' not in agy_cmd:
+            report(f"{label} agy command does not pass prompt via -p=\"$(cat ...)\": {agy_cmd}")
+            return 1
+        if ".stderr" not in agy_cmd:
+            report(f"{label} agy command does not capture stderr: {agy_cmd}")
+            return 1
+        tricky_prompt = "---\nleading: dash\nquotes: 'single' \"double\" $HOME `uname` $(echo nope)\n"
+        agy_prompt.write_text(tricky_prompt, encoding="utf-8")
+        captured_arg = base / "agy-captured-arg.txt"
+        agy_stub_bin = base / "bin" / "agy"
+        agy_stub_bin.write_text(
+            f"#!{sys.executable}\n"
+            "import pathlib, sys\n"
+            "val = None\n"
+            "for a in sys.argv[1:]:\n"
+            "    if a.startswith('-p='):\n"
+            "        val = a[3:]\n"
+            f"pathlib.Path({str(captured_arg)!r}).write_text(val if val is not None else '<MISSING>', encoding='utf-8')\n"
+            "sys.stdout.write('AGY_STUB_OUT\\n')\n"
+            "sys.stderr.write('AGY_STUB_AUTO_DENIED\\n')\n"
+            "sys.exit(7)\n",
+            encoding="utf-8",
+        )
+        agy_stub_bin.chmod(0o755)
+        exec_res = subprocess.run(["sh", "-c", agy_cmd], cwd=repo, env=env, text=True, capture_output=True)
+        if exec_res.returncode != 0:
+            report(f"{label} agy wrapper command exited {exec_res.returncode}: {exec_res.stderr}")
+            return 1
+        if not captured_arg.is_file():
+            report(f"{label} agy stub did not capture -p argument")
+            return 1
+        if captured_arg.read_text(encoding="utf-8") != tricky_prompt.rstrip("\n"):
+            report(
+                f"{label} agy -p argument mangled prompt: got {captured_arg.read_text(encoding='utf-8')!r}, "
+                f"expected {tricky_prompt.rstrip(chr(10))!r}"
+            )
+            return 1
+        result_file = Path(agy_payload["result"])
+        stderr_file = Path(f"{result_file}.stderr")
+        if not stderr_file.is_file():
+            report(f"{label} agy stderr file not created at {stderr_file}")
+            return 1
+        if "AGY_STUB_AUTO_DENIED" not in stderr_file.read_text(encoding="utf-8"):
+            report(f"{label} agy stderr file missing diagnostic: {stderr_file.read_text(encoding='utf-8')!r}")
+            return 1
+        exit_file = Path(agy_payload["exit"])
+        if not exit_file.is_file():
+            report(f"{label} agy exit file not created at {exit_file}")
+            return 1
+        if exit_file.read_text(encoding="utf-8").strip() != "7":
+            report(f"{label} agy exit file holds {exit_file.read_text(encoding='utf-8').strip()!r}, expected '7'")
             return 1
 
     report("external-agent-brief scenario passed.")

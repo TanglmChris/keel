@@ -798,16 +798,33 @@ def validate_runtime_versions_are_checked_scenario() -> int:
     return 0
 
 
+WORKFLOW_SKILLS = (
+    "chat",
+    "context",
+    "done",
+    "feedback",
+    "shift",
+    "start",
+)
+
+
 PLUGIN_SKILLS = (
     "align-expectations",
+    "chat",
+    "context",
     "debug-failure",
+    "done",
+    "feedback",
     "review-checklist",
+    "shift",
+    "start",
     "tdd-or-test-first",
 )
 
 
-SLASH_SKILLS = ("align-expectations", "debug-failure", "review-checklist", "tdd-or-test-first")
+SLASH_SKILLS = PLUGIN_SKILLS
 MODEL_ONLY_SKILLS = ("debug-failure", "review-checklist", "tdd-or-test-first")
+CLAUDE_HIDDEN_SKILLS = MODEL_ONLY_SKILLS + WORKFLOW_SKILLS
 
 
 def skill_frontmatter(path: Path) -> dict[str, str]:
@@ -842,20 +859,29 @@ def validate_slash_menu_ships_scenario() -> int:
             report(f"{label} {name}/SKILL.md names itself {fields.get('name')!r}.")
             return 1
         hidden = fields.get("user-invocable") == "false"
-        if name in MODEL_ONLY_SKILLS and not hidden:
-            report(f"{label} {name} is the model's, yet does not declare `user-invocable: false`.")
+        if name in CLAUDE_HIDDEN_SKILLS and not hidden:
+            report(f"{label} {name} must stay hidden from Claude's slash menu via `user-invocable: false`.")
             return 1
-        if name not in MODEL_ONLY_SKILLS and hidden:
+        if name not in CLAUDE_HIDDEN_SKILLS and hidden:
             report(f"{label} {name} is a person's, yet declares `user-invocable: false`.")
             return 1
-        if name not in MODEL_ONLY_SKILLS and not fields.get("argument-hint"):
+        if name not in CLAUDE_HIDDEN_SKILLS and not fields.get("argument-hint"):
             report(f"{label} {name} stays in the menu without an `argument-hint`.")
+            return 1
+        if name in WORKFLOW_SKILLS and fields.get("disable-model-invocation") != "true":
+            report(f"{label} workflow skill {name} must declare `disable-model-invocation: true` in its plugin copy.")
+            return 1
+        if name not in WORKFLOW_SKILLS and fields.get("disable-model-invocation") == "true":
+            report(f"{label} discipline skill {name} must not declare `disable-model-invocation: true`.")
             return 1
     # The old names, built here so this file does not name them itself. An
     # archived evidence file keeps its name (`…-v1.md`), as does the
-    # `keel-handoff/v1` format.
+    # `keel-handoff/v1` format. Only the four discipline skills renamed in
+    # 5.202.0 carried a `keel-` prefix; storage paths like `.git/keel-chat` are
+    # unrelated.
     prefix = "keel" + "-"
-    old = re.compile(re.escape(prefix) + r"(?:" + "|".join(re.escape(n) for n in SLASH_SKILLS) + r")\b(?!-v\d)|"
+    renamed_discipline = ("align-expectations", "debug-failure", "review-checklist", "tdd-or-test-first")
+    old = re.compile(re.escape(prefix) + r"(?:" + "|".join(re.escape(n) for n in renamed_discipline) + r")\b(?!-v\d)|"
                      + re.escape(prefix) + r"handoff(?!/v1)(?!-)")
     tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, text=True, capture_output=True, check=True).stdout.split("\0")
     stale = []
@@ -873,7 +899,7 @@ def validate_slash_menu_ships_scenario() -> int:
     if stale:
         report(f"{label} these files still name a skill the old way: {stale!r}")
         return 1
-    # The four everyday flows a person runs, each naming the keel command it orders.
+    # The everyday flows a person runs, each naming the keel command it orders.
     commands_root = ROOT / PLUGIN_ROOT / "commands"
     commands = sorted(path.stem for path in commands_root.glob("*.md"))
     expected = {"context": "keel context", "start": "keel gate task-start", "done": "keel gate task-complete", "chat": "keel chat unread", "feedback": "keel feedback"}
@@ -884,7 +910,16 @@ def validate_slash_menu_ships_scenario() -> int:
         if command not in (commands_root / f"{name}.md").read_text(encoding="utf-8"):
             report(f"{label} commands/{name}.md does not name `{command}`.")
             return 1
-    invocable = [*sorted([*expected, "shift"]), *(name for name in SLASH_SKILLS if name not in MODEL_ONLY_SKILLS)]
+    expected_cli = {**expected, "shift": "keel shift check"}
+    for name, command in expected_cli.items():
+        skill_body = (skills_root / name / "SKILL.md").read_text(encoding="utf-8")
+        if command not in skill_body:
+            report(f"{label} workflow skill {name}/SKILL.md does not name `{command}` like commands/{name}.md.")
+            return 1
+        if "$ARGUMENTS" in skill_body:
+            report(f"{label} workflow skill {name}/SKILL.md must not contain Claude-only `$ARGUMENTS`.")
+            return 1
+    invocable = [*sorted([*expected, "shift"]), *(name for name in SLASH_SKILLS if name not in CLAUDE_HIDDEN_SKILLS)]
     for doc in ("docs/commands.md", "docs/commands.zh-CN.md"):
         path = ROOT / doc
         if not path.is_file():

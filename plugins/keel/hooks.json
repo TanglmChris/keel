@@ -5,6 +5,18 @@
         "type": "command",
         "command": "node ./scripts/session-start.js --host agy",
         "timeout": 15
+      },
+      {
+        "type": "command",
+        "command": "node ./scripts/agy-mail-hook.js session-start",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/agy-mail-hook.js pre-invocation",
+        "timeout": 10
       }
     ],
     "PreToolUse": [

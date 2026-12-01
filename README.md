@@ -865,7 +865,7 @@ as usual.
 
 ## External model CLIs
 
-A session can hand work to an external model CLI — codex, DeepSeek Harness's `dsh`, or one you
+A session can hand work to an external model CLI — `agy`, `codex`, DeepSeek Harness's `dsh`, or one you
 register — as a delegate. Whether to call one is the model's choice; Keel's part is the interface,
 the gates, and the pitfalls others already hit. A host's own subagents are not involved: the model
 knows those better.

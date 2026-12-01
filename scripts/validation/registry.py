@@ -588,6 +588,7 @@ SCENARIOS: tuple = (
     ("dsh-docs", dsh.validate_dsh_docs_scenario),
     ("agy-plugin-package", agy.validate_agy_plugin_package_scenario),
     ("agy-session-start", agy.validate_agy_session_start_scenario),
+    ("agy-mail-hook", agy.validate_agy_mail_hook_scenario),
     ("agy-pretooluse-guard", agy.validate_agy_pretooluse_guard_scenario),
     ("agy-capabilities-project", agy.validate_agy_capabilities_project_scenario),
     ("agy-init-doctor-update", agy.validate_agy_init_doctor_update_scenario),

@@ -76,6 +76,11 @@ On Linux a host subreaper may adopt an orphan process. A keep-awake whose origin
 |---|---|---|
 | Claude Code | The bound role's `SessionStart` and `UserPromptSubmit` hooks show unread hints. | `FileChanged` can wake an idle session for a mention, assigned todo or direct message. `SessionEnd` updates presence. |
 | Codex | Reviewed `SessionStart` and `UserPromptSubmit` hooks pass the bound role's unread hints as context. | An explicitly registered or managed role receives addressed records through `keel codex drain` or a scheduler that runs `keel tick`. A separate opt-in `keel chat wake add` watcher is available on supported hosts. Enable one route per role. |
+| AGY | Plugin `SessionStart` and turn-start `PreInvocation` (`invocationNum === 0`) hooks inject the bound role's unread hints via `injectSteps` (deduplicated per conversation in temporary storage, never writing mailbox state or setting `terminationBehavior: "terminate"`). | Manual — AGY has no managed idle wake or background shift adapter yet. |
+
+### AGY discovery manifest notes
+
+Measured on `agy 1.5.20` (2026-11-30, #576): AGY discovery manifests (`~/.gemini/config/{plugins,skills,rules,agents}.json`) do not expand `~` (paths outside `~/.gemini/config/` must be absolute) and match `include_only`/`exclude` by exact directory/file name or relative path rather than regexes.
 
 Mailbox hints leave the unread state intact. With a missing or unavailable
 host hook, read via `keel chat unread`. The portable query

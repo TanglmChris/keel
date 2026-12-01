@@ -715,7 +715,7 @@ compaction 后的提示会说没有选中 change，而不是让会话去挑一�
 
 ## 外部模型 CLI
 
-会话可以把活交给外部模型 CLI 当委派对象——codex、DeepSeek Harness 的 `dsh`，或你自己注册的。调不调由模型
+会话可以把活交给外部模型 CLI 当委派对象——`agy`、`codex`、DeepSeek Harness 的 `dsh`，或你自己注册的。调不调由模型
 自己选择；Keel 负责的是接口、门禁，以及别人已经踩过的坑。宿主自带的 subagent 不在其中：模型自己更懂它们。
 
 ```bash
