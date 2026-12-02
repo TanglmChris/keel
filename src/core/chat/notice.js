@@ -728,6 +728,7 @@ function hook(event, input, { mail = false } = {}) {
   } catch {
     payload = {};
   }
+  const readOnly = mail && event === "user-prompt-submit" && payload.read_only === true;
   let where = null;
   let role = null;
   try {
@@ -744,10 +745,12 @@ function hook(event, input, { mail = false } = {}) {
   // The owner's language is restated on every prompt, role or not (#305 D4).
   let languageLine = null;
   if (where && event === "user-prompt-submit") {
-    try {
-      require("../lock").renewHeld(where, { prompt: true });
-    } catch {
-      // Prompt-time renewal never blocks or reports a network failure.
+    if (!readOnly) {
+      try {
+        require("../lock").renewHeld(where, { prompt: true });
+      } catch {
+        // Prompt-time renewal never blocks or reports a network failure.
+      }
     }
     try {
       const { readOwnerLanguage, ownerLanguageRule } = require("../config");
@@ -757,7 +760,7 @@ function hook(event, input, { mail = false } = {}) {
       languageLine = null;
     }
     // A prompt that states the rule starts the tool count over (#311 D3).
-    if (languageLine) resetLanguageCount(where, payload);
+    if (languageLine && !readOnly) resetLanguageCount(where, payload);
   }
   const promptOutput = (text) => ({
     code: 0,
@@ -780,6 +783,13 @@ function hook(event, input, { mail = false } = {}) {
       replacedLine = null;
     }
   }
+  const compatibilityText = (text) => text && mail ? `${text}\n${MAIL_POINTER}` : text;
+  const renderPrompt = (text) => {
+    const context = [replacedLine, languageLine, text].filter(Boolean).join("\n");
+    return context ? promptOutput(context) : { code: 0 };
+  };
+  if (readOnly) return renderPrompt(compatibilityText(noticeText(where, role)));
+
   const file = sessionFile(where, payload);
   const session = file && fs.existsSync(file) ? store.readJsonFile(file) : null;
   if (event === "session-end" && file) fs.rmSync(file, { force: true });
@@ -803,7 +813,7 @@ function hook(event, input, { mail = false } = {}) {
   if (event === "session-start" || event === "user-prompt-submit") {
     claimWoken(where, payload, store.unread(where, role).filter((record) => store.wakes(record, role)));
   }
-  const text = chatText && mail ? `${chatText}\n${MAIL_POINTER}` : chatText;
+  const text = compatibilityText(chatText);
   if (event === "session-start") {
     const output = {
       hookSpecificOutput: { hookEventName: "SessionStart", watchPaths: [ensureSignal(where, role), ensureWorktreeSignal(where)] },
@@ -812,10 +822,7 @@ function hook(event, input, { mail = false } = {}) {
     if (context) output.hookSpecificOutput.additionalContext = context;
     return { code: 0, stdout: `${JSON.stringify(output)}\n` };
   }
-  if (event === "user-prompt-submit") {
-    const context = [replacedLine, languageLine, text].filter(Boolean).join("\n");
-    return context ? promptOutput(context) : { code: 0 };
-  }
+  if (event === "user-prompt-submit") return renderPrompt(text);
   // file-changed: one wake per record and session, listing what is new (#516)
   const fresh = claimWoken(where, payload, store.unread(where, role).filter((record) => store.wakes(record, role)));
   if (!fresh.length) return { code: 0 };

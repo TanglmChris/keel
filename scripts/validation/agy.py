@@ -1085,6 +1085,10 @@ def validate_agy_mail_hook_scenario() -> int:
         if sent1.returncode != 0:
             report(f"agy-mail-hook: failed to send first mail: {sent1.stderr}")
             return 1
+        # A same-second presence rewrite can otherwise keep the original bytes.
+        presence = repo / ".git/keel-chat/presence/receiver.json"
+        presence.parent.mkdir(parents=True, exist_ok=True)
+        presence.write_text('{"state":"online","last_active":"2000-01-01T00:00:00+00:00"}\n', encoding="utf-8")
         before_hashes = mail_store_hashes(repo)
         if not before_hashes:
             report("agy-mail-hook: expected mailbox/chat store files after mail send")
@@ -1124,7 +1128,9 @@ def validate_agy_mail_hook_scenario() -> int:
             return 1
         after_hashes = mail_store_hashes(repo)
         if after_hashes != before_hashes:
-            report(f"agy-mail-hook: hook mutated mailbox/chat store: before={before_hashes} after={after_hashes}")
+            changed = sorted(name for name in before_hashes.keys() | after_hashes.keys()
+                             if before_hashes.get(name) != after_hashes.get(name))
+            report(f"agy-mail-hook: SessionStart changed mailbox files: {changed}")
             return 1
 
         # 3. Immediate PreInvocation(0) for same conversationId with unchanged unread is deduplicated.
@@ -1157,6 +1163,7 @@ def validate_agy_mail_hook_scenario() -> int:
         if sent2.returncode != 0:
             report(f"agy-mail-hook: failed to send second mail: {sent2.stderr}")
             return 1
+        before_hashes = mail_store_hashes(repo)
         mid_turn = run_hook(
             "pre-invocation",
             {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 1, "hookEventName": "PreInvocation"},
@@ -1187,6 +1194,12 @@ def validate_agy_mail_hook_scenario() -> int:
         nt_text = (((nt_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
         if "Second AGY ping" not in nt_text:
             report(f"agy-mail-hook: next-turn notice missing new subject: {nt_text!r}")
+            return 1
+        after_hashes = mail_store_hashes(repo)
+        if after_hashes != before_hashes:
+            changed = sorted(name for name in before_hashes.keys() | after_hashes.keys()
+                             if before_hashes.get(name) != after_hashes.get(name))
+            report(f"agy-mail-hook: PreInvocation changed mailbox files: {changed}")
             return 1
 
         # 5. workspacePaths[0] fallback when cwd is absent or empty.

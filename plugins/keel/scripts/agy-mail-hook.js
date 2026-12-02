@@ -157,7 +157,7 @@ function main() {
       : "";
   const cachePath = dedupFilePath(conversationId, cwd);
 
-  const providerInput = JSON.stringify({ cwd });
+  const providerInput = JSON.stringify({ cwd, read_only: true });
   const result = spawnSync(`${keelCommand()} mail hook user-prompt-submit`, {
     cwd,
     shell: true,
