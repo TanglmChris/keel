@@ -1,5 +1,13 @@
 # Keel Changelog
 
+## 5.234.0 - Daemonless managed AGY roles over on-demand ACP
+
+- Add `src/core/agy-host.js` and `keel agy list|status|start|deliver|handover|drain` for daemonless managed Google Antigravity (AGY) roles over on-demand `agy acp --stdio --sandbox --disable-telemetry`, serialized by per-role lock files (`<chat-root>/agy-roles/<role>.lock`) with persistent role ownership (`<chat-root>/agy-roles/<role>.json`) and client-side `session/list` `cwd` enforcement.
+- Enforce conservative permissions on managed AGY roles: default native mode `default` with `--sandbox`, explicit `--mode default|accept-edits|auto|plan` (and optional `--model`) persisted and reapplied on every `deliver`/`handover`, never passing `--dangerously-skip-permissions`, and cancelling non-interactive `session/request_permission` requests to durable `permission-blocked` delivery claims without auto-replay.
+- Wire managed AGY roles into `keel tick` (`result.agy`, excluding AGY roles from Claude's `wakeEnded` CLI resume path), offline `keel chat show <todo-id> --json` / `--collect` receipt and structured `{ taskId, result }` inspection, and conservative `host.managedRoles` (`level: "manual"`) diagnostics in `keel capabilities --target agy --json` and `keel --doctor --target agy`.
+- Update `AGENTS.md` (within AGY's 24,000-byte per-file rule cap), `docs/host-contract.md`, `docs/cli-team.md`, `docs/cli-team.zh-CN.md`, `README.md`, and `README.zh-CN.md`, and add high-fidelity stand-in ACP validation (`agy-managed-host`) alongside dated real-host `agy 1.5.20` end-to-end evidence in `openspec/changes/archive/2026-12-02-agy-managed-roles/`.
+- Version alignment: the npm package, Claude/Codex/AGY native plugin manifests, protocol docs, and this changelog share Keel 5.234.0; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 5.233.0 - AGY mailbox notices, external agent catalog, workflow skills, and 24 KB rule fit
 
 - Add non-consuming AGY mailbox notice hook (`plugins/keel/scripts/agy-mail-hook.js`) registered under `SessionStart` and `PreInvocation` in `plugins/keel/hooks.json`, with turn-start (`invocationNum === 0`) gating, per-conversation `os.tmpdir()` dedup (`0o700`), `workspacePaths[0]` fallback, and non-blocking manual fallback notices (#576).

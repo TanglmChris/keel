@@ -76,7 +76,16 @@ On Linux a host subreaper may adopt an orphan process. A keep-awake whose origin
 |---|---|---|
 | Claude Code | The bound role's `SessionStart` and `UserPromptSubmit` hooks show unread hints. | `FileChanged` can wake an idle session for a mention, assigned todo or direct message. `SessionEnd` updates presence. |
 | Codex | Reviewed `SessionStart` and `UserPromptSubmit` hooks pass the bound role's unread hints as context. | An explicitly registered or managed role receives addressed records through `keel codex drain` or a scheduler that runs `keel tick`. A separate opt-in `keel chat wake add` watcher is available on supported hosts. Enable one route per role. |
-| AGY | Plugin `SessionStart` and turn-start `PreInvocation` (`invocationNum === 0`) hooks inject the bound role's unread hints via `injectSteps` (deduplicated per conversation in temporary storage, never writing mailbox state or setting `terminationBehavior: "terminate"`). | Manual — AGY has no managed idle wake or background shift adapter yet. |
+| AGY | Plugin `SessionStart` and turn-start `PreInvocation` (`invocationNum === 0`) hooks inject the bound role's unread hints via `injectSteps` (deduplicated per conversation in temporary storage, never writing mailbox state or setting `terminationBehavior: "terminate"`). | A managed AGY role (`keel agy start`) receives addressed records via `keel agy drain` or `keel tick` over on-demand `agy acp --stdio` child processes serialized by a per-role lock (no Keel resident daemon). |
+
+### Managed AGY roles (on-demand ACP)
+
+Measured on `agy 1.5.20` (2026-12-01): `agy acp --stdio --sandbox --disable-telemetry` exposes JSON-RPC 2.0 session primitives (`session/new`, `session/list`, `session/resume`, `session/prompt`, `session/set_config_option`, `session/close`) backed by AGY's shared local store. Keel manages each role under `<chat-root>/agy-roles/<role>.json` with a per-role `<role>.lock` file rather than a resident daemon:
+
+- **Client-side `cwd` enforcement**: `agy 1.5.20` ignores `cwd` filter parameters on `session/list` and accepts mismatched `cwd` on `session/resume`. Before resuming a listed session, `keel agy deliver` verifies `entry.cwd === recorded.worktree` client-side and refuses delivery on mismatch.
+- **Blank-session persistence**: A newly created session stays hidden from `session/list` until its first turn, yet resumes across `agy acp` restarts without a hidden warm-up turn; nonexistent UUIDs fail cleanly (`-32603` / `-32002`).
+- **Conservative permissions**: Roles always run with `--sandbox`, never pass `--dangerously-skip-permissions`, default to native mode `default` (explicit `--mode default|accept-edits|auto|plan` persisted at `start`), and reply `{ outcome: { outcome: "cancelled" } }` to any non-interactive `session/request_permission`, recording the delivery claim as `permission-blocked` (exit nonzero, never auto-replayed).
+- **Boundary**: Managed AGY roles are dedicated background sessions; concurrent foreground interactive sharing of the same `sessionId` is outside this contract, and compaction remains manual.
 
 ### AGY discovery manifest notes
 

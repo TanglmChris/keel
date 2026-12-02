@@ -168,8 +168,9 @@ function wakeEnded(where, state) {
   state.woken = state.woken || {};
   const woken = [];
   for (const role of roles) {
-    // A managed Codex role must never fall through to the Claude CLI waker.
+    // A managed Codex or AGY role must never fall through to the Claude CLI waker.
     if (fs.existsSync(path.join(where.root, "codex-roles", `${role}.json`))) continue;
+    if (fs.existsSync(path.join(where.root, "agy-roles", `${role}.json`))) continue;
     if (notice.parkOf(where, role)) continue;
     const entry = notice.asleep(where, role);
     if (!entry || !entry.cli) continue;
@@ -216,6 +217,7 @@ async function tick(where, now = new Date()) {
   result.sync = require("./lock").renewHeld(where);
   const wakeState = readState(where);
   const managedDelivery = require("./codex-host").wakeManaged(where);
+  const managedAgyDelivery = require("./agy-host").wakeManaged(where);
   try {
     result.woken = wakeEnded(where, wakeState);
     if (result.woken.length) {
@@ -223,6 +225,7 @@ async function tick(where, now = new Date()) {
     }
   } finally {
     result.codex = await managedDelivery;
+    result.agy = await managedAgyDelivery;
   }
   result.handedOver = require("./shift").handOver(where);
   // A single mapping keeps its due time at `patrol`; a list keeps each role's
@@ -298,9 +301,11 @@ function render(result) {
   const handed = (result.handedOver || []).map((h) => `keel tick: ${h.role}'s hand-off ${h.state}${h.new_session ? ` as session ${h.new_session}` : ""}${h.error ? `: ${h.error}` : ""}`);
   const codex = (result.codex || []).filter(entry => entry.state !== "already-delivered")
     .map(entry => `keel tick: Codex ${entry.role}: ${entry.error || entry.state}${entry.record ? ` for ${entry.record}` : ""}`);
+  const agy = (result.agy || []).filter(entry => entry.state !== "already-delivered")
+    .map(entry => `keel tick: AGY ${entry.role}: ${entry.error || entry.state}${entry.record ? ` for ${entry.record}` : ""}`);
   const quota = result.quota ? [`keel tick: ${result.quota.text}`] : [];
   const issues = result.issues ? [`keel tick: ${result.issues.text}`] : [];
-  return [...(result.sync || []), ...handed, ...woke, ...codex, ...quota, ...issues,...(result.patrols || [result.patrol]).map(renderPatrol)].join("\n");
+  return [...(result.sync || []), ...handed, ...woke, ...codex, ...agy, ...quota, ...issues,...(result.patrols || [result.patrol]).map(renderPatrol)].join("\n");
 }
 
 function renderPatrol(p) {

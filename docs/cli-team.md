@@ -334,3 +334,22 @@ profiles remain exact. A blank native thread may not cold-persist an explicit
 approval before its first real turn: a changed policy refuses migration. There
 is no hidden warm-up or policy repair. Frontend routing, project trust, service
 layout and production rollout require their own exact deployment authority.
+
+## Managed AGY roles over on-demand ACP
+
+For Google Antigravity (`agy`), Keel manages background roles without a resident daemon by spawning on-demand `agy acp --stdio --sandbox --disable-telemetry` child processes serialized by a per-role lock under `<chat-root>/agy-roles/`:
+
+```sh
+keel chat role --set worker
+keel agy start --repo /path/to/worktree --role worker --mode auto --json
+keel agy list --repo /path/to/worktree --json
+keel agy status --repo /path/to/worktree --role worker --record <id> --json
+keel agy drain --repo /path/to/worktree --role worker --json
+keel agy handover --repo /path/to/worktree --role worker --note "<handover note>" --json
+```
+
+- `keel agy start` requires a unique `roles.json` worktree binding, defaults to native mode `default` (`--mode default|accept-edits|auto|plan` persisted and reapplied on every `deliver` and `handover`), always runs with `--sandbox`, and never passes `--dangerously-skip-permissions`.
+- `keel agy deliver`, `keel agy drain`, and `keel tick` enforce client-side `cwd` verification against `session/list`, persist `pending` / `delivered` / `permission-blocked` claims so turns are never duplicated, and return `{ state: "waiting" }` while the role's lock is held.
+- If `agy acp` sends `session/request_permission` during non-interactive delivery, Keel cancels the request, records `permission-blocked` for human review, and exits nonzero.
+- Structured `{"taskId":"<id>","result":"<report>"}` replies to active todos are persisted on the delivery claim and read offline with `keel chat show <todo-id> --json`.
+- Managed AGY roles are dedicated background sessions; do not share the same `sessionId` concurrently with an interactive foreground AGY terminal.
