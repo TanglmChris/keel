@@ -1695,6 +1695,88 @@ def validate_agy_managed_host_scenario() -> int:
         finally:
             lock_file.unlink(missing_ok=True)
 
+        # An older runner can create its lock before writing the PID.
+        lock_file.touch()
+        try:
+            waiting = run_keel(wt2, "agy", "handover", "--role", "worker", "--note", "While publishing", "--json", env=offline_env)
+            if waiting.returncode != 0:
+                report(f"agy-managed-host: incomplete lock must wait, got {waiting.stderr or waiting.stdout}")
+                return 1
+            if json.loads(waiting.stdout).get("state") != "waiting":
+                report(f"agy-managed-host: incomplete lock must wait, got {waiting.stdout}")
+                return 1
+            if not lock_file.is_file():
+                report("agy-managed-host: incomplete legacy lock was removed")
+                return 1
+        finally:
+            lock_file.unlink(missing_ok=True)
+
+        with subprocess.Popen(["git", "--version"], stdout=subprocess.DEVNULL) as exited:
+            exited.wait()
+        dead_owner = json.dumps({"pid": exited.pid, "operation": "deliver"})
+        live_owner = json.dumps({"pid": os.getpid(), "operation": "deliver"})
+        stale_name = "00000000-0000-4000-8000-000000000001.json"
+        replacement_name = "00000000-0000-4000-8000-000000000002.json"
+
+        # Pause one recovery after removing the dead entry and let a contender
+        # publish a complete replacement before the first process removes the directory.
+        lock_file.mkdir()
+        stale_entry = lock_file / stale_name
+        stale_entry.write_text(dead_owner, encoding="utf-8")
+        staged = lock_file.with_name("replacement")
+        staged.mkdir()
+        (staged / replacement_name).write_text(live_owner, encoding="utf-8")
+        preload = base / "replace-stale-agy-lock.cjs"
+        preload.write_text("""
+const fs = require('node:fs');
+const path = require('node:path');
+const unlink = fs.unlinkSync;
+fs.unlinkSync = (file) => {
+  unlink(file);
+  if (file === process.env.KEEL_TEST_STALE_OWNER) {
+    const destination = path.dirname(file);
+    fs.rmdirSync(destination);
+    fs.renameSync(process.env.KEEL_TEST_REPLACEMENT_LOCK, destination);
+  }
+};
+""", encoding="utf-8")
+        raced_env = {
+            **offline_env,
+            "NODE_OPTIONS": f'--require "{preload}"',
+            "KEEL_TEST_STALE_OWNER": str(stale_entry),
+            "KEEL_TEST_REPLACEMENT_LOCK": str(staged),
+        }
+        waiting = run_keel(wt2, "agy", "handover", "--role", "worker", "--note", "While recovering", "--json", env=raced_env)
+        if waiting.returncode != 0:
+            report(f"agy-managed-host: stale recovery must wait for replacement, got {waiting.stderr or waiting.stdout}")
+            return 1
+        if json.loads(waiting.stdout).get("state") != "waiting":
+            report(f"agy-managed-host: stale recovery must wait for replacement, got {waiting.stdout}")
+            return 1
+        replacement = lock_file / replacement_name
+        if not replacement.is_file():
+            report("agy-managed-host: stale cleanup removed the replacement owner's lock")
+            return 1
+        locked = run_keel(wt2, "agy", "list", "--json", env=offline_env)
+        if locked.returncode != 0:
+            report(f"agy-managed-host: offline list of held role failed: {locked.stderr or locked.stdout}")
+            return 1
+        if not any(row["role"] == "worker" and row["locked"] for row in json.loads(locked.stdout)["roles"]):
+            report("agy-managed-host: offline list did not report the replacement lock as held")
+            return 1
+
+        replacement.write_text(dead_owner, encoding="utf-8")
+        recovered = run_keel(wt2, "agy", "deliver", "--role", "worker", "--record", "rec-lock-recovery", "--text", "After recovery", "--json", env=env)
+        if recovered.returncode != 0:
+            report(f"agy-managed-host: dead-owner recovery failed: {recovered.stderr or recovered.stdout}")
+            return 1
+        if json.loads(recovered.stdout).get("state") != "delivered":
+            report(f"agy-managed-host: dead-owner recovery must deliver, got {recovered.stdout}")
+            return 1
+        if lock_file.exists():
+            report("agy-managed-host: completed recovery left a role lock behind")
+            return 1
+
         # 8) Client-side cwd mismatch in session/list refuses BEFORE session/resume.
         st = json.loads(state_file.read_text(encoding="utf-8"))
         st["sessions"][sid]["cwdOverride"] = str(base / "other-dir")

@@ -1,6 +1,7 @@
 'use strict';
 
 const { spawn, execFile } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -204,51 +205,90 @@ function roleLockFile(where, role) {
   return path.join(roleDir(where), `${role}.lock`);
 }
 
-function pidAlive(pid) {
+function pidIsGone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
-    return true;
+    return false;
   } catch (error) {
-    return error && error.code === 'EPERM';
+    return error.code === 'ESRCH';
+  }
+}
+
+function readRoleLock(lockPath) {
+  try {
+    const stat = fs.lstatSync(lockPath);
+    if (stat.isFile()) {
+      const owner = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      return { legacy: true, pid: owner?.pid };
+    }
+    if (!stat.isDirectory()) return {};
+    const entries = fs.readdirSync(lockPath);
+    if (entries.length === 0) return { empty: true };
+    const [name] = entries;
+    if (entries.length !== 1 || !/^[0-9a-f-]{36}\.json$/.test(name)) return {};
+    const owner = JSON.parse(fs.readFileSync(path.join(lockPath, name), 'utf8'));
+    return { name, pid: owner?.pid };
+  } catch (error) {
+    // A partial legacy lock or unreadable owner is still a possible holder.
+    return error.code === 'ENOENT' ? null : {};
+  }
+}
+
+function removeRoleLock(lockPath, { name, legacy }) {
+  if (name || legacy) {
+    try {
+      fs.unlinkSync(legacy ? lockPath : path.join(lockPath, name));
+    } catch (error) {
+      const replacedByDirectory = legacy && error.code === 'EPERM'
+        && fs.lstatSync(lockPath, { throwIfNoEntry: false })?.isDirectory();
+      if (!replacedByDirectory && !['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) throw error;
+    }
+  }
+  if (legacy) return;
+
+  // A successor always publishes a populated directory, which rmdir cannot remove.
+  try {
+    fs.rmdirSync(lockPath);
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error;
   }
 }
 
 function acquireRoleLock(where, role, operation) {
   const lockPath = roleLockFile(where, role);
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+  const staging = fs.mkdtempSync(path.join(path.dirname(lockPath), `.${role}.lock-`));
+  const name = `${randomUUID()}.json`;
   const payload = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), operation });
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = fs.openSync(lockPath, 'wx');
-      fs.writeFileSync(fd, payload);
-      fs.closeSync(fd);
-      return { acquired: true, path: lockPath };
-    } catch (error) {
-      if (!error || error.code !== 'EEXIST') throw error;
-      let existing = null;
+  let published = false;
+  try {
+    fs.writeFileSync(path.join(staging, name), payload);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        existing = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-      } catch {
-        existing = null;
-      }
-      if (existing && pidAlive(existing.pid)) {
-        return { acquired: false, holder: existing };
-      }
-      if (attempt === 0) {
-        try { fs.unlinkSync(lockPath); } catch {}
-      } else {
-        return { acquired: false, holder: existing };
+        fs.renameSync(staging, lockPath);
+        published = true;
+        return { path: lockPath, name };
+      } catch (error) {
+        if (!['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR', 'EPERM', 'EACCES'].includes(error.code)) throw error;
+        const current = readRoleLock(lockPath);
+        if (!current) {
+          if (error.code === 'EPERM' || error.code === 'EACCES') throw error;
+          continue;
+        }
+        if (attempt > 0 || (!current.empty && !pidIsGone(current.pid))) return null;
+        removeRoleLock(lockPath, current);
       }
     }
+    return null;
+  } finally {
+    if (!published) fs.rmSync(staging, { recursive: true, force: true });
   }
-  return { acquired: false, holder: null };
 }
 
-function releaseRoleLock(lockPath) {
-  if (!lockPath) return;
-  try { fs.rmSync(lockPath, { force: true }); } catch {}
+function releaseRoleLock(lock) {
+  if (!lock) return;
+  try { removeRoleLock(lock.path, lock); } catch {}
 }
 
 function verifyUniqueBinding(where, role) {
@@ -335,16 +375,8 @@ function listManagedRoles(where) {
       } catch {
         return { role, state: 'invalid', error: 'unreadable-registration' };
       }
-      const lockPath = roleLockFile(where, role);
-      let locked = false;
-      if (fs.existsSync(lockPath)) {
-        try {
-          const info = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-          locked = pidAlive(info.pid);
-        } catch {
-          locked = false;
-        }
-      }
+      const lock = readRoleLock(roleLockFile(where, role));
+      const locked = Boolean(lock && !lock.empty && !pidIsGone(lock.pid));
       const row = {
         role,
         state: entry?.state || 'invalid',
@@ -508,7 +540,7 @@ async function wakeManaged(where, onlyRole = null) {
 
 async function run(rawArgs) {
   let client = null;
-  let lockPath = null;
+  let lock = null;
   try {
     const options = parseArgs(rawArgs);
     const controlTimeoutMs = options.timeout || envMs('KEEL_AGY_CONTROL_TIMEOUT_MS', DEFAULT_CONTROL_TIMEOUT_MS);
@@ -644,14 +676,12 @@ async function run(rawArgs) {
         throw Error('handover needs --note');
       }
 
-      const lock = acquireRoleLock(where, options.role, options.action);
-      if (!lock.acquired) {
+      lock = acquireRoleLock(where, options.role, options.action);
+      if (!lock) {
         const out = { state: 'waiting', role: recorded.role, sessionId: recorded.sessionId };
         process.stdout.write((options.json ? JSON.stringify(out) : `AGY role ${recorded.role}: waiting`) + '\n');
         return 0;
       }
-      lockPath = lock.path;
-
       // Re-read authoritative state under lock.
       recorded = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (recorded.state !== 'managed' || recorded.role !== options.role || path.resolve(recorded.worktree) !== path.resolve(where.worktree)) {
@@ -804,7 +834,7 @@ async function run(rawArgs) {
     if (client) {
       try { await client.close(); } catch {}
     }
-    releaseRoleLock(lockPath);
+    releaseRoleLock(lock);
   }
 }
 

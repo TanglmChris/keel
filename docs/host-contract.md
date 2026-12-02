@@ -80,7 +80,9 @@ On Linux a host subreaper may adopt an orphan process. A keep-awake whose origin
 
 ### Managed AGY roles (on-demand ACP)
 
-Measured on `agy 1.5.20` (2026-12-01): `agy acp --stdio --sandbox --disable-telemetry` exposes JSON-RPC 2.0 session primitives (`session/new`, `session/list`, `session/resume`, `session/prompt`, `session/set_config_option`, `session/close`) backed by AGY's shared local store. Keel manages each role under `<chat-root>/agy-roles/<role>.json` with a per-role `<role>.lock` file rather than a resident daemon:
+Measured on `agy 1.5.20` (2026-12-01): `agy acp --stdio --sandbox --disable-telemetry` exposes JSON-RPC 2.0 session primitives (`session/new`, `session/list`, `session/resume`, `session/prompt`, `session/set_config_option`, `session/close`) backed by AGY's shared local store. Keel manages each role under `<chat-root>/agy-roles/<role>.json` and serializes operations with a per-role lock.
+
+- **Per-role lock**: Keel publishes a complete owner entry at `<role>.lock/` before contacting ACP. A competing operation waits while that owner is alive or its identity is uncertain. Cleanup for a confirmed-dead owner removes only that owner's entry. Keel also recognizes legacy `<role>.lock` files and waits on unreadable ones.
 
 - **Client-side `cwd` enforcement**: `agy 1.5.20` ignores `cwd` filter parameters on `session/list` and accepts mismatched `cwd` on `session/resume`. Before resuming a listed session, `keel agy deliver` verifies `entry.cwd === recorded.worktree` client-side and refuses delivery on mismatch.
 - **Blank-session persistence**: A newly created session stays hidden from `session/list` until its first turn, yet resumes across `agy acp` restarts without a hidden warm-up turn; nonexistent UUIDs fail cleanly (`-32603` / `-32002`).

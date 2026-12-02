@@ -22,11 +22,15 @@ Keel MUST manage AGY roles under `<chat-root>/agy-roles/<role>.json` with an exp
 - **THEN** Keel exits nonzero, retains the `starting` reservation on disk, and refuses subsequent `start` attempts until explicitly inspected
 
 ### Requirement: Managed AGY delivery enforces client-side worktree ownership and serializes via per-role locks
-Keel MUST serialize `deliver`, `handover`, and `drain` per AGY role using a per-role lock file without running a resident daemon. Before calling `session/resume` or `session/prompt`, Keel MUST verify the role's unique `roles.json` worktree binding and MUST query `session/list` client-side: whenever `sessionId` appears in `session/list`, Keel MUST verify `entry.cwd === recorded.worktree` and MUST refuse delivery without resuming when `cwd` differs. Blank sessions not yet listed by `session/list` MAY proceed to `session/resume` and MUST fail cleanly if the host reports the session missing.
+Keel MUST serialize `deliver`, `handover`, and `drain` per AGY role using a per-role lock without running a resident daemon. Lock acquisition MUST publish owner identity atomically. Recovery MUST preserve another contender's lock and MUST wait when ownership cannot be established. Before calling `session/resume` or `session/prompt`, Keel MUST verify the role's unique `roles.json` worktree binding and query `session/list`. Whenever the session is listed, Keel MUST verify `entry.cwd === recorded.worktree` and refuse delivery on mismatch. Blank sessions MAY proceed to `session/resume` and MUST fail cleanly if missing.
 
 #### Scenario: Active per-role lock causes caller to wait without starting parallel ACP work
-- **WHEN** `keel agy deliver` or `keel agy handover` runs while a live process holds `<chat-root>/agy-roles/<role>.lock`
-- **THEN** Keel reports `{ state: "waiting", role, sessionId }`, spawns no `agy acp` process, and starts no duplicate work
+- **WHEN** `keel agy deliver` or `keel agy handover` finds a live owner or a legacy lock whose ownership is unknown
+- **THEN** Keel reports `{ state: "waiting", role, sessionId }`, preserves the lock, and starts no ACP process
+
+#### Scenario: Concurrent recovery preserves a replacement role lock
+- **WHEN** a role operation recovers a lock with a confirmed-dead owner and another contender acquires the same role during recovery
+- **THEN** Keel preserves the contender's lock and only its owner may start ACP work
 
 #### Scenario: Mismatched session cwd in session list refuses delivery
 - **WHEN** `session/list` reports the role's `sessionId` with a `cwd` different from `recorded.worktree`
