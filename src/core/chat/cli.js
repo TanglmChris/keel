@@ -494,7 +494,13 @@ function dispatch(where, options) {
       if (!record) throw new ChatError(`No record ${id}.`);
       if (options.collect) {
         if (record.kind !== "todo" || record.id !== id) throw new ChatError("--collect requires an original todo ID");
-        return require("../codex-host").collectTaskResult(where, record)
+        const agyReceipt = require("../agy-host").recordedDelivery(where, record.assignee, record.id);
+        const collector = agyReceipt
+          ? require("../agy-host").collectTaskResult(where, record).then((collected) => {
+            if (!collected) throw Error("no structured AGY task result recorded for this todo");
+          })
+          : require("../codex-host").collectTaskResult(where, record);
+        return collector
           .then(() => dispatch(where, {...options, collect:false}))
           .catch(error => { process.stderr.write(`keel chat: ${error.message}\n`); return 2; });
       }
@@ -505,9 +511,26 @@ function dispatch(where, options) {
         if (record.kind === "todo") {
           const closure = store.todoClosure(where, record);
           result.task = { id: record.id, state: closure ? "closed" : "open", closureRecordId: closure ? closure.id : null };
-          const delivery = require("../codex-host").recordedDelivery(where, record.assignee, record.id);
-          result.delivery = {state: delivery.state};
-          if (delivery.result) result.result = delivery.result;
+          const codexDelivery = require("../codex-host").recordedDelivery(where, record.assignee, record.id);
+          if (codexDelivery.state !== "unobserved") {
+            result.delivery = {state: codexDelivery.state};
+            if (codexDelivery.result) result.result = codexDelivery.result;
+          } else {
+            const agyDelivery = require("../agy-host").recordedDelivery(where, record.assignee, record.id);
+            if (agyDelivery) {
+              const mapped = agyDelivery.state === "delivered"
+                ? "acknowledged"
+                : agyDelivery.state === "not-delivered"
+                  ? "unobserved"
+                  : "unknown";
+              result.delivery = { state: mapped };
+              if (typeof agyDelivery.result === "string" && agyDelivery.result.trim()) {
+                result.result = { text: agyDelivery.result, role: agyDelivery.role, sessionId: agyDelivery.sessionId };
+              }
+            } else {
+              result.delivery = { state: "unobserved" };
+            }
+          }
         }
         out(JSON.stringify(result));
       } else out([`${record.group} ${formatLine(record)}`, `read by: ${readers.join(", ") || "nobody yet"}`, ...(acks ? ackLines(acks) : [])].join("\n"));

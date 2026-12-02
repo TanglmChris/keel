@@ -1,0 +1,163 @@
+# Tasks: AGY Managed Roles over On-Demand ACP (`keel agy` + `keel tick`)
+
+## 1. Core Managed AGY Host, Integration, and Documentation
+
+- [x] 1.1 Implement on-demand ACP host (`src/core/agy-host.js`), `keel agy` CLI, and stand-in ACP test suite
+  - Covers:
+    - keel-agy-managed-roles / Managed AGY roles have explicit ownership and offline inspection / Managed AGY role starts and persists ownership
+    - keel-agy-managed-roles / Managed AGY roles have explicit ownership and offline inspection / Offline list and receipt status spawn no ACP host
+    - keel-agy-managed-roles / Managed AGY roles have explicit ownership and offline inspection / Start failure retains reservation and prevents duplicate creation
+    - keel-agy-managed-roles / Managed AGY delivery enforces client-side worktree ownership and serializes via per-role locks / Active per-role lock causes caller to wait without starting parallel ACP work
+    - keel-agy-managed-roles / Managed AGY delivery enforces client-side worktree ownership and serializes via per-role locks / Mismatched session cwd in session list refuses delivery
+    - keel-agy-managed-roles / Managed AGY delivery enforces client-side worktree ownership and serializes via per-role locks / Blank session resumes cleanly for delayed first delivery
+    - keel-agy-managed-roles / Managed AGY roles enforce conservative permissions and block unapproved tool requests / Explicit mode is validated and persisted across deliveries and handover
+    - keel-agy-managed-roles / Managed AGY roles enforce conservative permissions and block unapproved tool requests / Non-interactive permission request is denied and recorded as permission-blocked
+    - keel-agy-managed-roles / Delivery claims prevent duplicate turns and collect structured task results / Duplicate delivery returns recorded claim without spawning ACP
+    - keel-agy-managed-roles / Delivery claims prevent duplicate turns and collect structured task results / Pending or permission-blocked claim refuses automatic replay
+    - keel-agy-managed-roles / Hand-over creates a verified successor and `keel tick` wakes managed AGY roles / Hand-over replaces sessionId, preserves history, and injects note once
+    - D1, D2, D3, D4
+  - Touch:
+    - src/core/agy-host.js
+    - bin/keel.js
+    - scripts/validation/agy.py
+    - scripts/validation/registry.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-managed-host`: exercises `keel agy list|status|start|deliver|handover|drain` against a stand-in ACP stdio host covering ownership reservation, offline list/receipt, live lock `waiting`, client-side `cwd` mismatch refusal, blank-session first delivery, explicit `--mode` persistence and invalid-mode refusal, `session/request_permission` denial (`permission-blocked`), duplicate/pending claim handling, and handover note injection. Fails with: `agy-managed-host`
+    - M2 (regression): `node scripts/run_python.js scripts/validate_plugin.py --scenario codex-managed-host` and `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-mail-hook` both exit 0.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:f865563e2b18696e65d7d8eff172cb195c36d47bf0a04f1a0cc71c1f5426247b (keel 5.233.0)
+    - M1: pass. `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-managed-host` exited 0 (`agy-managed-host scenario passed.`).
+    - M1.red: fail. Before implementing `src/core/agy-host.js` and wiring `keel agy` in `bin/keel.js`, `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-managed-host` exited 1 with `agy-managed-host: invalid --mode must fail naming mode, got rc=2 stderr='keel: repo path was provided more than once\nRun keel --help for usage.\n'`.
+    - M1.green: pass. Implemented `src/core/agy-host.js` (daemonless on-demand `agy acp --stdio --sandbox --disable-telemetry` JSON-RPC 2.0 client, per-role lock file serialization, explicit worktree ownership & client-side `session/list` `cwd` enforcement, conservative `--mode` allowlist persistence, `session/request_permission` cancellation to `permission-blocked`, durable delivery claims, structured todo result extraction, handover with one-time note injection, and `drain`/`wakeManaged`) and wired `keel agy` in `bin/keel.js`; `agy-managed-host` exited 0.
+    - M2: pass. `node scripts/run_python.js scripts/validate_plugin.py --scenario codex-managed-host` exited 0 (`codex-managed-host scenario passed (stand-in WebSocket; native hook payload policy).`) and `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-mail-hook` exited 0 (`agy-mail-hook scenario passed.`).
+    - Review:
+      - Status: pass
+      - Acceptance check: All 11 spec scenarios in Task 1.1 Covers are exercised through the public `keel agy` CLI against a high-fidelity stand-in ACP stdio host that replicates measured `agy 1.5.20` quirks (`session/list` ignoring `cwd`, `session/resume` not checking `cwd`, hidden blank sessions, and server-initiated `session/request_permission`) (M1, M2).
+      - Scope check: Modified only the 4 declared Touch files (`src/core/agy-host.js`, `bin/keel.js`, `scripts/validation/agy.py`, `scripts/validation/registry.py`) plus `openspec/changes/agy-managed-roles/tasks.md`.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.2 Integrate managed AGY roles into `keel tick`, offline `keel chat show`, and `keel capabilities` / `keel --doctor`
+  - Covers:
+    - keel-agy-managed-roles / Delivery claims prevent duplicate turns and collect structured task results / Structured todo task result is readable offline via keel chat show
+    - keel-agy-managed-roles / Hand-over creates a verified successor and `keel tick` wakes managed AGY roles / `keel tick` delivers to managed AGY roles without invoking Claude resume
+    - keel-target-surface-diagnostics / AGY capabilities report managed roles conservatively / Capabilities probe reports AGY managedRoles as manual
+    - D4, D5
+  - Touch:
+    - src/core/tick.js
+    - src/core/chat/cli.js
+    - src/core/capabilities.js
+    - bin/keel.js
+    - scripts/validation/agy.py
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-managed-host`: proves `keel tick` wakes managed AGY roles under `result.agy` without falling through to Claude `wakeEnded`, `keel chat show <todo-id> --json` reads structured `{ taskId, result }` receipts offline, and `keel capabilities --target agy --json` plus `keel --doctor --target agy` report `host.managedRoles` at `manual`. Fails with: `agy-managed-host`
+    - M2 (regression): `node scripts/run_python.js scripts/validate_plugin.py --scenario target-capability-adapters` and `node scripts/run_python.js scripts/validate_plugin.py --scenario codex-managed-host` both exit 0.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:e83cdec1c0ac12f33082492c9b3ea33c2cc3f2699f69d8674e1db51facade508 (keel 5.233.0)
+    - M1: pass. `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-managed-host` exited 0 (`agy-managed-host scenario passed.`).
+    - M1.red: fail. After extending `agy-managed-host` for `keel tick`, offline `keel chat show <todo-id> --json`, and `host.managedRoles`, before wiring `tick.js`/`chat/cli.js`/`capabilities.js`, `agy-managed-host` exited 1 with `agy-managed-host: keel tick missing delivered agy entry: {'patrol': ..., 'woken': [], 'sync': [], 'codex': [], 'handedOver': [], 'patrols': [...]}`.
+    - M1.green: pass. Wired `agyHost.wakeManaged` and `agy-roles` skip in `src/core/tick.js`, added offline AGY receipt and structured `{ taskId, result }` reading in `src/core/chat/cli.js`, and added `host.managedRoles` (`manual`) for `agy` in `src/core/capabilities.js`; `agy-managed-host` exited 0.
+    - M2: pass. `target-capability-adapters`, `codex-managed-host`, and `agy-capabilities-project` all exited 0 (`target-capability-adapters scenario passed.`, `codex-managed-host scenario passed (stand-in WebSocket; native hook payload policy).`, `agy-capabilities-project scenario passed.`).
+    - Review:
+      - Status: pass
+      - Acceptance check: Verified via public CLI that `keel tick` wakes managed AGY roles under `result.agy` while skipping Claude `wakeEnded` even with a planted asleep file, `keel chat show <todo-id> --json` reads structured results offline with broken `KEEL_AGY_BIN`, and `keel capabilities --target agy --json` plus `keel --doctor --target agy` conservatively report `host.managedRoles: manual` (M1, M2).
+      - Scope check: Modified only declared Touch files (`src/core/tick.js`, `src/core/chat/cli.js`, `src/core/capabilities.js`, `scripts/validation/agy.py`) plus `openspec/changes/agy-managed-roles/tasks.md`.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.3 Update `AGENTS.md`, host contract, team runbooks, READMEs, and docs parity validation
+  - Covers:
+    - D6
+    - I1, I2
+  - Touch:
+    - AGENTS.md
+    - docs/host-contract.md
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+    - README.md
+    - README.zh-CN.md
+    - scripts/validation/agy.py
+    - scripts/validation/docs.py
+  - Verify:
+    - Strategy: regression-first
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-docs` and `node scripts/run_python.js scripts/validate_plugin.py --scenario surfaces-agree-with-code`: prove `keel agy` is documented across `AGENTS.md`, `docs/host-contract.md`, `docs/cli-team.md`, `docs/cli-team.zh-CN.md`, `README.md`, and `README.zh-CN.md` while `AGENTS.md` stays `<= 24,000` bytes. Fails with: `agy-docs`
+    - M2 (regression): `node scripts/run_python.js scripts/validate_plugin.py --scenario docs-zh-match-english` and `node scripts/run_python.js scripts/validate_plugin.py --scenario unattended-boundary` both exit 0.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:91c90c206243247a9b5b4256d1669eb7ba4e3dede720e056dd8d124bf81cec65 (keel 5.233.0)
+    - M1: pass. `agy-docs` and `surfaces-agree-with-code` both exited 0; `wc -c AGENTS.md` is `21894` bytes (<= 24,000 bytes, 2,106 bytes headroom).
+    - M1.red: fail. After tightening `validate_agy_docs_scenario` in `scripts/validation/agy.py` to require `keel agy` across `AGENTS.md`, `docs/host-contract.md`, `docs/cli-team.md`, `docs/cli-team.zh-CN.md`, `README.md`, and `README.zh-CN.md`, `agy-docs` exited 1 with `agy-docs: AGENTS.md must name managed AGY roles (\`keel agy\`)`.
+    - M1.green: pass. Updated `AGENTS.md` (I2), `docs/host-contract.md` (I1 + Managed AGY roles section), `docs/cli-team.md`, `docs/cli-team.zh-CN.md`, `README.md`, and `README.zh-CN.md`; `agy-docs`, `surfaces-agree-with-code`, `readme-states-the-cli`, and `readme-zh-matches-english` all exited 0.
+    - M2: pass. `docs-zh-match-english` and `unattended-boundary` both exited 0 (`docs-zh-match-english scenario passed.`, `unattended-boundary scenario passed.`).
+    - Review:
+      - Status: pass
+      - Acceptance check: All invalidated statements (I1, I2) are replaced, `keel agy` is consistently documented across English/Chinese READMEs, team runbooks, `docs/host-contract.md`, and `AGENTS.md` within the 24,000-byte cap (`21,894` B) (M1, M2).
+      - Scope check: Modified only declared Touch files (`AGENTS.md`, `docs/host-contract.md`, `docs/cli-team.md`, `docs/cli-team.zh-CN.md`, `README.md`, `README.zh-CN.md`, `scripts/validation/agy.py`) plus `openspec/changes/agy-managed-roles/tasks.md`.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+## 2. Real-Host Verification and Full Suite
+
+- [x] 1.4 Split compound `or` assertions in `scripts/validation/agy.py` so `assertion-shape-count` passes
+  - Covers:
+    - D1, D5
+  - Touch:
+    - scripts/validation/agy.py
+  - Verify:
+    - Strategy: regression-first
+    - M1: `node scripts/run_python.js scripts/validate_plugin.py --scenario assertion-shape-count` and `node scripts/run_python.js scripts/validate_plugin.py --scenario agy-managed-host`: prove every assertion added in `scripts/validation/agy.py` reports a single cause per branch and `agy-managed-host` passes. Fails with: `assertion-shape-count:`
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:0032a5067708195b64dc6414d362ecfdf9f896ea08bc5ec39b981400a60b04b2 (keel 5.233.0)
+    - M1: pass. `assertion-shape-count` (`74 sites`) and `agy-managed-host` both exited 0.
+    - M1.red: fail. Before splitting the 6 compound `or` branches in `validate_agy_managed_host_scenario`, `assertion-shape-count` exited 1 with `assertion-shape-count: M4 80 assertion sites guard several distinct failures behind one message, but 74 are recorded. ... scripts/validation/agy.py:1574, 1584, 1588, 1765, 1840, 1844`.
+    - M1.green: pass. Split all 6 compound `or` assertions in `scripts/validation/agy.py` into single-cause branches; `assertion-shape-count scenario passed: 74 sites` and `agy-managed-host scenario passed.` both exited 0.
+    - Review:
+      - Status: pass
+      - Acceptance check: Every assertion site in `validate_agy_managed_host_scenario` now reports one exact cause per failure branch, returning `assertion-shape-count` to its 74-site baseline while keeping `agy-managed-host` green (M1).
+      - Scope check: Modified only declared Touch file (`scripts/validation/agy.py`) plus `openspec/changes/agy-managed-roles/tasks.md`.
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.1 Run real `agy 1.5.20` end-to-end managed-role probe (resolving A1) and full validation suite
+  - Mode: diagnose-only
+  - Covers:
+    - A1
+    - keel-agy-managed-roles / Managed AGY roles enforce conservative permissions and block unapproved tool requests / Non-interactive permission request is denied and recorded as permission-blocked
+    - keel-agy-managed-roles / Delivery claims prevent duplicate turns and collect structured task results / Structured todo task result is readable offline via keel chat show
+    - keel-agy-managed-roles / Hand-over creates a verified successor and `keel tick` wakes managed AGY roles / Hand-over replaces sessionId, preserves history, and injects note once
+  - Touch:
+    - none
+  - Verify:
+    - Strategy: evidence-first
+    - Reason: Read-only real-host verification against `/home/tlm/.local/bin/agy` (`1.5.20`) in throwaway `/tmp` worktrees (cleaned up afterward) plus full regression suite; no product files are edited in this task.
+    - M1: Live `agy 1.5.20` probe in isolated `/tmp` repo proves: (a) `keel agy start` -> `keel agy deliver` (structured todo `{ taskId, result }` read via `keel chat show <id> --json`) -> `keel agy handover` -> successor delivery with note, (b) unapproved tool request under `default` mode triggers `session/request_permission`, is cancelled by Keel, and records `permission-blocked` (resolving A1), and (c) all probe conversations are removed via `agy conversations clean -y`.
+    - M2: `npm test` (`validate_plugin.py --all`) and `node scripts/verify_installed_openspec.js` both exit 0.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:bf0afd0a1b2a4bd179d348537d004bd079830e2dd258b192cc06854b6634b8a8 (keel 5.233.0)
+    - M1: pass. Live probe against `/home/tlm/.local/bin/agy` (`Antigravity ACP Server 1.5.20`, model `gemini-4-hydrogen`) in throwaway `/tmp/keel-agy-p3-real-e2e` two-worktree repo (`pm` + `worker`): (a) `keel agy start --mode default` created `f158448b-214f-4b40-ac99-1ae34f1f9368`, `pm` assigned todo `20261202T013123608Z-pm-de5772`, `keel tick` delivered it (`state: "delivered"`, `result: "REAL_AGY_E2E_OK"`), and offline `keel chat show` (`KEEL_AGY_BIN=/nonexistent-agy`) read `delivery.state: "acknowledged"` and `result.text: "REAL_AGY_E2E_OK"`; (b) A1 resolved: under `default` mode, `run_command` (`touch .../should_not_exist.txt`) triggered server-initiated `session/request_permission` (`toolCall.kind: "execute"`, `options: allow_once / reject_once`), Keel replied `{ outcome: { outcome: "cancelled" } }`, recorded `state: "permission-blocked"` (`rc=1`, `fileCreated: false`) (note: in `agy 1.5.20` `default` mode, in-workspace `write_file` did not trigger `session/request_permission`, while `run_command` did); (c) `keel agy handover --note "REAL_HANDOVER_MARKER_77"` moved to successor `074c8ae1-a766-4e27-87de-5bce4755f33b`, `keel tick` skipped the first todo (`already-delivered`) and delivered the second todo (`20261202T013150284Z-pm-373949`) returning `REAL_HANDOVER_MARKER_77` offline via `keel chat show`; (d) `agy conversations clean -y` deleted both probe conversations (`1.2 MB` reclaimed) and removed `/tmp/keel-agy-p3-real-e2e`.
+    - M2: pass. `npm test` (`validate_plugin.py --all`) exited 0 (`validation --all passed: baseline plus 436 scenarios.`, `the-tarball-is-the-repository scenario passed: 120 packed files, all tracked.`, `evidence: 283 deterministic, 153 against a stand-in host, none on a real host`); `node scripts/verify_installed_openspec.js` exited 0 (`clean-tarball` and `updater` both `39 passed, 0 failed`).
+    - Review:
+      - Status: pass
+      - Acceptance check: Both stand-in regression suite (436 scenarios + OpenSpec tarball/updater 39/39) and real-host `agy 1.5.20` two-role end-to-end execution confirm ownership, `keel tick` wake, idempotent `already-delivered`, offline structured todo results, A1 `session/request_permission` cancellation to `permission-blocked`, handover successor note injection, and clean probe teardown (M1, M2).
+      - Scope check: `Mode: diagnose-only`, `Touch: none`; no product files were modified during Task 2.1 (`git add -N src/core/agy-host.js` only marked the Task 1.1 file tracked for `the-tarball-is-the-repository`).
+      - Findings: none.
+    - Blocker: none
+    - Reauthorizations: none
+
+## Invalidates
+
+- I1: "Manual — AGY has no managed idle wake or background shift adapter yet." — `docs/host-contract.md` (AGY now supports daemonless managed roles over `agy acp --stdio` via `keel agy` and `keel tick`). Updated by: 1.3.
+- I2: "Codex idle delivery uses a managed role with drain/tick or an opt-in chat watcher." — `AGENTS.md` (AGY now also supports managed roles with `keel agy` drain/tick, while preserving `AGENTS.md <= 24,000` bytes). Updated by: 1.3.
+
+## Expectation Coverage
+
+- E1: Managed AGY roles run over on-demand `agy acp --stdio` guarded by per-role locks without a Keel resident daemon (D1). Covered by: 1.1.
+- E2: Managed AGY roles default to `default` + `--sandbox`, persist explicit `--mode default|accept-edits|auto|plan`, never pass `--dangerously-skip-permissions`, and cancel incoming `session/request_permission` requests as `permission-blocked` (D2, A1). Covered by: 1.1, 2.1.
+- E3: Worktree ownership is enforced client-side (`session/list` `cwd === recorded.worktree`) and blank sessions resume cleanly without replacement creation (D3). Covered by: 1.1.
+- E4: Durable delivery claims prevent duplicate turns, structured `{ taskId, result }` todo answers are readable offline via `keel chat show`, `handover` retains history and injects notes once, and `keel tick` wakes managed AGY roles without invoking Claude `wakeEnded` (D4, D5). Covered by: 1.1, 1.2, 2.1.
+- E5: `keel capabilities --target agy` and `keel --doctor --target agy` report `host.managedRoles: manual`, and docs/`AGENTS.md` reflect `keel agy` within the 24,000-byte AGY cap (D5, D6). Covered by: 1.2, 1.3.

@@ -905,11 +905,31 @@ def validate_agy_docs_scenario() -> int:
     if "agy, codex, dsh" not in agents_md:
         report("agy-docs: AGENTS.md must name agy beside codex and dsh for external model CLIs")
         return 1
+    if "keel agy" not in agents_md:
+        report("agy-docs: AGENTS.md must name managed AGY roles (`keel agy`)")
+        return 1
+
+    host_contract = (ROOT / "docs" / "host-contract.md").read_text(encoding="utf-8")
+    if "Manual — AGY has no managed idle wake or background shift adapter yet." in host_contract:
+        report("agy-docs: docs/host-contract.md still claims AGY has no managed idle wake adapter")
+        return 1
+    if "keel agy" not in host_contract or "permission-blocked" not in host_contract:
+        report("agy-docs: docs/host-contract.md must document managed AGY roles (`keel agy`) and permission-blocked semantics")
+        return 1
+
+    for name in ("docs/cli-team.md", "docs/cli-team.zh-CN.md"):
+        team_text = (ROOT / name).read_text(encoding="utf-8")
+        if "keel agy" not in team_text:
+            report(f"agy-docs: {name} does not document managed AGY roles (`keel agy`)")
+            return 1
 
     for name in ("README.md", "README.zh-CN.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         if "--target agy" not in text:
             report(f"agy-docs: {name} does not document --target agy")
+            return 1
+        if "keel agy" not in text:
+            report(f"agy-docs: {name} does not document `keel agy`")
             return 1
         if "AGY" not in text.splitlines()[4]:
             report(f"agy-docs: {name} tagline does not name AGY")
@@ -1065,6 +1085,10 @@ def validate_agy_mail_hook_scenario() -> int:
         if sent1.returncode != 0:
             report(f"agy-mail-hook: failed to send first mail: {sent1.stderr}")
             return 1
+        # A same-second presence rewrite can otherwise keep the original bytes.
+        presence = repo / ".git/keel-chat/presence/receiver.json"
+        presence.parent.mkdir(parents=True, exist_ok=True)
+        presence.write_text('{"state":"online","last_active":"2000-01-01T00:00:00+00:00"}\n', encoding="utf-8")
         before_hashes = mail_store_hashes(repo)
         if not before_hashes:
             report("agy-mail-hook: expected mailbox/chat store files after mail send")
@@ -1104,7 +1128,9 @@ def validate_agy_mail_hook_scenario() -> int:
             return 1
         after_hashes = mail_store_hashes(repo)
         if after_hashes != before_hashes:
-            report(f"agy-mail-hook: hook mutated mailbox/chat store: before={before_hashes} after={after_hashes}")
+            changed = sorted(name for name in before_hashes.keys() | after_hashes.keys()
+                             if before_hashes.get(name) != after_hashes.get(name))
+            report(f"agy-mail-hook: SessionStart changed mailbox files: {changed}")
             return 1
 
         # 3. Immediate PreInvocation(0) for same conversationId with unchanged unread is deduplicated.
@@ -1137,6 +1163,7 @@ def validate_agy_mail_hook_scenario() -> int:
         if sent2.returncode != 0:
             report(f"agy-mail-hook: failed to send second mail: {sent2.stderr}")
             return 1
+        before_hashes = mail_store_hashes(repo)
         mid_turn = run_hook(
             "pre-invocation",
             {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 1, "hookEventName": "PreInvocation"},
@@ -1167,6 +1194,12 @@ def validate_agy_mail_hook_scenario() -> int:
         nt_text = (((nt_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
         if "Second AGY ping" not in nt_text:
             report(f"agy-mail-hook: next-turn notice missing new subject: {nt_text!r}")
+            return 1
+        after_hashes = mail_store_hashes(repo)
+        if after_hashes != before_hashes:
+            changed = sorted(name for name in before_hashes.keys() | after_hashes.keys()
+                             if before_hashes.get(name) != after_hashes.get(name))
+            report(f"agy-mail-hook: PreInvocation changed mailbox files: {changed}")
             return 1
 
         # 5. workspacePaths[0] fallback when cwd is absent or empty.
@@ -1262,4 +1295,675 @@ def validate_agy_mail_hook_scenario() -> int:
             return 1
 
     print("agy-mail-hook scenario passed.")
+    return 0
+
+
+def _write_fake_agy_acp_script(path: Path) -> None:
+    """Write a stand-in `agy` executable implementing AGY 1.5.20 ACP semantics."""
+    script = r'''#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const args = process.argv.slice(2);
+const statePath = process.env.FAKE_AGY_STATE;
+if (!statePath) {
+  process.stderr.write('FAKE_AGY_STATE is required\n');
+  process.exit(2);
+}
+
+function readState() {
+  if (!fs.existsSync(statePath)) {
+    return { sessions: {}, calls: [], argvLog: [], nextBehavior: {} };
+  }
+  return JSON.parse(fs.readFileSync(statePath, 'utf8'));
+}
+
+function writeState(state) {
+  fs.writeFileSync(statePath, JSON.stringify(state, null, 2));
+}
+
+if (args[0] !== 'acp') {
+  process.stderr.write('unexpected subcommand: ' + args[0] + '\n');
+  process.exit(2);
+}
+
+const initState = readState();
+initState.argvLog.push(args);
+writeState(initState);
+
+let buf = '';
+let reqSeq = 1000;
+const serverPending = new Map();
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+
+function recordCall(method, params) {
+  const st = readState();
+  st.calls.push({ method, params });
+  writeState(st);
+}
+
+function handleMessage(msg) {
+  if (msg.id !== undefined && !msg.method && serverPending.has(msg.id)) {
+    const entry = serverPending.get(msg.id);
+    serverPending.delete(msg.id);
+    entry(msg);
+    return;
+  }
+  const { id, method, params = {} } = msg;
+  recordCall(method, params);
+  const st = readState();
+
+  if (method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {} },
+        },
+        agentInfo: { name: 'Antigravity ACP Server', version: '1.5.20-standin' },
+      },
+    });
+    return;
+  }
+
+  if (method === 'session/new') {
+    if (st.nextBehavior && st.nextBehavior.failNew) {
+      delete st.nextBehavior.failNew;
+      writeState(st);
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'simulated session/new failure' } });
+      return;
+    }
+    const sid = crypto.randomUUID();
+    st.sessions[sid] = {
+      sessionId: sid,
+      cwd: params.cwd,
+      title: '(untitled)',
+      updatedAt: new Date().toISOString(),
+      listed: false,
+      mode: 'default',
+      model: 'gemini-4-neon',
+      prompts: [],
+    };
+    writeState(st);
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        sessionId: sid,
+        modes: { currentModeId: 'default' },
+        models: { currentModelId: 'gemini-4-neon-high' },
+      },
+    });
+    return;
+  }
+
+  if (method === 'session/list') {
+    // Deliberately ignore params.cwd filter, matching measured agy 1.5.20 F1.
+    const sessions = Object.values(st.sessions)
+      .filter((s) => s.listed)
+      .map((s) => ({
+        sessionId: s.sessionId,
+        cwd: s.cwdOverride || s.cwd,
+        title: s.title,
+        updatedAt: s.updatedAt,
+      }));
+    send({ jsonrpc: '2.0', id, result: { sessions } });
+    return;
+  }
+
+  if (method === 'session/resume') {
+    const sess = st.sessions[params.sessionId];
+    if (!sess) {
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: `Failed to read session ${params.sessionId}; retry, or load it with session/load` } });
+      return;
+    }
+    // Deliberately do NOT validate params.cwd, matching measured agy 1.5.20 F4.
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        sessionId: sess.sessionId,
+        modes: { currentModeId: sess.mode },
+        models: { currentModelId: sess.model },
+      },
+    });
+    return;
+  }
+
+  if (method === 'session/set_config_option') {
+    const sess = st.sessions[params.sessionId];
+    if (!sess) {
+      send({ jsonrpc: '2.0', id, error: { code: -32002, message: `Session not found: ${params.sessionId}` } });
+      return;
+    }
+    if (params.configId === 'mode') sess.mode = params.value;
+    if (params.configId === 'model') sess.model = params.value;
+    writeState(st);
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        configOptions: [
+          { id: 'mode', currentValue: sess.mode },
+          { id: 'model', currentValue: sess.model },
+        ],
+      },
+    });
+    return;
+  }
+
+  if (method === 'session/prompt') {
+    const sess = st.sessions[params.sessionId];
+    if (!sess) {
+      send({ jsonrpc: '2.0', id, error: { code: -32002, message: `Session not found: ${params.sessionId}` } });
+      return;
+    }
+    const text = (params.prompt || []).map((p) => p.text || '').join('\n');
+    sess.prompts.push(text);
+    sess.listed = true;
+    sess.updatedAt = new Date().toISOString();
+    writeState(st);
+
+    if (st.nextBehavior && st.nextBehavior.failPrompt) {
+      delete st.nextBehavior.failPrompt;
+      writeState(st);
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'simulated prompt crash' } });
+      return;
+    }
+
+    if (st.nextBehavior && st.nextBehavior.requestPermission) {
+      const reqInfo = st.nextBehavior.requestPermission;
+      delete st.nextBehavior.requestPermission;
+      writeState(st);
+      const permId = ++reqSeq;
+      serverPending.set(permId, (reply) => {
+        const st2 = readState();
+        st2.calls.push({ method: 'permission_response', result: reply.result || reply.error });
+        writeState(st2);
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: sess.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Permission denied by client.' } },
+          },
+        });
+        send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+      });
+      send({
+        jsonrpc: '2.0',
+        id: permId,
+        method: 'session/request_permission',
+        params: {
+          sessionId: sess.sessionId,
+          toolCall: { title: reqInfo.title || 'run_command: rm -rf /tmp/x', kind: 'execute' },
+          options: [
+            { optionId: 'allow_once', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
+          ],
+        },
+      });
+      return;
+    }
+
+    let replyText = 'STANDIN_OK';
+    if (st.nextBehavior && typeof st.nextBehavior.replyText === 'string') {
+      replyText = st.nextBehavior.replyText;
+      delete st.nextBehavior.replyText;
+      writeState(st);
+    }
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: sess.sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: replyText } },
+      },
+    });
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn', usage: { totalTokens: 42 } } });
+    return;
+  }
+
+  if (method === 'session/close') {
+    send({ jsonrpc: '2.0', id, result: {} });
+    return;
+  }
+
+  send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
+}
+
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  let idx;
+  while ((idx = buf.indexOf('\n')) >= 0) {
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    handleMessage(JSON.parse(line));
+  }
+});
+'''
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def validate_agy_managed_host_scenario() -> int:
+    with tempfile.TemporaryDirectory(prefix="keel-agy-managed-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        subprocess.run(["git", "-C", str(repo), "commit", "--allow-empty", "-m", "init"], check=True, capture_output=True)
+        fake_agy = base / "fake-agy"
+        _write_fake_agy_acp_script(fake_agy)
+        state_file = base / "fake-agy-state.json"
+
+        env = _agy_cli_env(base, base / "agy-cfg")
+        env["KEEL_AGY_BIN"] = str(fake_agy)
+        env["FAKE_AGY_STATE"] = str(state_file)
+        env["KEEL_AGY_LOG_FILE"] = str(base / "acp.log")
+
+        # Bind dev role in this worktree and create a group for drain tests.
+        bind = run_keel(repo, "chat", "role", "--set", "dev", env=env)
+        if bind.returncode != 0:
+            report(f"agy-managed-host: bind role failed: {bind.stderr or bind.stdout}")
+            return 1
+        grp = run_keel(repo, "chat", "group", "create", "team", "--member", "dev", env=env)
+        if grp.returncode != 0:
+            report(f"agy-managed-host: group create failed: {grp.stderr or grp.stdout}")
+            return 1
+
+        # 1) Invalid --mode fails before any stateful RPC or reservation.
+        bad_mode = run_keel(repo, "agy", "start", "--repo", str(repo), "--role", "dev", "--mode", "bogus", "--json", env=env)
+        if bad_mode.returncode == 0:
+            report(f"agy-managed-host: invalid --mode unexpectedly exited 0: stdout={bad_mode.stdout!r}")
+            return 1
+        if "mode" not in (bad_mode.stderr or "").lower():
+            report(f"agy-managed-host: invalid --mode stderr omitted mode: {bad_mode.stderr!r}")
+            return 1
+        if state_file.exists():
+            report("agy-managed-host: invalid --mode must not invoke agy acp")
+            return 1
+
+        # 2) Failed session/new retains starting reservation and refuses duplicate start.
+        state_file.write_text(json.dumps({"sessions": {}, "calls": [], "argvLog": [], "nextBehavior": {"failNew": True}}), encoding="utf-8")
+        fail_start = run_keel(repo, "agy", "start", "--repo", str(repo), "--role", "dev", "--json", env=env)
+        if fail_start.returncode == 0:
+            report(f"agy-managed-host: failed session/new unexpectedly exited 0: stdout={fail_start.stdout!r}")
+            return 1
+        if "simulated session/new failure" not in (fail_start.stderr or ""):
+            report(f"agy-managed-host: failed session/new stderr omitted host error: {fail_start.stderr!r}")
+            return 1
+        dup_start = run_keel(repo, "agy", "start", "--repo", str(repo), "--role", "dev", "--json", env=env)
+        if dup_start.returncode == 0:
+            report(f"agy-managed-host: second start after pending reservation unexpectedly exited 0: stdout={dup_start.stdout!r}")
+            return 1
+        if "already exists" not in (dup_start.stderr or "").lower():
+            report(f"agy-managed-host: second start stderr omitted already-exists reason: {dup_start.stderr!r}")
+            return 1
+
+        # Clean up reservation file via a fresh role for the main happy/negative path.
+        wt2 = base / "repo-wt2"
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", "wt-worker", str(wt2)], check=True, capture_output=True)
+        bind2 = run_keel(wt2, "chat", "role", "--set", "worker", env=env)
+        if bind2.returncode != 0:
+            report(f"agy-managed-host: bind worker failed: {bind2.stderr or bind2.stdout}")
+            return 1
+
+        # 3) Start managed AGY role with explicit --mode auto; verify argv safety.
+        started = run_keel(wt2, "agy", "start", "--repo", str(wt2), "--role", "worker", "--mode", "auto", "--json", env=env)
+        if started.returncode != 0:
+            report(f"agy-managed-host: start failed: {started.stderr or started.stdout}")
+            return 1
+        start_data = json.loads(started.stdout)
+        sid = start_data.get("sessionId")
+        if not sid or start_data.get("state") != "managed" or start_data.get("mode") != "auto" or start_data.get("sandbox") is not True:
+            report(f"agy-managed-host: unexpected start payload: {start_data!r}")
+            return 1
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        last_argv = st["argvLog"][-1]
+        for flag in ("acp", "--stdio", "--sandbox", "--disable-telemetry"):
+            if flag not in last_argv:
+                report(f"agy-managed-host: missing required ACP flag {flag!r} in {last_argv!r}")
+                return 1
+        if "--dangerously-skip-permissions" in last_argv:
+            report(f"agy-managed-host: must never pass --dangerously-skip-permissions: {last_argv!r}")
+            return 1
+
+        # 4) Offline list succeeds with broken KEEL_AGY_BIN.
+        offline_env = {**env, "KEEL_AGY_BIN": str(base / "does-not-exist")}
+        listed = run_keel(wt2, "agy", "list", "--repo", str(wt2), "--json", env=offline_env)
+        if listed.returncode != 0:
+            report(f"agy-managed-host: offline list failed: {listed.stderr or listed.stdout}")
+            return 1
+        listed_data = json.loads(listed.stdout)
+        worker_row = next((r for r in listed_data.get("roles", []) if r.get("role") == "worker"), None)
+        if not worker_row or worker_row.get("sessionId") != sid or worker_row.get("mode") != "auto":
+            report(f"agy-managed-host: offline list missing worker row: {listed_data!r}")
+            return 1
+
+        # 5) Delayed first delivery on blank session (not yet in session/list).
+        d1 = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-001", "--text", "First task", "--json", env=env)
+        if d1.returncode != 0:
+            report(f"agy-managed-host: first deliver failed: {d1.stderr or d1.stdout}")
+            return 1
+        d1_data = json.loads(d1.stdout)
+        if d1_data.get("state") != "delivered" or d1_data.get("sessionId") != sid:
+            report(f"agy-managed-host: unexpected first deliver payload: {d1_data!r}")
+            return 1
+
+        # 6) Duplicate delivery returns already-delivered offline without spawning ACP.
+        d1_dup = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-001", "--text", "First task", "--json", env=offline_env)
+        if d1_dup.returncode != 0:
+            report(f"agy-managed-host: duplicate deliver failed: {d1_dup.stderr or d1_dup.stdout}")
+            return 1
+        d1_dup_data = json.loads(d1_dup.stdout)
+        if d1_dup_data.get("state") != "already-delivered":
+            report(f"agy-managed-host: duplicate deliver must return already-delivered, got {d1_dup_data!r}")
+            return 1
+
+        # Offline status --record succeeds without ACP.
+        receipt = run_keel(wt2, "agy", "status", "--repo", str(wt2), "--role", "worker", "--record", "rec-001", "--json", env=offline_env)
+        if receipt.returncode != 0:
+            report(f"agy-managed-host: offline status --record failed: {receipt.stderr or receipt.stdout}")
+            return 1
+        receipt_data = json.loads(receipt.stdout)
+        if receipt_data.get("state") != "delivered" or receipt_data.get("sessionId") != sid:
+            report(f"agy-managed-host: unexpected receipt payload: {receipt_data!r}")
+            return 1
+
+        # 7) Active per-role lock causes caller to return waiting without invoking ACP.
+        chat_root = Path(
+            subprocess.check_output(["git", "-C", str(wt2), "rev-parse", "--git-common-dir"], text=True).strip()
+        )
+        if not chat_root.is_absolute():
+            chat_root = (wt2 / chat_root).resolve()
+        # Locate actual keel chat store root via worker json.
+        # Lock file sits next to agy-roles/worker.json as worker.json.lock.
+        lock_candidates = list(base.rglob("agy-roles/worker.json"))
+        if not lock_candidates:
+            report("agy-managed-host: could not find agy-roles/worker.json on disk")
+            return 1
+        worker_json = lock_candidates[0]
+        lock_file = worker_json.parent / "worker.lock"
+        lock_file.write_text(json.dumps({"pid": os.getpid(), "startedAt": "2026-12-01T00:00:00Z", "operation": "deliver"}), encoding="utf-8")
+        try:
+            waiting = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-002", "--text", "While locked", "--json", env=offline_env)
+            if waiting.returncode != 0:
+                report(f"agy-managed-host: locked deliver must exit 0 with waiting, got {waiting.returncode}: {waiting.stderr or waiting.stdout}")
+                return 1
+            wait_data = json.loads(waiting.stdout)
+            if wait_data.get("state") != "waiting" or wait_data.get("sessionId") != sid:
+                report(f"agy-managed-host: locked deliver must return waiting, got {wait_data!r}")
+                return 1
+        finally:
+            lock_file.unlink(missing_ok=True)
+
+        # An older runner can create its lock before writing the PID.
+        lock_file.touch()
+        try:
+            waiting = run_keel(wt2, "agy", "handover", "--role", "worker", "--note", "While publishing", "--json", env=offline_env)
+            if waiting.returncode != 0:
+                report(f"agy-managed-host: incomplete lock must wait, got {waiting.stderr or waiting.stdout}")
+                return 1
+            if json.loads(waiting.stdout).get("state") != "waiting":
+                report(f"agy-managed-host: incomplete lock must wait, got {waiting.stdout}")
+                return 1
+            if not lock_file.is_file():
+                report("agy-managed-host: incomplete legacy lock was removed")
+                return 1
+        finally:
+            lock_file.unlink(missing_ok=True)
+
+        with subprocess.Popen(["git", "--version"], stdout=subprocess.DEVNULL) as exited:
+            exited.wait()
+        dead_owner = json.dumps({"pid": exited.pid, "operation": "deliver"})
+        live_owner = json.dumps({"pid": os.getpid(), "operation": "deliver"})
+        stale_name = "00000000-0000-4000-8000-000000000001.json"
+        replacement_name = "00000000-0000-4000-8000-000000000002.json"
+
+        # Pause one recovery after removing the dead entry and let a contender
+        # publish a complete replacement before the first process removes the directory.
+        lock_file.mkdir()
+        stale_entry = lock_file / stale_name
+        stale_entry.write_text(dead_owner, encoding="utf-8")
+        staged = lock_file.with_name("replacement")
+        staged.mkdir()
+        (staged / replacement_name).write_text(live_owner, encoding="utf-8")
+        preload = base / "replace-stale-agy-lock.cjs"
+        preload.write_text("""
+const fs = require('node:fs');
+const path = require('node:path');
+const unlink = fs.unlinkSync;
+fs.unlinkSync = (file) => {
+  unlink(file);
+  if (file === process.env.KEEL_TEST_STALE_OWNER) {
+    const destination = path.dirname(file);
+    fs.rmdirSync(destination);
+    fs.renameSync(process.env.KEEL_TEST_REPLACEMENT_LOCK, destination);
+  }
+};
+""", encoding="utf-8")
+        raced_env = {
+            **offline_env,
+            "NODE_OPTIONS": f'--require "{preload}"',
+            "KEEL_TEST_STALE_OWNER": str(stale_entry),
+            "KEEL_TEST_REPLACEMENT_LOCK": str(staged),
+        }
+        waiting = run_keel(wt2, "agy", "handover", "--role", "worker", "--note", "While recovering", "--json", env=raced_env)
+        if waiting.returncode != 0:
+            report(f"agy-managed-host: stale recovery must wait for replacement, got {waiting.stderr or waiting.stdout}")
+            return 1
+        if json.loads(waiting.stdout).get("state") != "waiting":
+            report(f"agy-managed-host: stale recovery must wait for replacement, got {waiting.stdout}")
+            return 1
+        replacement = lock_file / replacement_name
+        if not replacement.is_file():
+            report("agy-managed-host: stale cleanup removed the replacement owner's lock")
+            return 1
+        locked = run_keel(wt2, "agy", "list", "--json", env=offline_env)
+        if locked.returncode != 0:
+            report(f"agy-managed-host: offline list of held role failed: {locked.stderr or locked.stdout}")
+            return 1
+        if not any(row["role"] == "worker" and row["locked"] for row in json.loads(locked.stdout)["roles"]):
+            report("agy-managed-host: offline list did not report the replacement lock as held")
+            return 1
+
+        replacement.write_text(dead_owner, encoding="utf-8")
+        recovered = run_keel(wt2, "agy", "deliver", "--role", "worker", "--record", "rec-lock-recovery", "--text", "After recovery", "--json", env=env)
+        if recovered.returncode != 0:
+            report(f"agy-managed-host: dead-owner recovery failed: {recovered.stderr or recovered.stdout}")
+            return 1
+        if json.loads(recovered.stdout).get("state") != "delivered":
+            report(f"agy-managed-host: dead-owner recovery must deliver, got {recovered.stdout}")
+            return 1
+        if lock_file.exists():
+            report("agy-managed-host: completed recovery left a role lock behind")
+            return 1
+
+        # 8) Client-side cwd mismatch in session/list refuses BEFORE session/resume.
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        st["sessions"][sid]["cwdOverride"] = str(base / "other-dir")
+        calls_before_mismatch = len(st["calls"])
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+        mismatch = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-003", "--text", "Should refuse", "--json", env=env)
+        if mismatch.returncode == 0:
+            report("agy-managed-host: mismatched session cwd must refuse delivery")
+            return 1
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        new_methods = [c["method"] for c in st["calls"][calls_before_mismatch:]]
+        if "session/resume" in new_methods or "session/prompt" in new_methods:
+            report(f"agy-managed-host: cwd mismatch must stop before resume/prompt, saw {new_methods!r}")
+            return 1
+        # Restore cwdOverride for remaining checks.
+        del st["sessions"][sid]["cwdOverride"]
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+
+        # 9) session/request_permission is cancelled and recorded as permission-blocked; replay refused.
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        st["nextBehavior"] = {"requestPermission": {"title": "run_command: dangerous"}}
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+        blocked = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-004", "--text", "Needs approval", "--json", env=env)
+        if blocked.returncode == 0:
+            report("agy-managed-host: permission-blocked delivery must exit nonzero")
+            return 1
+        blocked_data = json.loads(blocked.stdout)
+        if blocked_data.get("state") != "permission-blocked":
+            report(f"agy-managed-host: expected permission-blocked payload, got {blocked_data!r}")
+            return 1
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        perm_replies = [c for c in st["calls"] if c.get("method") == "permission_response"]
+        if not perm_replies or perm_replies[-1].get("result", {}).get("outcome", {}).get("outcome") != "cancelled":
+            report(f"agy-managed-host: expected cancelled permission response, got {perm_replies!r}")
+            return 1
+        replay_blocked = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-004", "--text", "Retry blocked", "--json", env=offline_env)
+        if replay_blocked.returncode == 0:
+            report("agy-managed-host: replay of permission-blocked claim must refuse")
+            return 1
+
+        # 10) Pending claim after mid-turn crash refuses automatic replay.
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        st["nextBehavior"] = {"failPrompt": True}
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+        crashed = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-005", "--text", "Crash mid-turn", "--json", env=env)
+        if crashed.returncode == 0:
+            report("agy-managed-host: failed prompt must exit nonzero")
+            return 1
+        replay_pending = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-005", "--text", "Retry pending", "--json", env=offline_env)
+        if replay_pending.returncode == 0:
+            report("agy-managed-host: replay of pending claim must refuse")
+            return 1
+
+        # 11) Handover replaces sessionId, preserves history, reapplies mode, injects note once.
+        ho = run_keel(wt2, "agy", "handover", "--repo", str(wt2), "--role", "worker", "--note", "HANDOVER_NOTE_99", "--json", env=env)
+        if ho.returncode != 0:
+            report(f"agy-managed-host: handover failed: {ho.stderr or ho.stdout}")
+            return 1
+        ho_data = json.loads(ho.stdout)
+        sid2 = ho_data.get("sessionId")
+        if not sid2 or sid2 == sid or ho_data.get("state") != "handed-over":
+            report(f"agy-managed-host: unexpected handover payload: {ho_data!r}")
+            return 1
+        d_after_ho1 = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-006", "--text", "Post-handover 1", "--json", env=env)
+        if d_after_ho1.returncode != 0:
+            report(f"agy-managed-host: post-handover deliver 1 failed: {d_after_ho1.stderr or d_after_ho1.stdout}")
+            return 1
+        d_after_ho2 = run_keel(wt2, "agy", "deliver", "--repo", str(wt2), "--role", "worker", "--record", "rec-007", "--text", "Post-handover 2", "--json", env=env)
+        if d_after_ho2.returncode != 0:
+            report(f"agy-managed-host: post-handover deliver 2 failed: {d_after_ho2.stderr or d_after_ho2.stdout}")
+            return 1
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        succ = st["sessions"][sid2]
+        if succ.get("mode") != "auto":
+            report(f"agy-managed-host: handover successor lost persisted mode: {succ!r}")
+            return 1
+        succ_prompts = succ.get("prompts", [])
+        if len(succ_prompts) != 2:
+            report(f"agy-managed-host: expected 2 successor prompts, got {len(succ_prompts)}: {succ_prompts!r}")
+            return 1
+        if "HANDOVER_NOTE_99" not in succ_prompts[0]:
+            report(f"agy-managed-host: first successor prompt omitted handover note: {succ_prompts[0]!r}")
+            return 1
+        if "HANDOVER_NOTE_99" in succ_prompts[1]:
+            report(f"agy-managed-host: second successor prompt repeated handover note: {succ_prompts[1]!r}")
+            return 1
+
+        # 12) Drain delivers an unread waking chat record to worker.
+        add_m = run_keel(repo, "chat", "group", "add", "team", "worker", env=env)
+        if add_m.returncode != 0:
+            report(f"agy-managed-host: add worker to group failed: {add_m.stderr or add_m.stdout}")
+            return 1
+        post_msg = run_keel(repo, "chat", "post", "team", "@worker please verify drain", env=env)
+        if post_msg.returncode != 0:
+            report(f"agy-managed-host: chat post failed: {post_msg.stderr or post_msg.stdout}")
+            return 1
+        drained = run_keel(wt2, "agy", "drain", "--repo", str(wt2), "--role", "worker", "--json", env=env)
+        if drained.returncode != 0:
+            report(f"agy-managed-host: drain failed: {drained.stderr or drained.stdout}")
+            return 1
+        drain_data = json.loads(drained.stdout)
+        deliveries = drain_data.get("deliveries", [])
+        if not deliveries or deliveries[0].get("state") != "delivered":
+            report(f"agy-managed-host: drain expected delivered entry, got {drain_data!r}")
+            return 1
+
+        # 13) keel tick wakes managed AGY role without Claude wakeEnded and captures structured todo result offline.
+        todo_res = run_keel(repo, "chat", "todo", "team", "--assignee", "worker", "Compute AGY result", "--json", env=env)
+        if todo_res.returncode != 0:
+            report(f"agy-managed-host: chat todo failed: {todo_res.stderr or todo_res.stdout}")
+            return 1
+        todo_id = json.loads(todo_res.stdout).get("id")
+        if not todo_id:
+            report(f"agy-managed-host: chat todo returned no id: {todo_res.stdout!r}")
+            return 1
+        # Plant a fake asleep Claude CLI entry for worker to prove wakeEnded skips managed AGY roles.
+        asleep_dir = worker_json.parent.parent / "asleep"
+        asleep_dir.mkdir(parents=True, exist_ok=True)
+        (asleep_dir / "worker.json").write_text(
+            json.dumps({"role": "worker", "cli": True, "session": "claude-should-not-wake", "worktree": str(wt2)}),
+            encoding="utf-8",
+        )
+        st = json.loads(state_file.read_text(encoding="utf-8"))
+        st["nextBehavior"] = {"replyText": json.dumps({"taskId": todo_id, "result": "AGY_RESULT_42"})}
+        state_file.write_text(json.dumps(st), encoding="utf-8")
+
+        tick_res = run_keel(wt2, "tick", "--repo", str(wt2), "--json", env=env)
+        if tick_res.returncode != 0:
+            report(f"agy-managed-host: keel tick failed: {tick_res.stderr or tick_res.stdout}")
+            return 1
+        tick_data = json.loads(tick_res.stdout)
+        agy_entries = tick_data.get("agy") or []
+        if not any(e.get("role") == "worker" and e.get("record") == todo_id and e.get("state") == "delivered" for e in agy_entries):
+            report(f"agy-managed-host: keel tick missing delivered agy entry: {tick_data!r}")
+            return 1
+        if any(w.get("role") == "worker" for w in (tick_data.get("woken") or [])):
+            report(f"agy-managed-host: managed AGY role leaked into Claude wakeEnded: {tick_data!r}")
+            return 1
+
+        show_res = run_keel(wt2, "chat", "show", todo_id, "--json", env=offline_env)
+        if show_res.returncode != 0:
+            report(f"agy-managed-host: offline chat show failed: {show_res.stderr or show_res.stdout}")
+            return 1
+        show_data = json.loads(show_res.stdout)
+        if show_data.get("delivery", {}).get("state") != "acknowledged":
+            report(f"agy-managed-host: chat show expected delivery.state=acknowledged, got {show_data!r}")
+            return 1
+        if show_data.get("result", {}).get("text") != "AGY_RESULT_42" or show_data.get("result", {}).get("sessionId") != sid2:
+            report(f"agy-managed-host: chat show missing structured AGY result, got {show_data!r}")
+            return 1
+
+        # 14) capabilities and doctor report host.managedRoles at manual for agy.
+        cap_res = run_keel(wt2, "capabilities", "--target", "agy", "--json", env=offline_env)
+        if cap_res.returncode != 0:
+            report(f"agy-managed-host: capabilities failed: {cap_res.stderr or cap_res.stdout}")
+            return 1
+        cap_data = json.loads(cap_res.stdout)
+        managed_cap = (cap_data.get("host") or {}).get("managedRoles") or {}
+        if managed_cap.get("level") != "manual":
+            report(f"agy-managed-host: capabilities host.managedRoles level is not manual: {cap_data.get('host')!r}")
+            return 1
+        if "keel agy" not in (managed_cap.get("command") or ""):
+            report(f"agy-managed-host: capabilities host.managedRoles command omitted keel agy: {managed_cap!r}")
+            return 1
+        doc_res = run_keel(wt2, "--doctor", "--target", "agy", env=offline_env)
+        if doc_res.returncode != 0:
+            report(f"agy-managed-host: doctor exited {doc_res.returncode}: {doc_res.stderr or doc_res.stdout}")
+            return 1
+        if "host managedRoles: manual" not in doc_res.stdout:
+            report(f"agy-managed-host: doctor output omitted host managedRoles manual line: {doc_res.stdout!r}")
+            return 1
+        if "keel agy" not in doc_res.stdout:
+            report(f"agy-managed-host: doctor output omitted keel agy command: {doc_res.stdout!r}")
+            return 1
+
+    print("agy-managed-host scenario passed.")
     return 0

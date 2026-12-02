@@ -116,6 +116,9 @@ Usage:
   keel codex inspect-migration --repo <path> --role <role> --to-socket <path> --authority <reference>
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]
+  keel agy list [--repo <path>] [--json]               (read local managed AGY role registrations offline)
+  keel agy status|start|deliver|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
+  keel agy status [--repo <path>] --role <role> --record <id> [--json]   (read the durable AGY delivery receipt locally)
   keel tick [--repo <path>] [--json]                   (one model-free step for a host scheduler; keel tick task prints the job)
   keel openspec [args...]
   keel --init [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update]
@@ -3547,6 +3550,10 @@ function runAction(options) {
 function main() {
   if (process.argv[2] === "codex") {
     require("../src/core/codex-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
+    return 0;
+  }
+  if (process.argv[2] === "agy") {
+    require("../src/core/agy-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
   // `keel mail` parses its own arguments: it is host-neutral messaging between

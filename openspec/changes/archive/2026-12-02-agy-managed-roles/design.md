@@ -1,0 +1,63 @@
+# Design: AGY Managed Roles over On-Demand ACP (`keel agy` + `keel tick`)
+
+## Context
+
+Keel `5.233.0` delivers single-session AGY support (`plugins/keel/plugin.json`, `hooks.json` `SessionStart` / `PreInvocation` / `PreToolUse`, explicit `/keel:*` workflow skills, and bundled `keel agents agy`). Between-turn idle wake, addressed delivery, and shift hand-over remain manual on AGY.
+
+Unlike Codex App-Server (which exposes a long-lived Unix WebSocket daemon), `agy acp --stdio` is an on-demand JSON-RPC 2.0 stdio child process backed by AGY's shared local conversation store. Real-host probes on `agy 1.5.20` (2026-12-01) established the exact protocol behavior needed to design a daemonless, serialized managed-role adapter aligned with Keel's ownership and safety invariants.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Provide `keel agy list|status|start|deliver|handover|drain` for explicitly owned managed AGY roles bound to canonical worktrees.
+- Serialize per-role execution using a per-role lock and on-demand `agy acp --stdio` child processes (zero Keel-owned resident daemons).
+- Enforce worktree ownership client-side (`cwd === recorded.worktree`) and preserve exact `mode`/`sandbox` policy across `start`, `deliver`, and `handover`.
+- Guarantee non-duplicating durable delivery claims (`pending` / `delivered` / `permission-blocked`), structured `{ taskId, result }` capture for `keel chat show`, and automatic wake via `keel tick`.
+- Report AGY managed-role capability honestly as `manual` in `keel capabilities --target agy` and `keel --doctor --target agy`.
+
+**Non-Goals:**
+- Resident Keel daemon / Unix socket proxy wrapping `agy acp`.
+- Auto-approving `session/request_permission` or enabling `--dangerously-skip-permissions`.
+- Concurrent foreground interactive + background managed sharing on the same AGY session.
+- Onboarding arbitrary pre-existing interactive conversations or cross-endpoint migration.
+- AGY compaction hooks or `keel --update` AGY plugin refresh.
+
+## Decisions
+
+### Verified Runtime & Repository Facts
+
+- **F1** — `agy 1.5.20` ACP handshake & shared store (2026-12-01): Real-host probe via `/home/tlm/.local/bin/agy acp --stdio --log-file <tmp> --disable-telemetry` returned `Antigravity ACP Server 1.5.20` (`protocolVersion: 1`) advertising `loadSession: true`, `sessionCapabilities: { resume, close, load, list, additionalDirectories }`, and `_meta.antigravity: { tier: true, systemPrompt: { append: true } }`. `session/list` returned all 29 local sessions (including live interactive sessions) with `{ sessionId, cwd, title, updatedAt }`, but ignored the `cwd` filter parameter (`cwdFilterEffective: false`). Omitting `--log-file` causes `agy acp` to attempt `mkdir ~/.gemini/tmp`. Basis: live probe against `/home/tlm/.local/bin/agy` `1.5.20` on 2026-12-01.
+- **F2** — `agy 1.5.20` blank session persistence & negative controls (2026-12-01): `session/new({ cwd, mcpServers: [] })` returned a durable `sessionId` (persisted on disk at 416 KB) that stays hidden from `session/list` until its first turn, yet resumes cleanly via both `session/resume` and `session/load` after `session/close` and a full `agy acp` process restart. Negative control with nonexistent UUID `00000000-0000-0000-0000-000000000000` failed with `-32603` on `session/resume` and `-32002 Session not found` on `session/load`. Basis: live probe on 2026-12-01.
+- **F3** — `agy 1.5.20` prompt roundtrip & config options (2026-12-01): `session/new` returned modes `default`, `accept-edits`, `auto`, and `plan`, plus `configOptions` for `model`, `thought_level`, and `mode`. `session/set_config_option` switched `model` cleanly. `session/prompt` returned `{ stopReason: "end_turn", usage }` while streaming `session/update` notifications (`agent_message_chunk` assembled to `ACP_RT_OK`). After the first turn, `session/list` immediately included the session with its exact `cwd`. Basis: live probe on 2026-12-01.
+- **F4** — `agy 1.5.20` `session/resume` does NOT enforce `cwd` (2026-12-01): Calling `session/resume` with a mismatched `cwd: "/tmp"` for a session originally created at `/tmp/keel-agy-p3-acp-rt` succeeded without error. Therefore Keel MUST NOT rely on AGY's server to reject worktree drift. Basis: live probe on 2026-12-01.
+- **F5** — `ConversationService` limitations (2026-12-01): Live `GetConversation` over `ANTIGRAVITY_LS_ADDRESS` returned accurate `state.runState: "RUN_STATE_RUNNING"`, but `metadata` omitted `cwd`/`workspacePaths`, `ConversationService` has no `SendMessage` method for existing conversations, and `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` are only injected inside LS-managed sessions (unreachable from external `keel tick`). Basis: live `curl` probe and built-in `conversations/SKILL.md` on 2026-12-01.
+- **F6** — Keel managed-role integration seams (2026-12-01): `src/core/tick.js` runs `wakeManaged(where)` alongside `wakeEnded(where, wakeState)` and skips registered `codex-roles/<role>.json` in `wakeEnded`. `src/core/chat/cli.js` resolves durable delivery receipts and task results via `recordedDelivery` / `collectTaskResult`. `src/core/capabilities.js` attaches `host.managedRoles` (`manual`) per supported target. Basis: repository inspection (`src/core/tick.js`, `src/core/codex-host.js`, `src/core/chat/cli.js`, `src/core/capabilities.js`) on 2026-12-01.
+
+### Accepted Design Decisions
+
+- **D1** — Daemonless on-demand `agy acp --stdio` execution with per-role lock: `src/core/agy-host.js` spawns `agy acp --stdio --sandbox --disable-telemetry --log-file <tmp-log>` per operation (overrideable in tests via `KEEL_AGY_BIN` / `KEEL_AGY_ACP_ARGS`) and closes it when the operation finishes. Each role is serialized by an atomic lock file `<chat-root>/agy-roles/<role>.lock` recording `{ pid, startedAt, operation }`. If a live PID holds the lock, `deliver`/`handover`/`drain` immediately returns `{ state: "waiting", role, sessionId }` without spawning `agy acp`. If the lock holder PID is confirmed dead (`kill(pid, 0)` throws `ESRCH`), the stale lock is removed before inspecting durable claims (and any `pending` claim left by a crashed run still refuses automatic replay per D4). Basis: owner decision on 2026-12-01 (`align-expectations` Decision 1) and F1/F5.
+- **D2** — Conservative permission & sandbox boundary: Managed AGY roles always launch with `--sandbox` and never pass `--dangerously-skip-permissions`. `keel agy start` defaults to native mode `default` and accepts explicit `--mode default|accept-edits|auto|plan` (plus optional `--model <id>`), validating against the fixed allowlist before any stateful RPC and persisting `{ mode, sandbox: true, model }` in `<chat-root>/agy-roles/<role>.json`. Every `deliver` and `handover` reapplies the persisted `mode` (and `model` if set) via `session/set_config_option`. If the ACP server sends a JSON-RPC request `session/request_permission` during non-interactive execution, Keel immediately responds with cancellation (`{ outcome: { outcome: "cancelled" } }`), records the blocked request summary, marks the delivery claim `state: "permission-blocked"`, and exits non-zero (`state: "permission-blocked"`). Basis: owner decision on 2026-12-01 (`align-expectations` Decision 2) and F3/F6.
+- **D3** — Explicit ownership & client-side `cwd` verification: Role registrations live under `<chat-root>/agy-roles/<role>.json`. `start` requires `<role>` to be uniquely bound to the canonical worktree in `roles.json` and writes a `state: "starting"` reservation before calling `session/new`, preventing duplicate starts on crash. Before every `deliver`, Keel verifies `roles.json` binding and queries `session/list` (filtering client-side per F1): if `sessionId` appears in `session/list`, Keel enforces `path.resolve(entry.cwd) === path.resolve(recorded.worktree)` (mitigating F4) and refuses delivery without calling `session/resume` or `session/prompt` on mismatch. If `sessionId` is not yet in `session/list` (blank session before its first turn, per F2), Keel proceeds directly to `session/resume` and relies on AGY's `-32603`/`-32002` failure if the session does not exist. Basis: F1, F2, F4, and Keel's managed-role ownership invariant.
+- **D4** — Durable delivery claims & structured task results: Before invoking `session/prompt`, Keel atomically persists `deliveries[record] = { record, state: "pending", sessionId }` to `<chat-root>/agy-roles/<role>.json`.
+  - Repeated delivery of a `delivered` record returns the existing claim offline without spawning `agy acp`.
+  - Delivery of a `pending` or `permission-blocked` record refuses automatic replay and reports the recorded state so uncertain/blocked runs are never silently duplicated.
+  - On `stopReason === "end_turn"` (with no intercepted permission denial), Keel assembles streamed `agent_message_chunk` text. When `managed-task-result.currentTodo(where, recorded, recordId)` is true, Keel appends the standard JSON result-envelope instruction to the prompt and, if the final assistant text parses as `{ taskId: recordId, result: <non-empty string> }`, persists `result` on the delivery claim so `keel chat show <todo-id> --json` reads it offline via `agyHost.recordedDelivery` / `agyHost.collectTaskResult`.
+  - `handover` persists `recorded.handover = { state: "pending", note }` before `session/new`, refuses if a prior handover is still pending, applies the persisted `mode`/`model` to the successor, appends `{ sessionId, note }` to `history`, replaces `sessionId` and sets `note` (injected once on the successor's next `deliver` and cleared after that delivery succeeds), and removes `recorded.handover`. Basis: F2, F3, and parity with `src/core/codex-host.js` / `src/core/managed-task-result.js`.
+- **D5** — `keel tick` and `keel capabilities` integration:
+  - `src/core/tick.js` skips roles with `<where.root>/agy-roles/<role>.json` in `wakeEnded` (never falling through to Claude CLI resume) and runs `agyHost.wakeManaged(where)` in parallel with `codexHost.wakeManaged(where)`, surfacing results in `result.agy` and `render()`.
+  - `src/core/capabilities.js` adds `host.managedRoles` at `level: "manual"` for `target === "agy"`, naming `keel agy list|status|start|deliver|handover|drain --repo <path> --json` and stating that source tests and dated real-host probes do not establish this installation's runtime connectivity or trust. Basis: F6 and Keel capability honesty rule.
+- **D6** — Documentation & `AGENTS.md` 24 KB budget: Update `AGENTS.md` (keeping `wc -c AGENTS.md <= 24,000` bytes), `docs/host-contract.md`, `docs/cli-team.md`, `docs/cli-team.zh-CN.md`, `README.md`, and `README.zh-CN.md` to document `keel agy`, its ACP protocol observations, client-side `cwd` verification, and conservative permission-blocked semantics. Basis: Phase 2 `AGENTS.md` 24 KB invariant (`scripts/validation/agy.py`).
+
+## Hidden Knowledge / Assumptions
+
+- **A1** — ACP `session/request_permission` response schema: ACP protocol v1 expects `{ outcome: { outcome: "cancelled" } }` (or a reject option from `params.options`) in response to server-initiated `session/request_permission` requests. **Basis**: ACP JSON-RPC v1 specification and AGY `1.5.20` `protocolVersion: 1`. **Resolve by**: Task 2.1 live real-host probe triggering an unapproved tool call under `default` mode to confirm the exact `session/request_permission` payload and clean cancellation behavior on `agy 1.5.20`.
+
+## Risks / Trade-offs
+
+- **Risk 1 (Concurrent manual interactive `agy` session on the same `sessionId`)**: Because `agy acp --stdio` is daemonless, Keel's per-role lock prevents concurrent `keel agy` / `keel tick` runs, but cannot observe a human typing simultaneously into the same `sessionId` in a separate interactive terminal. **Mitigation**: Document clearly in `docs/host-contract.md` and `docs/cli-team.md` that managed AGY roles are dedicated background sessions owned by `keel agy` (explicit Non-Goal: foreground/background concurrent sharing).
+- **Risk 2 (ACP child hang or slow model turn)**: A hung `agy acp` process could hold a role lock indefinitely. **Mitigation**: Enforce bounded timeouts (`KEEL_AGY_CONTROL_TIMEOUT_MS` default `15000` ms for handshake/list/new/resume/close; `KEEL_AGY_PROMPT_TIMEOUT_MS` default `120000` ms for `session/prompt`), terminate with `SIGTERM` -> `SIGKILL`, release the lock in `finally`, and retain `state: "pending"` on the delivery claim so no duplicate turn runs automatically.
+- **Risk 3 (`AGENTS.md` 24 KB ceiling)**: Adding `keel agy` protocol wording to `AGENTS.md` must not exceed 24,000 bytes (currently 21,758 bytes, 2,242 bytes headroom). **Mitigation**: Keep `AGENTS.md` wording concise and verify with the existing `agy-docs` byte-cap check.
+
+## Open Questions
+
+None.

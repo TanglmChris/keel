@@ -1,6 +1,6 @@
-# Keel v5.233.0 Agent Protocol
+# Keel v5.234.0 Agent Protocol
 
-<!-- keel:start version=5.233.0 -->
+<!-- keel:start version=5.234.0 -->
 ## Session Start
 - Before deciding what to do, run `keel context` and follow its versioned result; its read list is where to start, not a limit.
 - State that result — status, any selection, and the next action or failure reason — to the user in your first reply, unasked, even if the host also displays the projection directly.
@@ -49,7 +49,7 @@
 - Run `keel gate task-start`, `keel gate task-complete`, and `keel gate change-close` for shared deterministic structural gates; they are local, model-free, write-bounded — except `sync: lock: true` lets `task-start` and `change-close` make one read-only `git ls-remote` for the branch and lock (#526) — on Claude and AGY a passing `task-start` writes the disposable write-guard manifest by default (`--no-guard` opts out) and no other gate outcome writes project state — and return `pass`, `fail`, or `needs-review`. `task-start` returns the compiled capsule and fingerprint and refuses a change missing `## Invalidates`; record the fingerprint in Evidence `Contract` before implementation (`task-complete` and `change-close` refuse tasks with none; a well-formed digest is not an anchor — the value is compared). Resume, projection, completion, and change-close recompile and compare it while its change is live; drift hard-stops until explicit reauthorization returns to authoring and clears stale evidence. Once archived, the anchor is historical and gates refuse archived changes. Without `--task`, `task-complete` selects the first unchecked task and refuses when it recorded no fingerprint; `task-start` keeps the plain default.
 - `tasks.md` declares what the change makes stale in `## Invalidates` (required before any task runs): `- I<n>: "the wording that is now wrong" — where it lives.` closed by `Updated by:` naming tasks of this change, `Durable owner:`, or `Discard reason:`, or `- None.`. Quote the wording a reader would search for so affected paths enter Touch before execution.
 - Deterministic gates validate contract/evidence shape only. The current agent records semantic Review `Status`, `Acceptance check`, `Scope check`, and `Findings`, then runs `review-checklist` at completion gates.
-- Completion of `openspec-sync-specs` and `openspec-archive-change` is gated by `keel gate change-close --action sync|archive` plus `review-checklist`, not a runtime hook (`manual` on every target). Runtime hooks provide SessionStart continuity and the PreToolUse write guard. Claude, Codex, and AGY deliver mailbox hints for bound roles when their hooks run (Claude and Codex at `SessionStart` and `UserPromptSubmit`; AGY at `SessionStart` and turn-start `PreInvocation`). Claude's `FileChanged` can wake an idle session for a mention, assigned todo, or direct message, and `SessionEnd` updates presence; Codex idle delivery uses a managed role with drain/tick or an opt-in chat watcher.
+- Completion of `openspec-sync-specs` and `openspec-archive-change` is gated by `keel gate change-close --action sync|archive` plus `review-checklist`, not a runtime hook (`manual` on every target). Runtime hooks provide SessionStart continuity and the PreToolUse write guard. Claude, Codex, and AGY deliver mailbox hints for bound roles when their hooks run (Claude and Codex at `SessionStart` and `UserPromptSubmit`; AGY at `SessionStart` and turn-start `PreInvocation`). Claude's `FileChanged` can wake an idle session for a mention, assigned todo, or direct message, and `SessionEnd` updates presence; Codex idle delivery uses a managed role with drain/tick or an opt-in chat watcher, and AGY idle delivery uses daemonless managed roles (`keel agy` over on-demand `agy acp --stdio`) with `keel agy drain` or `keel tick`.
 - Target command surface differs by runtime only in where skills live: Keel runs OpenSpec with `delivery: skills` whatever the user's global setting (#406) — Claude under `.claude/skills/openspec-*`, Codex and AGY under `.agents/skills/openspec-*` (OpenSpec 1.13+; Keel pins 1.14), OpenCode under `.opencode/skills/openspec-*`. Legacy OpenSpec 1.6 repos keep Codex prompts under `CODEX_HOME/prompts`, and stale `both`-delivery command files are removed by `keel --init`.
 - Target automation is capability-probed, not assumed by target name. Unverified activation, trust, version, blocking, or native projection remains `manual`; `keel project` creates only one-way views from OpenSpec.
 
@@ -97,7 +97,7 @@
 ## preflight
 - Do not install automatically without explicit user approval.
 - If official OpenSpec instructions or Keel protocol files are missing for Full-mode work, ask the user to run `keel --init --target <target>` before creating Full-mode artifacts; Keel carries the OpenSpec CLI dependency, so do not ask for a separate OpenSpec install unless the Keel package dependencies are broken.
-- If this repo is missing or partially missing the v5.233.0 protocol, prompt before install and suggest `keel --init --target <target>`.
+- If this repo is missing or partially missing the v5.234.0 protocol, prompt before install and suggest `keel --init --target <target>`.
 <!-- keel:end -->
 
 ## Project Conventions

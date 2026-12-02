@@ -278,3 +278,22 @@ keel codex migration-status --plan /tmp/owned-migration.json --json
 仅归一化相匹配的隐式表示，审批、reviewer、沙箱字段、roots 和自定义 profile 仍须一致。
 空线程在首个真实回合前可能未持久化显式审批；策略变化就拒绝迁移，不热身或自动修策略。
 前台接线、项目 trust、服务布局与生产操作仍需各自明确的部署授权。
+
+## 基于按需 ACP 的 AGY 托管角色
+
+对于 Google Antigravity（`agy`），Keel 不维护常驻守护进程，而是按角色持有 `<chat-root>/agy-roles/` 下的独占文件锁，按需拉起 `agy acp --stdio --sandbox --disable-telemetry` 子进程完成串行投递与交接：
+
+```sh
+keel chat role --set worker
+keel agy start --repo /path/to/worktree --role worker --mode auto --json
+keel agy list --repo /path/to/worktree --json
+keel agy status --repo /path/to/worktree --role worker --record <id> --json
+keel agy drain --repo /path/to/worktree --role worker --json
+keel agy handover --repo /path/to/worktree --role worker --note "<交接说明>" --json
+```
+
+- `keel agy start` 要求角色在 `roles.json` 中唯一绑定到当前工作树，默认使用 AGY 原生 `default` 模式（可通过 `--mode default|accept-edits|auto|plan` 显式声明并持久化，在每次 `deliver` 与 `handover` 时重新应用），始终启用 `--sandbox`，且绝不传递 `--dangerously-skip-permissions`。
+- `keel agy deliver`、`keel agy drain` 与 `keel tick` 在客户端基于 `session/list` 强校验 `cwd` 归属，持久化 `pending` / `delivered` / `permission-blocked` 声明防止重复执行，持锁并发调用直接返回 `{ state: "waiting" }`。
+- 后台无交互投递期间若收到 `session/request_permission`，Keel 一律回复取消、记录为 `permission-blocked` 交由人工介入并返回非零退出码。
+- 针对活跃 todo 返回的 `{"taskId":"<id>","result":"<report>"}` 结构化答复会随投递回执持久化，可通过 `keel chat show <todo-id> --json` 离线读取。
+- 托管 AGY 角色是专用后台会话，不建议与前台交互式终端并发共用同一个 `sessionId`。
