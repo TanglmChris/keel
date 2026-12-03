@@ -325,7 +325,7 @@ test('tick renders managed host failures without starting a replacement', async 
 });
 
 // A native protocol boundary fixture; the public CLI and store run unchanged.
-async function reviewerHost({onTurnStart}={}) {
+async function reviewerHost({onTurnStart,onFinalItems}={}) {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'keel-reviewer-'));
  require('node:child_process').spawnSync('git',['init','-q',dir]);
  const sock=path.join(dir,'host.sock'),requests=[],threads=new Map(),peers=[],turnReviewers=[];
@@ -358,6 +358,7 @@ async function reviewerHost({onTurnStart}={}) {
     if (!s.destroyed) s.write(Buffer.concat([h,body]));
    };
    if (x.method === 'turn/start' && onTurnStart) onTurnStart(send);
+   else if (x.method === 'thread/items/list' && onFinalItems) onFinalItems(send);
    else send();
   }});
  });
@@ -487,6 +488,191 @@ else fs.appendFileSync('resumes', JSON.stringify(args) + '\\n');
   } finally {
     await slow.close();
   }
+});
+
+test('workflow result delivery enrolls only a new external attempt', async () => {
+  let loseReply = false;
+  const host = await reviewerHost({onTurnStart: send => loseReply ? send({turn: {}}) : send()});
+  try {
+    const started = await run(host.args(), 'start');
+    assert.equal(started.code, 0, started.err);
+    const thread = JSON.parse(started.out).thread;
+    const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+    const deliver = (id, ...flags) => run([...args, '--record', id, '--text', 'Review the fixture', ...flags], 'deliver');
+    const status = id => run([...args, '--record', id], 'status');
+    const turns = () => host.requests.filter(request => request.method === 'turn/start');
+    const root = path.join(host.dir, '.git', 'keel-chat');
+    const file = path.join(root, 'codex-roles', 'reviewer-worker.json');
+
+    const first = await deliver('package.a1', '--expect-result');
+    assert.equal(first.code, 0, first.err);
+    const receipt = JSON.parse((await status('package.a1')).out);
+    assert.equal(receipt.thread, thread);
+    assert.equal(receipt.turn, JSON.parse(first.out).turn);
+    assert.equal(turns()[0].params.threadId, thread);
+    assert.match(turns()[0].params.input[0].text, /"attemptId":"package\.a1","result":/);
+    assert.equal(fs.existsSync(path.join(root, 'groups')), false);
+    assert.equal(fs.existsSync(path.join(root, 'cursors')), false);
+    const repeat = await deliver('package.a1', '--expect-result');
+    assert.equal(repeat.code, 0, repeat.err);
+    assert.deepEqual([JSON.parse(repeat.out).state, JSON.parse(repeat.out).turn, turns().length],
+      ['already-delivered', receipt.turn, 1]);
+
+    const plain = await deliver('plain.a1');
+    assert.equal(plain.code, 0, plain.err);
+    const before = fs.readFileSync(file);
+    assert.match((await deliver('plain.a1', '--expect-result')).err, /already delivered without a workflow result/);
+    const store = require('../src/core/chat/store');
+    const where = store.requireLocation(host.dir);
+    store.createGroup(where, 'owner', 'team', ['reviewer-worker']);
+    const todo = store.writeRecord(where, {group: 'team', from: 'owner', kind: 'todo',
+      assignee: 'reviewer-worker', text: 'Existing chat task'});
+    assert.match((await deliver(todo.id, '--expect-result')).err, /existing chat record/);
+    assert.match((await deliver('../different', '--expect-result')).err, /attempt ID/);
+    assert.deepEqual(fs.readFileSync(file), before);
+    assert.equal(turns().length, 2);
+
+    loseReply = true;
+    assert.match((await deliver('uncertain.a1', '--expect-result')).err, /no turn identity/);
+    assert.equal(JSON.parse((await status('uncertain.a1')).out).state, 'unknown');
+    const pending = fs.readFileSync(file);
+    assert.match((await deliver('uncertain.a1', '--expect-result')).err, /outcome unknown/);
+    assert.deepEqual(fs.readFileSync(file), pending);
+    assert.equal(turns().length, 3);
+  } finally {
+    await host.close();
+  }
+});
+
+async function workflowResultFixture(t, options) {
+  const host = await reviewerHost(options);
+  t.after(() => host.close());
+  const start = await run(host.args(), 'start');
+  assert.equal(start.code, 0, start.err);
+  const thread = JSON.parse(start.out).thread;
+  const native = host.threads.get(thread);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const registry = path.join(host.dir, '.git', 'keel-chat', 'codex-roles', 'reviewer-worker.json');
+  const deliver = (id, ...flags) => run([...args, '--record', id, '--text', 'Review the fixture', ...flags], 'deliver');
+  const read = async id => {
+    const result = await run([...args, '--record', id, '--timeout', '1000'], 'result');
+    assert.equal(result.code, 0, result.err);
+    return JSON.parse(result.out);
+  };
+  return {host, native, thread, registry, deliver, read};
+}
+
+test('workflow result read distinguishes native evidence from delivery', async t => {
+  let loseReply = false;
+  const {host, native, thread, registry, deliver, read} = await workflowResultFixture(t, {
+    onTurnStart: send => loseReply ? send({turn: {}}) : send(),
+  });
+  const id = 'result-fixture.a1';
+  const sent = await deliver(id, '--expect-result');
+  assert.equal(sent.code, 0, sent.err);
+  const turn = JSON.parse(sent.out).turn;
+  const snapshot = fs.readFileSync(registry);
+  const requestIndex = host.requests.length;
+  const observation = async (state, reason) => {
+    const result = await read(id);
+    assert.deepEqual([result.state, result.thread, result.turn], ['delivered', thread, turn]);
+    assert.deepEqual(result.resultObservation, {state, reason});
+  };
+
+  native.turns = [{id: turn, status: 'inProgress'}];
+  await observation('pending', 'turn-in-progress');
+  native.turns = [{id: turn, status: 'failed'}];
+  await observation('unavailable', 'turn-failed');
+  native.turns = [{id: turn, status: 'completed'}];
+  native.items = [];
+  await observation('unavailable', 'no-valid-final-result');
+  const final = {type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({attemptId: id, result: 'Verified fixture'})};
+  native.items = [{turnId: turn, item: {...final, phase: 'commentary'}}];
+  await observation('unavailable', 'no-valid-final-result');
+  native.items = [{turnId: turn, item: final}];
+  const available = await read(id);
+  assert.deepEqual(available, {role: 'reviewer-worker', record: id, state: 'delivered', thread, turn,
+    resultObservation: {state: 'available', text: 'Verified fixture'}});
+  assert.deepEqual(await read(id), available);
+  assert.deepEqual(fs.readFileSync(registry), snapshot);
+  assert.ok(host.requests.slice(requestIndex).every(({method}) =>
+    ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method)));
+
+  loseReply = true;
+  const pending = 'result-fixture.unknown';
+  assert.match((await deliver(pending, '--expect-result')).err, /no turn identity/);
+  const pendingReceipt = await read(pending);
+  assert.deepEqual([pendingReceipt.state, pendingReceipt.thread, pendingReceipt.turn], ['unknown', thread, null]);
+  assert.deepEqual(pendingReceipt.resultObservation, {state: 'unknown', reason: 'submission-unknown'});
+  fs.unlinkSync(host.sock);
+  await observation('unknown', 'observation-unavailable');
+});
+
+test('workflow result ownership remains verified until text is returned', {timeout: 12000}, async t => {
+  let holdFinal;
+  const {host, native, thread, registry, deliver, read} = await workflowResultFixture(t, {
+    onFinalItems: send => holdFinal ? holdFinal(send) : send(),
+  });
+  const id = 'ownership.a1';
+  const optedIn = await deliver(id, '--expect-result');
+  assert.equal(optedIn.code, 0, optedIn.err);
+  const turn = JSON.parse(optedIn.out).turn;
+  assert.equal((await deliver('plain.a1')).code, 0);
+  const store = require('../src/core/chat/store');
+  const where = store.requireLocation(host.dir);
+  store.createGroup(where, 'owner', 'team', ['reviewer-worker']);
+  const todo = store.writeRecord(where, {group: 'team', from: 'owner', kind: 'todo',
+    assignee: 'reviewer-worker', text: 'Legacy review'});
+  const legacy = await deliver(todo.id);
+  assert.equal(legacy.code, 0, legacy.err);
+  const requestIndex = host.requests.length;
+  const snapshot = fs.readFileSync(registry);
+  const history = store.readLog(where, 'team');
+  const verifyUnavailable = async (id, reason) => {
+    assert.deepEqual((await read(id)).resultObservation, {state: 'unavailable', reason});
+  };
+  await verifyUnavailable('plain.a1', 'no-result-enabled-receipt');
+  await verifyUnavailable(todo.id, 'no-result-enabled-receipt');
+  await verifyUnavailable('missing.a1', 'no-result-enabled-receipt');
+  assert.equal(host.requests.length, requestIndex);
+
+  const final = {type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({attemptId: id, result: 'Private fixture'})};
+  native.turns = [{id: turn, status: 'completed'}];
+  native.items = [{turnId: 'another-turn', item: final}];
+  await verifyUnavailable(id, 'no-valid-final-result');
+  native.items = [{turnId: turn, item: {...final, text: JSON.stringify({attemptId: 'other.a1', result: 'Unrelated'})}}];
+  await verifyUnavailable(id, 'no-valid-final-result');
+  native.items = [{turnId: turn, item: final}];
+
+  const competing = path.join(where.root, 'agy-roles', 'reviewer-worker.json');
+  fs.mkdirSync(path.dirname(competing));
+  fs.writeFileSync(competing, '{}');
+  const verifyOwnershipUnknown = async () => {
+    assert.deepEqual((await read(id)).resultObservation, {state: 'unknown', reason: 'ownership-unverified'});
+  };
+  const beforeConflict = host.requests.length;
+  await verifyOwnershipUnknown();
+  fs.unlinkSync(competing);
+  const migrated = {...JSON.parse(snapshot), endpointMigrations: [{plan: 'new generation'}]};
+  fs.writeFileSync(registry, JSON.stringify(migrated));
+  await verifyOwnershipUnknown();
+  assert.equal(host.requests.length, beforeConflict);
+  fs.writeFileSync(registry, snapshot);
+
+  const waitingAtFinal = new Promise(resolve => { holdFinal = resolve; });
+  const inflight = read(id);
+  const send = await Promise.race([waitingAtFinal, inflight.then(() => assert.fail('result arrived before final read'))]);
+  fs.writeFileSync(registry, JSON.stringify(migrated));
+  const whileChanged = fs.readFileSync(registry);
+  send();
+  const outcome = await inflight;
+  assert.deepEqual([outcome.thread, outcome.turn], [thread, turn]);
+  assert.deepEqual(outcome.resultObservation, {state: 'unknown', reason: 'ownership-unverified'});
+  assert.deepEqual(fs.readFileSync(registry), whileChanged);
+  assert.deepEqual(store.readLog(where, 'team'), history);
+  assert.equal(fs.existsSync(path.join(where.root, 'cursors')), false);
+  assert.ok(host.requests.slice(requestIndex).every(({method}) =>
+    ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method)));
 });
 
 test('collect an owned reviewer result by todo identity', async () => {

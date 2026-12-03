@@ -178,6 +178,23 @@ keel codex start --repo /path/to/role-worktree --role worker --socket /path/to/t
 字段返回 `present`、`none-observed` 或 `unknown`。这些是查询当时的观察结果。轮次终止或清单为空
 都不足以确认旧执行端已经停写。
 
+### 按工作流执行编号读取结果
+
+工作流为每次执行分配唯一编号，保存它与业务任务 ID 的对应关系，并选用现有的托管角色。
+
+```sh
+keel codex deliver --repo /path/to/role-worktree --role worker --record package-42.a1 --text '评审固定候选' --expect-result --json
+keel codex result --repo /path/to/role-worktree --role worker --record package-42.a1 --json
+```
+
+首次投递在启动原生回合前记录结果请求。已有普通投递或聊天记录无法补登记。
+结果命令核对原角色、端点代次、回合和最终答复，在投递回执旁返回 `resultObservation`。
+`available` 带 `text`，`pending` 表示原回合仍在运行，
+`unavailable` 表示已知无结果或回合失败，`unknown` 表示提交、归属或原生观察存在不确定性。
+
+工作流保存已接受的结果，并依据交付证据判断是否关闭任务。读取结果无需聊天记录，
+不会启动回合，也不会在 Keel 写入结果缓存。旧聊天待办仍可按原编号查询。
+
 ## 原生共享桌面接入
 
 Keel 5.230.0 已在 Linux App 26.1023.51421 与原生后台 0.167.2 上实测。
