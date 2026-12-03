@@ -194,6 +194,30 @@ a native turn state when known, or `unknown`. The separate `backgroundTerminals`
 value is `present`, `none-observed`, or `unknown`. Treat the two observations as
 point-in-time evidence. A terminal turn or an empty inventory cannot certify writer release.
 
+### Results for workflow attempts
+
+Use a unique attempt ID from the workflow and an existing managed role. The
+workflow keeps the business task ID, its mapping to attempts, and its acceptance decision.
+
+```sh
+keel codex deliver --repo /path/to/role-worktree --role worker --record package-42.a1 --text 'Review the fixed candidate' --expect-result --json
+keel codex result --repo /path/to/role-worktree --role worker --record package-42.a1 --json
+```
+
+The initial delivery records the opt-in before starting the native turn.
+An existing plain delivery or chat record cannot be enrolled retroactively.
+The result command reads the original turn and final answer through the recorded
+owner and endpoint generation. It returns the existing delivery receipt
+alongside `resultObservation`. `available` includes `text`. `pending`
+means the original turn is running. `unavailable` reports a known absence
+or terminal failure, and `unknown` reports uncertain submission, ownership,
+or native observation. These states preserve the distinction between receipt,
+result availability, and delivery acceptance.
+
+The workflow persists accepted results and determines whether to close its
+task. Result reads create no chat records, start no turns, and store no result
+cache in Keel. Existing chat todos remain retrievable by their original IDs.
+
 ## Native shared desktop connection
 
 Keel 5.230.0 was measured with Linux App 26.1023.51421 and native backend 0.167.2.
