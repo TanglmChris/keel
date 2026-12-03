@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from validation.common import PACKAGE_VERSION, ROOT, report, run_keel
@@ -1556,6 +1558,233 @@ process.stdin.on('data', (chunk) => {
     path.chmod(0o755)
 
 
+def _validate_shared_role_ownership(base, repo, worker, worker_json, state_file, env) -> int:
+    def refuses(result, cause, label):
+        if result.returncode == 0:
+            report(f"agy-managed-host: {label}: unexpectedly succeeded: {result.stdout}")
+            return False
+        if cause not in result.stderr:
+            report(f"agy-managed-host: {label}: {result.stderr or result.stdout}")
+            return False
+        return True
+
+    conflict = "managed role ownership conflict"
+    missing_socket = str(base / "missing.sock")
+    before = state_file.read_bytes()
+    start = run_keel(worker, "codex", "start", "--role", "worker", "--socket", missing_socket, env=env)
+    if not refuses(start, conflict, "Codex start must report competing AGY registration"):
+        return 1
+    inspection = run_keel(worker, "codex", "inspect-registration", "--repo", str(worker), "--role",
+                          "worker", "--socket", missing_socket, "--thread", "fixture-thread",
+                          "--authority", "fixture", env=env)
+    if not refuses(inspection, conflict, "Codex onboarding must report competing AGY registration"):
+        return 1
+
+    independent = base / "independent"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", "independent", str(independent)],
+                   check=True, capture_output=True)
+    bind = run_keel(independent, "chat", "role", "--set", "independent", env=env)
+    if bind.returncode != 0:
+        report(f"agy-managed-host: bind independent role failed: {bind.stderr}")
+        return 1
+    holding_path = str(base / "holding.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(holding_path)
+        listener.listen()
+        listener.settimeout(10)
+        start_args = ["node", str(ROOT / "bin" / "keel.js"), "codex", "start", "--role",
+                      "independent", "--socket", holding_path, "--timeout", "10000"]
+        with subprocess.Popen(start_args, cwd=independent, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pending:
+            with listener.accept()[0]:
+                agy = run_keel(independent, "agy", "start", "--role", "independent", env=env)
+                held = refuses(agy, "managed role registration in progress",
+                               "AGY start must wait while Codex is registering the role")
+            pending.communicate(timeout=15)
+        if not held:
+            return 1
+
+    codex_dir = worker_json.parent.parent / "codex-roles"
+    codex_dir.mkdir(exist_ok=True)
+    independent_registry = codex_dir / "independent.json"
+    independent_registry.write_text(json.dumps({
+        "state": "creation-pending", "role": "independent",
+        "worktree": str(independent), "socket": missing_socket,
+    }), encoding="utf-8")
+    agy = run_keel(independent, "agy", "start", "--role", "independent", env=env)
+    if not refuses(agy, conflict, "AGY start must report a pending Codex registration"):
+        return 1
+    if state_file.read_bytes() != before:
+        report("agy-managed-host: registration refusal contacted the AGY host")
+        return 1
+    independent_registry.unlink()
+    agy = run_keel(independent, "agy", "start", "--role", "independent", env=env)
+    if agy.returncode != 0:
+        report(f"agy-managed-host: independent AGY start failed: {agy.stderr}")
+        return 1
+    added = run_keel(repo, "chat", "group", "add", "team", "independent", env=env)
+    if added.returncode != 0:
+        report(f"agy-managed-host: add independent role failed: {added.stderr}")
+        return 1
+
+    records = {}
+    for role in ("worker", "independent"):
+        todo = run_keel(repo, "chat", "todo", "team", "--assignee", role, "Check managed ownership", "--json", env=env)
+        if todo.returncode != 0:
+            report(f"agy-managed-host: ownership todo for {role} failed: {todo.stderr}")
+            return 1
+        records[role] = json.loads(todo.stdout)["id"]
+    codex_registry = codex_dir / "worker.json"
+    codex_registry.write_text(json.dumps({
+        "state": "managed", "role": "worker", "worktree": str(worker),
+        "socket": missing_socket, "thread": "legacy-codex",
+    }), encoding="utf-8")
+    registrations = {file: file.read_bytes() for file in (worker_json, codex_registry)}
+    before = json.loads(state_file.read_text(encoding="utf-8"))["calls"]
+    for host in ("codex", "agy"):
+        attempted = run_keel(worker, host, "deliver", "--role", "worker", "--record", records["worker"],
+                             "--text", "Must stay unsubmitted", "--json", env=env)
+        if not refuses(attempted, conflict, f"{host} delivery must refuse the dual registration"):
+            return 1
+        drain = run_keel(worker, host, "drain", "--role", "worker", "--json", env=env)
+        if drain.returncode == 0:
+            report(f"agy-managed-host: {host} drain unexpectedly succeeded for the conflicted role")
+            return 1
+        if not any(conflict in row.get("error", "") for row in json.loads(drain.stdout)["deliveries"]):
+            report(f"agy-managed-host: {host} drain omitted the conflict: {drain.stdout}")
+            return 1
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ticks = list(pool.map(lambda _: run_keel(repo, "tick", "--json", env=env), range(2)))
+    for tick in ticks:
+        if tick.returncode != 0:
+            report(f"agy-managed-host: concurrent tick failed: {tick.stderr}")
+            return 1
+        result = json.loads(tick.stdout)
+        for host in ("codex", "agy"):
+            if not any(row["role"] == "worker" and conflict in row.get("error", "") for row in result[host]):
+                report(f"agy-managed-host: tick did not report the {host} conflict: {result[host]!r}")
+                return 1
+    if any(file.read_bytes() != contents for file, contents in registrations.items()):
+        report("agy-managed-host: tick changed one of the conflicting registrations")
+        return 1
+    after = json.loads(state_file.read_text(encoding="utf-8"))["calls"]
+    prompts = [json.dumps(call["params"]) for call in after[len(before):] if call["method"] == "session/prompt"]
+    if len(prompts) != 1:
+        report(f"agy-managed-host: concurrent ticks should start one native prompt, got {prompts!r}")
+        return 1
+    if records["independent"] not in prompts[0]:
+        report(f"agy-managed-host: the single prompt did not belong to the independent role: {prompts[0]}")
+        return 1
+    receipt = run_keel(repo, "chat", "show", records["independent"], "--json", env=env)
+    if receipt.returncode != 0:
+        report(f"agy-managed-host: cannot read independent receipt: {receipt.stderr}")
+        return 1
+    if json.loads(receipt.stdout)["delivery"]["state"] != "acknowledged":
+        report(f"agy-managed-host: independent receipt was not acknowledged: {receipt.stdout}")
+        return 1
+
+    renamed = run_keel(independent, "chat", "role", "--rename", "independent", "renamed-worker", env=env)
+    if renamed.returncode != 0:
+        report(f"agy-managed-host: rename independent role failed: {renamed.stderr}")
+        return 1
+    start = run_keel(independent, "codex", "start", "--role", "renamed-worker", "--socket", missing_socket, env=env)
+    if not refuses(start, conflict, "renamed role must retain the competing registration"):
+        return 1
+    former_lock = worker_json.parent.parent / "managed-role-registrations" / "independent.lock"
+    former_lock.touch(exist_ok=False)
+    try:
+        agy = run_keel(independent, "agy", "start", "--role", "renamed-worker", env=env)
+        if not refuses(agy, "managed role registration in progress", "renamed role must respect its former registration lock"):
+            return 1
+    finally:
+        former_lock.unlink()
+    return 0
+
+
+def _validate_portable_managed_receipts(repo, worker_json, agy_todo, env) -> int:
+    codex_registry = worker_json.parent.parent / "codex-roles" / worker_json.name
+    codex = json.loads(codex_registry.read_text(encoding="utf-8"))
+
+    def write_claims(todo_id):
+        codex["deliveries"] = {hashlib.sha256(todo_id.encode()).hexdigest(): {
+            "record": todo_id, "state": "delivered", "thread": codex["thread"], "turn": "recorded-turn",
+            "resultSource": {"socket": codex["socket"], "migrations": 0},
+            "result": {"text": "CODEX_RESULT", "role": "worker", "thread": codex["thread"], "turn": "recorded-turn"},
+        }}
+        codex_registry.write_text(json.dumps(codex), encoding="utf-8")
+
+    # The same todo has two historical receipts. Neither host can be contacted.
+    write_claims(agy_todo)
+    before = {file: file.read_bytes() for file in (worker_json, codex_registry)}
+    status = run_keel(repo, "chat", "show", agy_todo, "--json", env=env)
+    if status.returncode != 0:
+        report(f"agy-managed-host: portable receipt query failed: {status.stderr}")
+        return 1
+    view = json.loads(status.stdout)
+    if view["delivery"] != {"state": "unknown", "reason": "ownership-conflict"}:
+        report(f"agy-managed-host: portable status must report receipt conflict, got {view['delivery']!r}")
+        return 1
+    if "result" in view:
+        report("agy-managed-host: portable status selected a result from conflicting receipts")
+        return 1
+    collect = run_keel(repo, "chat", "show", agy_todo, "--collect", "--json", env=env)
+    if collect.returncode == 0:
+        report("agy-managed-host: portable collection unexpectedly accepted conflicting receipts")
+        return 1
+    if "managed receipt ownership conflict" not in collect.stderr:
+        report(f"agy-managed-host: portable collection omitted the conflict: {collect.stderr}")
+        return 1
+    if any(file.read_bytes() != content for file, content in before.items()):
+        report("agy-managed-host: receipt conflict changed a host registry")
+        return 1
+
+    # One original receipt remains a valid historical record even when both
+    # adapters still have a role registration.
+    todo = run_keel(repo, "chat", "todo", "team", "--assignee", "worker",
+                    "Check single Codex receipt", "--json", env=env)
+    if todo.returncode != 0:
+        report(f"agy-managed-host: cannot create single-receipt todo: {todo.stderr}")
+        return 1
+    codex_todo = json.loads(todo.stdout)["id"]
+    write_claims(codex_todo)
+    for todo_id, expected in ((agy_todo, "AGY_RESULT_42"), (codex_todo, "CODEX_RESULT")):
+        for flags in (("--json",), ("--collect", "--json")):
+            status = run_keel(repo, "chat", "show", todo_id, *flags, env=env)
+            if status.returncode != 0:
+                report(f"agy-managed-host: single receipt {flags} failed: {status.stderr}")
+                return 1
+            view = json.loads(status.stdout)
+            if view["delivery"] != {"state": "acknowledged"}:
+                report(f"agy-managed-host: single receipt {flags} lost acknowledgement: {view['delivery']!r}")
+                return 1
+            if view.get("result", {}).get("text") != expected:
+                report(f"agy-managed-host: single receipt {flags} missed the original result: {view!r}")
+                return 1
+            if view["task"]["state"] != "open":
+                report(f"agy-managed-host: single receipt {flags} changed task closure: {view['task']!r}")
+                return 1
+
+    original = worker_json.read_bytes()
+    damaged = b"null\n"
+    worker_json.write_bytes(damaged)
+    try:
+        for flags in (("--json",), ("--collect", "--json")):
+            status = run_keel(repo, "chat", "show", codex_todo, *flags, env=env)
+            if status.returncode != 0:
+                report(f"agy-managed-host: Codex receipt must survive null AGY registration: {status.stderr}")
+                return 1
+            if json.loads(status.stdout).get("result", {}).get("text") != "CODEX_RESULT":
+                report(f"agy-managed-host: query lost the readable Codex receipt: {status.stdout}")
+                return 1
+        if worker_json.read_bytes() != damaged:
+            report("agy-managed-host: portable query changed the damaged AGY registration")
+            return 1
+    finally:
+        worker_json.write_bytes(original)
+    return 0
+
+
 def validate_agy_managed_host_scenario() -> int:
     with tempfile.TemporaryDirectory(prefix="keel-agy-managed-") as raw:
         base = Path(raw).resolve()
@@ -1963,6 +2192,11 @@ fs.unlinkSync = (file) => {
             return 1
         if "keel agy" not in doc_res.stdout:
             report(f"agy-managed-host: doctor output omitted keel agy command: {doc_res.stdout!r}")
+            return 1
+
+        if _validate_shared_role_ownership(base, repo, wt2, worker_json, state_file, env) != 0:
+            return 1
+        if _validate_portable_managed_receipts(repo, worker_json, todo_id, offline_env) != 0:
             return 1
 
     print("agy-managed-host scenario passed.")
