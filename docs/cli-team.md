@@ -218,6 +218,41 @@ The workflow persists accepted results and determines whether to close its
 task. Result reads create no chat records, start no turns, and store no result
 cache in Keel. Existing chat todos remain retrievable by their original IDs.
 
+#### Reproduce the workflow boundary
+
+Pin `@christang/keel@5.234.1` for this pilot. The attempt ID is scoped to
+the local managed role registration in one Git common directory. Keel applies
+no time-based expiry to that receipt. Reusing the ID keeps the original turn
+as long as its claim is retained. Use `keel codex status --record` to read
+the receipt when the host is unreachable. A different role or independent
+checkout can have its own claim for the same string. Retain uncertain claims
+and inspect the original attempt before considering another execution.
+
+Run the public CLI fixture from a checkout of tag `v5.234.1`.
+
+```sh
+node --test --test-name-pattern='workflow result' scripts/test_codex_host.js
+```
+
+The fixture takes no live model requests. It checks the initial delivery and
+same-ID repeat, explicit refusal to enroll an existing record, uncertain
+submission without replay, and result selection using the exact original
+native turn and attempt ID. When the simulated endpoint becomes unreachable,
+the original receipt remains readable and result observation is unknown.
+
+Run the native boundary sample with Codex CLI `0.173.0` on PATH.
+
+```sh
+python3 -u openspec/changes/archive/2026-11-24-observe-managed-codex-delivery/evidence/native_probe.py .
+```
+
+This uses an isolated Git workspace and a loopback provider. The original turn
+reports resource exhaustion while its tool is still writing. The sample
+observes the tool's final write and then an empty terminal inventory. Endpoint
+loss leaves that inventory unknown. A real workflow must verify writer release
+or isolation and reconcile pending effects before transferring execution.
+Leave the attempt blocked when either proof is missing.
+
 ## Native shared desktop connection
 
 Keel 5.230.0 was measured with Linux App 26.1023.51421 and native backend 0.167.2.

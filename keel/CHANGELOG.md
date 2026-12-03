@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 5.234.1 - Observe Codex workflow results by attempt ID
+
+- Allow workflows to opt in at delivery with `keel codex deliver --expect-result` and read the original managed attempt with `keel codex result`. The command verifies the exact native turn, its final answer, and current ownership. A workflow can keep its own task and acceptance records without a chat todo (#544, #585).
+- Codex and AGY share an exclusive role registration boundary and consistent receipt selection for legacy chat queries (#544, #582).
+- Document local receipt lifetime and publish isolated replays for duplicate delivery, explicit refusal, uncertain submission and observation, exact final answers, and a background tool writing after the original turn exhausts usage.
+- Version alignment keeps the npm package, Claude/Codex/AGY plugin manifests, protocol docs, and changelog at Keel 5.234.1. The OpenSpec dependency remains pinned to `1.14.0`.
+
 ## 5.234.0 - Daemonless managed AGY roles over on-demand ACP
 
 - Add `src/core/agy-host.js` and `keel agy list|status|start|deliver|handover|drain` for daemonless managed Google Antigravity (AGY) roles over on-demand `agy acp --stdio --sandbox --disable-telemetry`, with atomic per-role lock acquisition, persistent role ownership (`<chat-root>/agy-roles/<role>.json`) and client-side `session/list` `cwd` enforcement.
