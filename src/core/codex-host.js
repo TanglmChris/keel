@@ -292,10 +292,12 @@ function listManagedRoles(where) {
 async function run(args) {
   const onboarding = require("./codex-onboarding");
   if (onboarding.actions.includes(args[0])) return onboarding.run(args, {connect});
+  const managedOwner = require("./managed-role-owner");
   let client;
   let reservation;
   let roleLock;
   let registrationLock;
+  let sharedRegistrationLock;
   try {
     const action = args.shift();
     if (!["list", "status", "start", "deliver", "handover", "drain", "recover"].includes(action)) throw Error("Usage: keel codex list|status|start|deliver|handover|drain|recover [--socket path] [--role name] [--repo path] [--thread id] [--timeout ms] [--json]");
@@ -341,6 +343,11 @@ async function run(args) {
       where = store.requireLocation(path.resolve(options.repo));
       if (action === "start" && options.role === "keel") throw Error("Role name keel is reserved");
       if (action === "start" && store.canonicalRole(where.root, options.role) !== options.role) throw Error("Role was renamed; bind its current name before starting a managed thread");
+      if (action === "start") {
+        sharedRegistrationLock = managedOwner.acquireRegistration(where, options.role, "codex");
+      } else if (["deliver", "handover", "recover"].includes(action)) {
+        managedOwner.assertNoCompetingRegistration(where, options.role, "codex");
+      }
       file = path.join(where.root, "codex-roles", `${options.role}.json`);
       if (fs.existsSync(file)) recorded = JSON.parse(fs.readFileSync(file, "utf8"));
       if (action === "start" && store.currentRole(where) && store.currentRole(where) !== options.role) throw Error("worktree already belongs to a different role");
@@ -518,6 +525,7 @@ async function run(args) {
     if (client) client.close();
     if (roleLock) require("node:fs").rmSync(roleLock, {force: true});
     if (registrationLock) require("node:fs").rmSync(registrationLock, {force: true});
+    if (sharedRegistrationLock) require("node:fs").rmSync(sharedRegistrationLock, {force: true});
   }
 }
 function deliverRecord(worktree, role, record, prompt) {

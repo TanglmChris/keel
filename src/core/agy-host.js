@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const store = require('./chat/store');
+const managedOwner = require('./managed-role-owner');
 
 const VALID_MODES = new Set(['default', 'accept-edits', 'auto', 'plan']);
 const DEFAULT_CONTROL_TIMEOUT_MS = 15000;
@@ -327,7 +328,7 @@ function recordedDelivery(where, role, recordId) {
   } catch {
     return null;
   }
-  const claim = (recorded.deliveries || {})[recordId];
+  const claim = recorded?.deliveries?.[recordId];
   if (!claim) return null;
   return deliveryReceipt(recorded, recordId);
 }
@@ -541,6 +542,7 @@ async function wakeManaged(where, onlyRole = null) {
 async function run(rawArgs) {
   let client = null;
   let lock = null;
+  let registrationLock = null;
   try {
     const options = parseArgs(rawArgs);
     const controlTimeoutMs = options.timeout || envMs('KEEL_AGY_CONTROL_TIMEOUT_MS', DEFAULT_CONTROL_TIMEOUT_MS);
@@ -564,6 +566,18 @@ async function run(rawArgs) {
     let recorded = null;
     if (options.role) {
       store.checkName(options.role, 'Role');
+      if (options.action === 'start') {
+        if (options.role === 'keel') throw Error('Role name keel is reserved');
+        if (store.canonicalRole(where.root, options.role) !== options.role) {
+          throw Error('Role was renamed; bind its current name before starting a managed AGY session');
+        }
+        if (!verifyUniqueBinding(where, options.role)) {
+          throw Error(`Role ${options.role} must be uniquely bound to ${where.worktree} in roles.json before start`);
+        }
+        registrationLock = managedOwner.acquireRegistration(where, options.role, 'agy');
+      } else if (options.action === 'deliver' || options.action === 'handover') {
+        managedOwner.assertNoCompetingRegistration(where, options.role, 'agy');
+      }
       file = roleFile(where, options.role);
       if (fs.existsSync(file)) recorded = JSON.parse(fs.readFileSync(file, 'utf8'));
     }
@@ -581,13 +595,6 @@ async function run(rawArgs) {
 
     if (options.action === 'start') {
       if (!options.role) throw Error('start needs --role');
-      if (options.role === 'keel') throw Error('Role name keel is reserved');
-      if (store.canonicalRole(where.root, options.role) !== options.role) {
-        throw Error('Role was renamed; bind its current name before starting a managed AGY session');
-      }
-      if (!verifyUniqueBinding(where, options.role)) {
-        throw Error(`Role ${options.role} must be uniquely bound to ${where.worktree} in roles.json before start`);
-      }
       if (recorded) {
         throw Error(`managed AGY role ${options.role} already exists (state: ${recorded.state}); no new session started`);
       }
@@ -835,6 +842,7 @@ async function run(rawArgs) {
       try { await client.close(); } catch {}
     }
     releaseRoleLock(lock);
+    if (registrationLock) fs.rmSync(registrationLock, { force: true });
   }
 }
 
