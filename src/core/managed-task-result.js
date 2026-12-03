@@ -27,20 +27,23 @@ function migrationPending(where, role) {
   });
 }
 
-async function readFinalResult(client, receipt) {
+class InvalidFinalResult extends Error {}
+
+async function readFinalResult(client, receipt, identity = "taskId") {
   const page = await client.call("thread/items/list", {
     threadId: receipt.thread, turnId: receipt.turn, sortDirection: "desc", limit: 1,
   });
-  const entry = page?.data?.[0];
+  if (!Array.isArray(page?.data)) throw Error("no designated final answer");
+  const entry = page.data[0];
   const item = entry?.item;
-  if (page?.data?.length !== 1 || entry.turnId !== receipt.turn || item?.type !== "agentMessage" ||
-      item.phase !== "final_answer" || typeof item.text !== "string") throw Error("no designated final answer");
+  if (page.data.length !== 1 || entry?.turnId !== receipt.turn || item?.type !== "agentMessage" ||
+      item.phase !== "final_answer" || typeof item.text !== "string") throw new InvalidFinalResult("no designated final answer");
   let envelope;
-  try { envelope = JSON.parse(item.text); } catch { throw Error("no task result envelope"); }
-  if (envelope?.taskId !== receipt.record || typeof envelope.result !== "string" || !envelope.result.trim()) {
-    throw Error("result envelope does not match this task");
+  try { envelope = JSON.parse(item.text); } catch { throw new InvalidFinalResult("no task result envelope"); }
+  if (envelope?.[identity] !== receipt.record || typeof envelope.result !== "string" || !envelope.result.trim()) {
+    throw new InvalidFinalResult("result envelope does not match this task");
   }
   return {text: envelope.result, role: receipt.role, thread: receipt.thread, turn: receipt.turn};
 }
 
-module.exports = {currentTodo, migrationPending, readFinalResult};
+module.exports = {currentTodo, migrationPending, readFinalResult, InvalidFinalResult};

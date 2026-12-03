@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {setTimeout: delay} = require('node:timers/promises');
 const store = require('./chat/store');
+const managedOwner = require('./managed-role-owner');
 const actions = ['inspect-registration', 'register', 'inspect-migration', 'migrate', 'migration-status'];
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const digest = value => crypto.createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(canonical(value))).digest('hex');
@@ -107,8 +108,10 @@ async function run(args, {connect}) {
       where = store.requireLocation(path.resolve(options.repo));
       plan = {schema: 'keel-codex-onboarding/v1', action: 'registration', root: where.root, worktree: where.worktree, role: options.role, thread: options.thread, socket: options.socket, authority: options.authority};
     }
-    acquire(path.join(where.root, 'codex-roles', '.registration.lock'), locks);
     binding(where, plan.role);
+    if (applying) locks.push(managedOwner.acquireRegistration(where, plan.role, 'codex'));
+    else managedOwner.assertNoCompetingRegistration(where, plan.role, 'codex');
+    acquire(path.join(where.root, 'codex-roles', '.registration.lock'), locks);
     unique(where, plan.role, plan.thread, true);
     const file = path.join(where.root, 'codex-roles', plan.role + '.json');
     acquire(file + '.lock', locks);
@@ -231,6 +234,7 @@ async function migration(action, options, context) {
     process.stdout.write(JSON.stringify({state: journal?.state || 'not-started', phase: journal?.phase || null, registrySocket: registry.socket, registryMatchesSourceSnapshot: digest(fs.readFileSync(file)) === plan.registryDigest, observed}) + '\n');
     return 0;
   }
+  managedOwner.assertNoCompetingRegistration(where, plan.role, 'codex');
   acquire(path.join(where.root, 'codex-roles', '.registration.lock'), locks);
   acquire(file + '.lock', locks);
   binding(where, plan.role);

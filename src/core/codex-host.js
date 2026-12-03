@@ -250,6 +250,73 @@ async function observeDelivery(receipt, role, timeout) {
   return observation;
 }
 
+async function observeWorkflowResult(where, roleName, record, timeout) {
+  const fs = require("node:fs");
+  const store = require("./chat/store");
+  const {assertNoCompetingRegistration} = require("./managed-role-owner");
+  const {migrationPending, readFinalResult, InvalidFinalResult} = require("./managed-task-result");
+  const file = path.join(where.root, "codex-roles", roleName + ".json");
+  let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
+  const report = (state, reason) => ({...receipt, resultObservation: {state, reason}});
+  let role, snapshot;
+  try {
+    snapshot = fs.readFileSync(file, "utf8");
+    role = JSON.parse(snapshot);
+    if (role?.role !== roleName || role.state !== "managed") throw Error("managed role mismatch");
+    receipt = deliveryReceipt(role, record);
+  } catch (error) {
+    if (error.code === "ENOENT") return report("unavailable", "no-result-enabled-receipt");
+    receipt.state = "unknown";
+    return report("unknown", "ownership-unverified");
+  }
+  const source = role.deliveries?.[deliveryKey(record)]?.workflowResultSource;
+  if (!source) return report("unavailable", "no-result-enabled-receipt");
+  if (receipt.state === "unknown") return report("unknown", "submission-unknown");
+
+  function ownsAttempt() {
+    try {
+      assertNoCompetingRegistration(where, roleName, "codex");
+      const bound = Object.entries(store.readRoles(where.root)).filter(([, role]) => role === roleName);
+      return receipt.thread && receipt.thread === role.thread && receipt.turn &&
+        role.worktree === where.worktree && source.worktree === where.worktree &&
+        bound.length === 1 && bound[0][0] === where.worktree &&
+        store.canonicalRole(where.root, roleName) === roleName &&
+        typeof role.socket === "string" && source.socket === role.socket &&
+        (role.endpointMigrations === undefined || Array.isArray(role.endpointMigrations)) &&
+        source.migrations === (role.endpointMigrations?.length || 0) &&
+        !role.handover && !migrationPending(where, roleName) &&
+        fs.readFileSync(file, "utf8") === snapshot;
+    } catch {
+      return false;
+    }
+  }
+  if (!ownsAttempt()) return report("unknown", "ownership-unverified");
+
+  let client;
+  try {
+    client = await connect(source.socket, timeout);
+    await initializeClient(client, true);
+    const {thread} = await client.call("thread/read", {threadId: receipt.thread, includeTurns: false});
+    if (thread?.id !== receipt.thread || thread.cwd !== where.worktree) {
+      return report("unknown", "ownership-unverified");
+    }
+    const turn = await findObservedTurn(client, receipt, timeout);
+    if (!ownsAttempt()) return report("unknown", "ownership-unverified");
+    if (turn?.status === "inProgress") return report("pending", "turn-in-progress");
+    if (turn?.status === "failed" || turn?.status === "interrupted") return report("unavailable", "turn-failed");
+    if (turn?.status !== "completed") return report("unknown", "observation-unavailable");
+    const {text} = await readFinalResult(client, receipt, "attemptId");
+    if (!ownsAttempt()) return report("unknown", "ownership-unverified");
+    return {...receipt, resultObservation: {state: "available", text}};
+  } catch (error) {
+    if (!ownsAttempt()) return report("unknown", "ownership-unverified");
+    if (error instanceof InvalidFinalResult) return report("unavailable", "no-valid-final-result");
+    return report("unknown", "observation-unavailable");
+  } finally {
+    client?.close();
+  }
+}
+
 function listManagedRoles(where) {
   const fs = require('node:fs');
   const store = require('./chat/store');
@@ -292,21 +359,27 @@ function listManagedRoles(where) {
 async function run(args) {
   const onboarding = require("./codex-onboarding");
   if (onboarding.actions.includes(args[0])) return onboarding.run(args, {connect});
+  const managedOwner = require("./managed-role-owner");
   let client;
   let reservation;
   let roleLock;
   let registrationLock;
+  let sharedRegistrationLock;
   try {
     const action = args.shift();
-    if (!["list", "status", "start", "deliver", "handover", "drain", "recover"].includes(action)) throw Error("Usage: keel codex list|status|start|deliver|handover|drain|recover [--socket path] [--role name] [--repo path] [--thread id] [--timeout ms] [--json]");
+    if (!["list", "status", "start", "deliver", "result", "handover", "drain", "recover"].includes(action)) throw Error("Usage: keel codex list|status|start|deliver|result|handover|drain|recover [--socket path] [--role name] [--repo path] [--thread id] [--timeout ms] [--json]");
     const options = {socket: path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "app-server-control/app-server-control.sock"), timeout: 5000, repo: process.cwd()};
     let explicitSocket = false;
     let explicitTimeout = false;
     while (args.length) {
       const flag = args.shift();
       if (action === "list" && !["--repo", "--json"].includes(flag)) throw Error("Usage: keel codex list [--repo path] [--json]");
+      if (action === "result" && !["--repo", "--role", "--record", "--timeout", "--json"].includes(flag)) {
+        throw Error("Usage: keel codex result --role name --record id [--repo path] [--timeout ms] [--json]");
+      }
       if (flag === "--json") options.json = true;
       else if (flag === "--observe") options.observe = true;
+      else if (flag === "--expect-result") options.expectResult = true;
       else if (["--socket", "--thread", "--timeout", "--role", "--repo", "--record", "--text", "--note", "--approvals-reviewer"].includes(flag)) {
         const value = args.shift();
         if (!value || value.startsWith("--")) throw Error(`${flag} needs a value`);
@@ -318,6 +391,9 @@ async function run(args) {
     if (options.observe && (action !== "status" || !options.role || !options.record)) {
       throw Error("--observe needs status with --role and --record");
     }
+    if (options.expectResult && action !== "deliver") {
+      throw Error("--expect-result is only accepted by deliver");
+    }
     const requestedReviewer = options["approvals-reviewer"];
     if (requestedReviewer && !["user", "auto_review"].includes(requestedReviewer)) throw Error("approvals-reviewer must be user or auto_review");
     if (requestedReviewer && action !== "start") throw Error("--approvals-reviewer is only accepted by start");
@@ -325,6 +401,17 @@ async function run(args) {
     if (!Number.isInteger(ms) || ms < 50 || ms > 60000) throw Error("timeout must be 50–60000 milliseconds");
     const fs = require("node:fs");
     const store = require("./chat/store");
+    if (action === "result") {
+      if (!options.role || !options.record) throw Error("result needs --role and --record");
+      store.checkName(options.role, "Role");
+      const where = store.requireLocation(path.resolve(options.repo));
+      const result = await observeWorkflowResult(where, options.role, options.record, ms);
+      const observation = result.resultObservation;
+      const detail = observation.reason ? ` (${observation.reason})` : `\n${observation.text}`;
+      process.stdout.write((options.json ? JSON.stringify(result)
+        : `Codex result ${result.record}: ${observation.state}${detail}`) + "\n");
+      return 0;
+    }
     if (action === "list") {
       const roles = listManagedRoles(store.requireLocation(path.resolve(options.repo)));
       process.stdout.write(JSON.stringify({roles}) + "\n");
@@ -341,6 +428,11 @@ async function run(args) {
       where = store.requireLocation(path.resolve(options.repo));
       if (action === "start" && options.role === "keel") throw Error("Role name keel is reserved");
       if (action === "start" && store.canonicalRole(where.root, options.role) !== options.role) throw Error("Role was renamed; bind its current name before starting a managed thread");
+      if (action === "start") {
+        sharedRegistrationLock = managedOwner.acquireRegistration(where, options.role, "codex");
+      } else if (["deliver", "handover", "recover"].includes(action)) {
+        managedOwner.assertNoCompetingRegistration(where, options.role, "codex");
+      }
       file = path.join(where.root, "codex-roles", `${options.role}.json`);
       if (fs.existsSync(file)) recorded = JSON.parse(fs.readFileSync(file, "utf8"));
       if (action === "start" && store.currentRole(where) && store.currentRole(where) !== options.role) throw Error("worktree already belongs to a different role");
@@ -378,6 +470,14 @@ async function run(args) {
         if (!options.record || !options.text) throw Error("deliver needs --record and --text");
         priorReceipt = deliveryReceipt(recorded, options.record);
         if (priorReceipt.state === "unknown") throw Error("delivery outcome unknown; claim retained, no retry started");
+        if (options.expectResult) {
+          if (/[\\/]/.test(options.record)) throw Error("--expect-result needs an attempt ID without path separators");
+          if (store.findRecord(where, options.record)) throw Error("workflow result attempt ID belongs to an existing chat record");
+          if (priorReceipt.state === "delivered" &&
+              !recorded.deliveries[deliveryKey(options.record)].workflowResultSource) {
+            throw Error("attempt was already delivered without a workflow result");
+          }
+        }
       }
       if (action === "handover" && !options.note) throw Error("handover needs --note");
     }
@@ -473,10 +573,15 @@ async function run(args) {
         } else if (action === "deliver") {
           const claims = recorded.deliveries ?? {};
           const key = deliveryKey(options.record);
-          claims[key] = {record: options.record, state: "pending", thread: recorded.thread};
+          const claim = claims[key] = {record: options.record, state: "pending", thread: recorded.thread};
+          const resultSource = {socket: recorded.socket, migrations: recorded.endpointMigrations?.length || 0};
           let prompt = options.text;
-          if (require("./managed-task-result").currentTodo(where, recorded, options.record)) {
-            claims[key].resultSource = {socket: recorded.socket, migrations: recorded.endpointMigrations?.length || 0};
+          if (options.expectResult) {
+            claim.workflowResultSource = {...resultSource, worktree: recorded.worktree};
+            prompt += "\nTo report a workflow result, use this JSON object as your entire final answer, replacing the placeholder with your report: " +
+              JSON.stringify({attemptId: options.record, result: "<report>"});
+          } else if (require("./managed-task-result").currentTodo(where, recorded, options.record)) {
+            claim.resultSource = resultSource;
             prompt += "\nTo return a result without writing the mailbox, use this JSON object as your entire final answer, replacing the placeholder with your report: " +
               JSON.stringify({taskId: options.record, result: "<report>"});
           }
@@ -484,7 +589,7 @@ async function run(args) {
           store.writeJsonAtomic(where, file, recorded);
           const turn = (await client.call("turn/start", {threadId: recorded.thread, ...(!savedPolicy && recorded.approvalsReviewer ? {approvalsReviewer: recorded.approvalsReviewer} : {}), input: [{type: "text", text: (recorded.note ? `Handover note (context only):\n${recorded.note}\n\n` : "") + prompt}]})).turn;
           if (!turn || !turn.id) throw Error("Codex returned no turn identity; claim retained");
-          Object.assign(claims[key], {state: "delivered", turn: turn.id});
+          Object.assign(claim, {state: "delivered", turn: turn.id});
           store.writeJsonAtomic(where, file, recorded);
           Object.assign(result, {state: "delivered", turn: turn.id});
         } else {
@@ -518,6 +623,7 @@ async function run(args) {
     if (client) client.close();
     if (roleLock) require("node:fs").rmSync(roleLock, {force: true});
     if (registrationLock) require("node:fs").rmSync(registrationLock, {force: true});
+    if (sharedRegistrationLock) require("node:fs").rmSync(sharedRegistrationLock, {force: true});
   }
 }
 function deliverRecord(worktree, role, record, prompt) {
