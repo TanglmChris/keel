@@ -357,6 +357,22 @@ function follow(where, role, group, initial, options) {
   process.once("SIGTERM", stop);
 }
 
+function managedReceipt(where, todo) {
+  const codex = require("../codex-host").recordedDelivery(where, todo.assignee, todo.id);
+  const agy = require("../agy-host").recordedDelivery(where, todo.assignee, todo.id);
+  if (agy && codex.state !== "unobserved") {
+    return { delivery: { state: "unknown", reason: "ownership-conflict" } };
+  }
+  if (!agy) {
+    return { host: "codex", delivery: { state: codex.state }, result: codex.result };
+  }
+  const state = agy.state === "delivered" ? "acknowledged"
+    : agy.state === "not-delivered" ? "unobserved" : "unknown";
+  const result = typeof agy.result === "string" && agy.result.trim()
+    ? { text: agy.result, role: agy.role, sessionId: agy.sessionId } : undefined;
+  return { host: "agy", delivery: { state }, result };
+}
+
 function dispatch(where, options) {
   const [command, ...rest] = options.positionals;
   switch (command) {
@@ -494,8 +510,11 @@ function dispatch(where, options) {
       if (!record) throw new ChatError(`No record ${id}.`);
       if (options.collect) {
         if (record.kind !== "todo" || record.id !== id) throw new ChatError("--collect requires an original todo ID");
-        const agyReceipt = require("../agy-host").recordedDelivery(where, record.assignee, record.id);
-        const collector = agyReceipt
+        const receipt = managedReceipt(where, record);
+        if (receipt.delivery.reason === "ownership-conflict") {
+          throw new ChatError(`managed receipt ownership conflict for todo ${id}: inspect the Codex and AGY receipts`);
+        }
+        const collector = receipt.host === "agy"
           ? require("../agy-host").collectTaskResult(where, record).then((collected) => {
             if (!collected) throw Error("no structured AGY task result recorded for this todo");
           })
@@ -511,26 +530,9 @@ function dispatch(where, options) {
         if (record.kind === "todo") {
           const closure = store.todoClosure(where, record);
           result.task = { id: record.id, state: closure ? "closed" : "open", closureRecordId: closure ? closure.id : null };
-          const codexDelivery = require("../codex-host").recordedDelivery(where, record.assignee, record.id);
-          if (codexDelivery.state !== "unobserved") {
-            result.delivery = {state: codexDelivery.state};
-            if (codexDelivery.result) result.result = codexDelivery.result;
-          } else {
-            const agyDelivery = require("../agy-host").recordedDelivery(where, record.assignee, record.id);
-            if (agyDelivery) {
-              const mapped = agyDelivery.state === "delivered"
-                ? "acknowledged"
-                : agyDelivery.state === "not-delivered"
-                  ? "unobserved"
-                  : "unknown";
-              result.delivery = { state: mapped };
-              if (typeof agyDelivery.result === "string" && agyDelivery.result.trim()) {
-                result.result = { text: agyDelivery.result, role: agyDelivery.role, sessionId: agyDelivery.sessionId };
-              }
-            } else {
-              result.delivery = { state: "unobserved" };
-            }
-          }
+          const receipt = managedReceipt(where, record);
+          result.delivery = receipt.delivery;
+          if (receipt.result) result.result = receipt.result;
         }
         out(JSON.stringify(result));
       } else out([`${record.group} ${formatLine(record)}`, `read by: ${readers.join(", ") || "nobody yet"}`, ...(acks ? ackLines(acks) : [])].join("\n"));
