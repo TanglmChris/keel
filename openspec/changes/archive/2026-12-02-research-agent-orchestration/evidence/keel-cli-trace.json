@@ -1,0 +1,279 @@
+{
+  "evidenceClass": "locally exercised Keel public CLI; synthetic caller/reviewer; no native host or model invoked",
+  "keelCommit": "317779b9ef969588ab06bbf66eadc261c0d6551e",
+  "keelVersion": "keel 5.234.0",
+  "input": "public review specimen\n",
+  "inputCommit": "8c656aa4e9b4c38b47e1173da3d7b7daaf6a036d",
+  "sha256": "de6c395c3f8b207b8ab1c1e1e881b27e461ad55f2984d77dec4327f0d484dfb2",
+  "todoId": "20261202T144955633Z-caller-f6b4a7",
+  "before": {
+    "record": {
+      "mentions": [],
+      "id": "20261202T144955633Z-caller-f6b4a7",
+      "group": "reviews",
+      "kind": "todo",
+      "from": "caller",
+      "created": "2026-12-02T22:49:55+08:00",
+      "assignee": "reviewer",
+      "origin": "local",
+      "text": "Read input.txt at 8c656aa4e9b4c38b47e1173da3d7b7daaf6a036d; return SHA-256 for caller verification."
+    },
+    "readers": [],
+    "task": {
+      "id": "20261202T144955633Z-caller-f6b4a7",
+      "state": "open",
+      "closureRecordId": null
+    },
+    "delivery": {
+      "state": "unobserved"
+    }
+  },
+  "reported": {
+    "record": {
+      "mentions": [],
+      "id": "20261202T144955633Z-caller-f6b4a7",
+      "group": "reviews",
+      "kind": "todo",
+      "from": "caller",
+      "created": "2026-12-02T22:49:55+08:00",
+      "assignee": "reviewer",
+      "origin": "local",
+      "text": "Read input.txt at 8c656aa4e9b4c38b47e1173da3d7b7daaf6a036d; return SHA-256 for caller verification."
+    },
+    "readers": [
+      "reviewer"
+    ],
+    "task": {
+      "id": "20261202T144955633Z-caller-f6b4a7",
+      "state": "open",
+      "closureRecordId": null
+    },
+    "delivery": {
+      "state": "unobserved"
+    }
+  },
+  "linkedReply": {
+    "mentions": [
+      "caller"
+    ],
+    "id": "20261202T144955753Z-reviewer-77e10f",
+    "group": "reviews",
+    "kind": "message",
+    "from": "reviewer",
+    "created": "2026-12-02T22:49:55+08:00",
+    "reply_to": "20261202T144955633Z-caller-f6b4a7",
+    "no_wake": "yes",
+    "origin": "local",
+    "text": "[12-02 22:49] {\"taskId\": \"20261202T144955633Z-caller-f6b4a7\", \"result\": \"de6c395c3f8b207b8ab1c1e1e881b27e461ad55f2984d77dec4327f0d484dfb2\"}"
+  },
+  "accepted": {
+    "record": {
+      "mentions": [],
+      "id": "20261202T144955633Z-caller-f6b4a7",
+      "group": "reviews",
+      "kind": "todo",
+      "from": "caller",
+      "created": "2026-12-02T22:49:55+08:00",
+      "assignee": "reviewer",
+      "origin": "local",
+      "text": "Read input.txt at 8c656aa4e9b4c38b47e1173da3d7b7daaf6a036d; return SHA-256 for caller verification."
+    },
+    "readers": [
+      "caller",
+      "reviewer"
+    ],
+    "task": {
+      "id": "20261202T144955633Z-caller-f6b4a7",
+      "state": "closed",
+      "closureRecordId": "20261202T144955920Z-caller-7166b1"
+    },
+    "delivery": {
+      "state": "unobserved"
+    }
+  },
+  "checks": [
+    "reply preserves open task",
+    "caller explicitly closes after checking digest",
+    "offline reread changes no chat bytes",
+    "fixture product worktree stays clean"
+  ],
+  "commands": [
+    {
+      "role": "caller",
+      "argv": [
+        "git",
+        "init",
+        "-q"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "git",
+        "add",
+        "input.txt"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "git",
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "fixture"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "git",
+        "rev-parse",
+        "HEAD"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "group",
+        "create",
+        "reviews",
+        "--member",
+        "reviewer",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "todo",
+        "reviews",
+        "--assignee",
+        "reviewer",
+        "Read input.txt at 8c656aa4e9b4c38b47e1173da3d7b7daaf6a036d; return SHA-256 for caller verification.",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "show",
+        "20261202T144955633Z-caller-f6b4a7",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "reviewer",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "post",
+        "reviews",
+        "{\"taskId\": \"20261202T144955633Z-caller-f6b4a7\", \"result\": \"de6c395c3f8b207b8ab1c1e1e881b27e461ad55f2984d77dec4327f0d484dfb2\"}",
+        "--reply-to",
+        "20261202T144955633Z-caller-f6b4a7",
+        "--no-wake",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "show",
+        "20261202T144955633Z-caller-f6b4a7",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "reviews",
+        "--peek",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "done",
+        "20261202T144955633Z-caller-f6b4a7",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "show",
+        "20261202T144955633Z-caller-f6b4a7",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "chat",
+        "show",
+        "20261202T144955633Z-caller-f6b4a7",
+        "--json"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "git",
+        "status",
+        "--porcelain"
+      ],
+      "exit": 0
+    },
+    {
+      "role": "caller",
+      "argv": [
+        "node",
+        "<KEEL>/bin/keel.js",
+        "--version"
+      ],
+      "exit": 0
+    }
+  ]
+}
