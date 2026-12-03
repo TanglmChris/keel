@@ -1,0 +1,335 @@
+{
+  "date": "2026-12-02",
+  "evidence": "static source inspection; upstream applications not executed",
+  "files": [
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "LICENSE",
+      "sha256": "45720c4b2f859ffb759a9b80b697113d68d6ddc80dee7cec00f7edd4b1926b59",
+      "anchors": [
+        {
+          "marker": "Part I — Additional Conditions",
+          "line": 17,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/LICENSE#L17"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "apps/docs/content/docs/tasks.mdx",
+      "sha256": "2522df9b8b54f0a1a92ad9e292bcf3019974e1541ba2e1d48cfc7b5cbd9f80d0",
+      "anchors": [
+        {
+          "marker": "## Issues and runs",
+          "line": 12,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/tasks.mdx#L12"
+        },
+        {
+          "marker": "## Manual retry",
+          "line": 143,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/tasks.mdx#L143"
+        },
+        {
+          "marker": "## Run completion and issue completion",
+          "line": 160,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/tasks.mdx#L160"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "apps/docs/content/docs/daemon-runtimes.mdx",
+      "sha256": "7c13c2439356853ecccb93e423278180cd7c6eb334d16b4088a4af4111842371",
+      "anchors": [
+        {
+          "marker": "## Execution location and data boundaries",
+          "line": 19,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/daemon-runtimes.mdx#L19"
+        },
+        {
+          "marker": "## Dispatch and online status",
+          "line": 105,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/daemon-runtimes.mdx#L105"
+        },
+        {
+          "marker": "### Run directories",
+          "line": 189,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/daemon-runtimes.mdx#L189"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "apps/docs/content/docs/developers/architecture.mdx",
+      "sha256": "67d6373a0396a9f0f99d4c9437cdf65bb5da3855d28e787fb29138f0da63d810",
+      "anchors": [
+        {
+          "marker": "Multica consists of",
+          "line": 6,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/apps/docs/content/docs/developers/architecture.mdx#L6"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "server/internal/service/task.go",
+      "sha256": "bde94acd946ec25d488f52f4780b5198d8d59a2a5f88d4139b87cbb278efc4b8",
+      "anchors": [
+        {
+          "marker": "func (s *TaskService) CompleteTaskWithTransition",
+          "line": 4960,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/service/task.go#L4960"
+        },
+        {
+          "marker": "var retryableReasons",
+          "line": 5860,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/service/task.go#L5860"
+        },
+        {
+          "marker": "func (s *TaskService) MaybeRetryFailedTask",
+          "line": 6051,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/service/task.go#L6051"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "server/internal/daemon/daemon.go",
+      "sha256": "4706e753fab6b7437d7d70681e559d587e2ad2af52815389d534403ee5826934",
+      "anchors": [
+        {
+          "marker": "func shouldInterruptAgent",
+          "line": 6018,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/daemon/daemon.go#L6018"
+        },
+        {
+          "marker": "func (d *Daemon) watchTaskCancellation",
+          "line": 6029,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/daemon/daemon.go#L6029"
+        },
+        {
+          "marker": "func taskCancelAcknowledgement",
+          "line": 6385,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/daemon/daemon.go#L6385"
+        },
+        {
+          "marker": "if result.Status == \"cleanup_unconfirmed\"",
+          "line": 9759,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/daemon/daemon.go#L9759"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "server/pkg/db/queries/agent.sql",
+      "sha256": "48567db2a0ce91beed6ee12d31365731f3d4859063a5d39d0b26f7d9ec4f2736",
+      "anchors": [
+        {
+          "marker": "-- name: CreateRetryTask :one",
+          "line": 590,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/pkg/db/queries/agent.sql#L590"
+        },
+        {
+          "marker": "-- name: CompleteAgentTask :one",
+          "line": 1151,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/pkg/db/queries/agent.sql#L1151"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "server/pkg/db/queries/task_cleanup.sql",
+      "sha256": "fb496768b7522a2f1283b3071117f8cdc2efcadc3174e66f92145324c3afb6a6",
+      "anchors": [
+        {
+          "marker": "-- name: TaskBlockedByProcessCleanup",
+          "line": 1,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/pkg/db/queries/task_cleanup.sql#L1"
+        },
+        {
+          "marker": "-- name: MarkMuseAppRecoveryCleanupUnconfirmed",
+          "line": 69,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/pkg/db/queries/task_cleanup.sql#L69"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "server/pkg/agent/museapp_protocol.md",
+      "sha256": "7437ea8f7e878667e29bfdf561fd0a6f8a99a63b501c836de83b6587df0abd4b",
+      "anchors": [
+        {
+          "marker": "## Cancellation and interrupted execution",
+          "line": 15,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/pkg/agent/museapp_protocol.md#L15"
+        }
+      ]
+    },
+    {
+      "project": "multica",
+      "commit": "30d2aff58d4cbc8c2b89049c153977ef1a6ae57a",
+      "path": "server/internal/daemon/processtree/controller_unix.go",
+      "sha256": "840614c1e00dcd256046c17efd8a681cf2c9b129a97609535ba18fd30951ccb8",
+      "anchors": [
+        {
+          "marker": "func (c *controller) finish",
+          "line": 55,
+          "url": "https://github.com/multica-ai/multica/blob/30d2aff58d4cbc8c2b89049c153977ef1a6ae57a/server/internal/daemon/processtree/controller_unix.go#L55"
+        }
+      ]
+    },
+    {
+      "project": "symphony",
+      "commit": "be10a1b79df723d6d7612b5651c8522704dafb2e",
+      "path": "LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "anchors": [
+        {
+          "marker": "Apache License",
+          "line": 1,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/LICENSE#L1"
+        }
+      ]
+    },
+    {
+      "project": "symphony",
+      "commit": "be10a1b79df723d6d7612b5651c8522704dafb2e",
+      "path": "SPEC.md",
+      "sha256": "c6638056502ecd2e60eb04e1f1a627a4964506fcdf4d39873e78aa5834de85d5",
+      "anchors": [
+        {
+          "marker": "### 7.4 Idempotency and Recovery Rules",
+          "line": 725,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/SPEC.md#L725"
+        },
+        {
+          "marker": "### 8.4 Retry and Backoff",
+          "line": 790,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/SPEC.md#L790"
+        },
+        {
+          "marker": "### 8.5 Active Run Reconciliation",
+          "line": 819,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/SPEC.md#L819"
+        },
+        {
+          "marker": "### 11.5 Tracker Writes and Agent Tools",
+          "line": 1310,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/SPEC.md#L1310"
+        },
+        {
+          "marker": "### 13.3 Runtime Snapshot",
+          "line": 1390,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/SPEC.md#L1390"
+        },
+        {
+          "marker": "### 14.3 Partial State Recovery",
+          "line": 1690,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/SPEC.md#L1690"
+        }
+      ]
+    },
+    {
+      "project": "symphony",
+      "commit": "be10a1b79df723d6d7612b5651c8522704dafb2e",
+      "path": "elixir/lib/symphony_elixir/orchestrator.ex",
+      "sha256": "ffa6fd2ca66f775b93ca561adb60a61a416f8fb604ff247128d3638169fdab22",
+      "anchors": [
+        {
+          "marker": "defp terminate_running_issue",
+          "line": 554,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/elixir/lib/symphony_elixir/orchestrator.ex#L554"
+        },
+        {
+          "marker": "defp stop_running_task",
+          "line": 735,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/elixir/lib/symphony_elixir/orchestrator.ex#L735"
+        },
+        {
+          "marker": "defp schedule_issue_retry",
+          "line": 1034,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/elixir/lib/symphony_elixir/orchestrator.ex#L1034"
+        }
+      ]
+    },
+    {
+      "project": "symphony",
+      "commit": "be10a1b79df723d6d7612b5651c8522704dafb2e",
+      "path": "elixir/lib/symphony_elixir/codex/app_server.ex",
+      "sha256": "40b87a197e96755a5343ffb7f211fb3c68e90b4dcdb7658f62d971f07f7e4e6e",
+      "anchors": [
+        {
+          "marker": "defp stop_port",
+          "line": 966,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/elixir/lib/symphony_elixir/codex/app_server.ex#L966"
+        }
+      ]
+    },
+    {
+      "project": "symphony",
+      "commit": "be10a1b79df723d6d7612b5651c8522704dafb2e",
+      "path": "elixir/WORKFLOW.md",
+      "sha256": "7c465f8a44c6698db804dc7c6665cc1c2b7cadc1efed7d26c48629fcf530869d",
+      "anchors": [
+        {
+          "marker": "approval_policy:",
+          "line": 35,
+          "url": "https://github.com/openai/symphony/blob/be10a1b79df723d6d7612b5651c8522704dafb2e/elixir/WORKFLOW.md#L35"
+        }
+      ]
+    },
+    {
+      "project": "keel",
+      "commit": "317779b9ef969588ab06bbf66eadc261c0d6551e",
+      "path": "openspec/specs/keel-portable-task-execution/spec.md",
+      "sha256": "48cebdf49855920c144a4bafe20136fb8a9e8c0409ebdeed30cf9db7ccc54207",
+      "anchors": [
+        {
+          "marker": "### Requirement: Query a chat-backed task",
+          "line": 8,
+          "url": "https://github.com/TanglmChris/keel/blob/317779b9ef969588ab06bbf66eadc261c0d6551e/openspec/specs/keel-portable-task-execution/spec.md#L8"
+        },
+        {
+          "marker": "### Requirement: Collect an explicitly reported result",
+          "line": 71,
+          "url": "https://github.com/TanglmChris/keel/blob/317779b9ef969588ab06bbf66eadc261c0d6551e/openspec/specs/keel-portable-task-execution/spec.md#L71"
+        }
+      ]
+    },
+    {
+      "project": "keel",
+      "commit": "317779b9ef969588ab06bbf66eadc261c0d6551e",
+      "path": "src/core/codex-host.js",
+      "sha256": "527405f9f95f382f9c0a73ab91c121720065763914ba990b2f978a5b1112d08a",
+      "anchors": [
+        {
+          "marker": "async function collectTaskResult",
+          "line": 187,
+          "url": "https://github.com/TanglmChris/keel/blob/317779b9ef969588ab06bbf66eadc261c0d6551e/src/core/codex-host.js#L187"
+        }
+      ]
+    },
+    {
+      "project": "keel",
+      "commit": "317779b9ef969588ab06bbf66eadc261c0d6551e",
+      "path": "src/core/agy-host.js",
+      "sha256": "a50102735d7c7d7c8001f4d5ef0035d05b6ba6b19d4b1897d89a77fd85f471aa",
+      "anchors": [
+        {
+          "marker": "function collectTaskResult",
+          "line": 335,
+          "url": "https://github.com/TanglmChris/keel/blob/317779b9ef969588ab06bbf66eadc261c0d6551e/src/core/agy-host.js#L335"
+        }
+      ]
+    }
+  ]
+}

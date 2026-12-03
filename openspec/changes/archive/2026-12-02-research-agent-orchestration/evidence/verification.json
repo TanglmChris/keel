@@ -1,0 +1,11 @@
+{
+  "sourceFiles": 18,
+  "anchors": 37,
+  "keelCliCommands": 15,
+  "sourceHashesAndAnchors": "pass",
+  "cliTrace": "pass",
+  "scope": "only selected change records/evidence",
+  "upstreamExecution": "not performed",
+  "productTests": "not applicable: no product changes",
+  "strictOpenSpec": "keel openspec validate research-agent-orchestration --strict: exit 0"
+}
