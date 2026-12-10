@@ -325,7 +325,7 @@ test('tick renders managed host failures without starting a replacement', async 
 });
 
 // A native protocol boundary fixture; the public CLI and store run unchanged.
-async function reviewerHost({onTurnStart,onFinalItems}={}) {
+async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-reviewer-fixture'}={}) {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'keel-reviewer-'));
  require('node:child_process').spawnSync('git',['init','-q',dir]);
  const sock=path.join(dir,'host.sock'),requests=[],threads=new Map(),peers=[],turnReviewers=[];
@@ -338,9 +338,10 @@ async function reviewerHost({onTurnStart,onFinalItems}={}) {
   s.on('data',chunk=>{buf=Buffer.concat([buf,chunk]);while(buf.length>=6){let n=buf[1]&127,off=2;if(n===126){if(buf.length<8)return;n=buf.readUInt16BE(2);off=4;}else if(n===127){if(buf.length<14)return;n=Number(buf.readBigUInt64BE(2));off=10;}if(buf.length<off+4+n)return;const mask=buf.subarray(off,off+4),data=Buffer.from(buf.subarray(off+4,off+4+n));buf=buf.subarray(off+4+n);for(let i=0;i<data.length;i++)data[i]^=mask[i%4];const x=JSON.parse(data);requests.push(x);if(!x.id)continue;
    let result={},error;const p=x.params||{};let t=threads.get(p.threadId);
    const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,status:{type:t.status||(t.loaded?'idle':'notLoaded')}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
-   if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:'native-reviewer-fixture'};}
+   if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:userAgent()};}
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
    else if(x.method==='thread/turns/list')result={data:t.turns || [],nextCursor:null};
+   else if(x.method==='thread/backgroundTerminals/list')result={data:[],nextCursor:null};
    else if(x.method==='thread/items/list')result={data:t.items || [],nextCursor:null};
    else if(x.method==='thread/name/set'){}
    else if(x.method==='thread/settings/update'){if(rejectPersistence)error={message:'native reviewer persistence rejected'};else t.savedReviewer=t.reviewer=p.approvalsReviewer;}
@@ -939,4 +940,108 @@ test('recover refuses unsafe native and role boundaries without changing records
   const noRole=await run(['--repo',h.dir,'--json'],'recover');assert.notEqual(noRole.code,0);assert.equal(h.requests.length,count);
   assert.deepEqual(fs.readFileSync(file),before);assert.equal(h.requests.filter(x=>x.method==='thread/start').length,1);assert.equal(h.requests.filter(x=>x.method==='turn/start').length,0);
  }finally{await h.close();}
+});
+
+test('workflow E1 binds original attempts and opens the exact turn without input', {timeout: 20000}, async t => {
+  let hostVersion = '0.173.0';
+  let loseReply = false;
+  const host = await reviewerHost({
+    userAgent: () => `keel/${hostVersion} (Ubuntu 22.4.0; x86_64) unknown (keel; 1)`,
+    onTurnStart: send => loseReply ? send({turn: {}}) : send(),
+  });
+  t.after(() => host.close());
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const cmd = (action, ...flags) => run([...args, ...flags], action);
+  const data = async (action, ...flags) => {
+    const response = await cmd(action, ...flags);
+    assert.equal(response.code, 0, response.err);
+    return JSON.parse(response.out);
+  };
+  const refuse = async (pattern, action, ...flags) => {
+    const response = await cmd(action, ...flags);
+    assert.equal(response.code, 1, response.out);
+    assert.match(response.err, pattern);
+  };
+
+  const store = require('../src/core/chat/store');
+  const where = store.requireLocation(host.dir);
+  store.setRole(where, 'reviewer-worker');
+  const id = 'same-host-original';
+  const native = {id, cwd: host.dir, loaded: true, reviewer: 'user', savedReviewer: 'user'};
+  host.threads.set(id, native);
+  const plan = await data('inspect-registration', '--thread', id, '--socket', host.sock, '--authority', 'fixture-approval');
+  const planFile = path.join(host.dir, 'plan.json');
+  fs.writeFileSync(planFile, JSON.stringify(plan));
+  assert.equal((await run(['--plan', planFile, '--json'], 'register')).code, 0);
+
+  const contract = 'keel-codex-workflow/v1';
+  const request = 'a'.repeat(64);
+  const cap = await data('capabilities');
+  assert.equal(cap.state, 'supported');
+  assert.equal(cap.contract, contract);
+  assert.equal(cap.hostVersion, hostVersion);
+  assert.equal(cap.registration, plan.id);
+  assert.deepEqual(cap.stopObservation, {state: 'unknown', reason: 'deployment-proof-required'});
+
+  const delivery = (record, {wire = contract, digest = request, text = 'synthetic document', registration = plan.id} = {}) =>
+    ['--record', record, '--text', text, '--expect-result', '--workflow-contract', wire,
+      '--registration', registration, '--request-digest', digest];
+  const countTurns = () => host.requests.filter(x => x.method === 'turn/start').length;
+  await refuse(/unsupported workflow contract/, 'deliver', ...delivery('wrong-wire', {wire: 'keel-codex-workflow/v2'}));
+  await refuse(/registration mismatch/, 'deliver', ...delivery('wrong-plan', {registration: 'c'.repeat(64)}));
+  await refuse(/endpoint mismatch/, 'deliver', ...delivery('wrong-socket'), '--socket', path.join(host.dir, 'wrong.sock'));
+  await refuse(/thread mismatch/, 'deliver', ...delivery('wrong-thread'), '--thread', 'other-thread');
+  hostVersion = '0.172.0';
+  assert.equal((await data('capabilities')).state, 'unsupported');
+  await refuse(/unsupported Codex host/, 'deliver', ...delivery('wrong-host'));
+  assert.equal(countTurns(), 0);
+  assert.equal((await data('status', '--record', 'wrong-host')).state, 'unrecorded');
+  hostVersion = '0.173.0';
+
+  const record = 'original';
+  const first = await data('deliver', ...delivery(record));
+  assert.equal(first.state, 'delivered');
+  assert.ok(first.turn);
+  const receipt = await data('status', '--record', record, '--observe');
+  assert.equal(receipt.thread, id);
+  assert.equal(receipt.turn, first.turn);
+  assert.equal(receipt.workflow.requestDigest, request);
+  assert.deepEqual(receipt.stopObservation, cap.stopObservation);
+  const beforeDuplicate = host.requests.length;
+  assert.equal((await data('deliver', ...delivery(record))).turn, first.turn);
+  assert.equal(host.requests.length, beforeDuplicate);
+  await refuse(/workflow request conflict/, 'deliver', ...delivery(record, {digest: 'b'.repeat(64)}));
+  await refuse(/workflow request conflict/, 'deliver', ...delivery(record, {text: 'changed exact prompt'}));
+
+  const exact = {id: first.turn, status: 'completed', items: [{type: 'agentMessage', text: 'Only this turn'}]};
+  native.turns = [{id: 'unrelated', status: 'completed', items: [{text: 'Unrelated'}]}, exact];
+  native.items = [{turnId: first.turn, item: {type: 'agentMessage', phase: 'final_answer',
+    text: JSON.stringify({attemptId: record, result: 'original report'})}}];
+  const readStart = host.requests.length;
+  const view = await data('view', '--record', record);
+  assert.deepEqual(view.viewObservation, {state: 'available', turn: exact});
+  assert.deepEqual((await data('result', '--record', record)).resultObservation, {state: 'available', text: 'original report'});
+  assert.ok(host.requests.slice(readStart).every(x =>
+    ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(x.method)));
+  await refuse(/view.*read-only/, 'view', '--record', record, '--text', 'new input after freeze');
+  assert.equal(countTurns(), 1);
+
+  assert.equal((await data('deliver', '--record', 'legacy', '--text', 'ordinary', '--expect-result')).state, 'delivered');
+  await refuse(/workflow.*boundary/, 'deliver', ...delivery('legacy'));
+  loseReply = true;
+  await refuse(/no turn identity/, 'deliver', ...delivery('pending'));
+  await refuse(/outcome unknown/, 'deliver', ...delivery('pending'));
+  assert.equal((await data('status', '--record', 'pending')).state, 'unknown');
+  assert.equal(countTurns(), 3);
+
+  hostVersion = '0.173.1';
+  assert.deepEqual((await data('result', '--record', record)).resultObservation,
+    {state: 'unknown', reason: 'unsupported-host-version'});
+  assert.equal((await data('view', '--record', record)).viewObservation.reason, 'unsupported-host-version');
+  assert.equal((await data('status', '--record', record, '--observe')).observation.state, 'unknown');
+  fs.unlinkSync(host.sock);
+  assert.equal((await data('capabilities')).state, 'unknown');
+  assert.equal((await data('view', '--record', record)).viewObservation.state, 'unknown');
+  assert.equal((await data('status', '--record', record, '--observe')).turn, first.turn);
+  assert.equal((await data('deliver', ...delivery(record))).state, 'already-delivered');
 });

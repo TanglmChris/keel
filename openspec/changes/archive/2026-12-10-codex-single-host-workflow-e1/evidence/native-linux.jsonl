@@ -1,0 +1,9 @@
+{"check": "native-identity", "user_agent": "keel/0.173.0 (Ubuntu 22.4.0; x86_64) unknown (keel; 1)"}
+{"check": "capability", "frontend": "deployment-controlled", "native": "0.173.0", "registration": "aec0949a24f5c398b37e4be78c3e918a88edae22e63d5cb66e7e2000d1821852", "stop": "deployment-proof-required", "wire": "keel-codex-workflow/v1"}
+{"check": "acceptance", "conflict": "refused", "first": "delivered", "original_turn": "01a2607f-14d8-73a1-a763-fa61922504f7", "repeat": "already-delivered"}
+{"anchor_pid": 987630, "check": "old-child", "child_exited": false, "child_pid": 987634, "native_turn": "completed", "parent_exited": true, "parent_pid": 987631, "result": "available", "stop": "unknown", "terminals": "present", "thread": "01a2607f-0ee3-7833-9896-c7de2d4e5b1a", "turn": "01a2607f-14d8-73a1-a763-fa61922504f7"}
+{"check": "frozen-front-door", "exact_read": true, "model_requests": 2, "native_turns": 1, "refused": 423}
+{"artifact_sha256": "17c78e34ca81c6cf3e82ad2f217fbf8160435c5c3171c20e8f30d7cf023d57c1", "check": "deployment-stop", "evidence_source": "pidfd-and-filesystem", "observed_exits": [987631, 987634, 987630], "writer_domain": "three-known-fixture-processes"}
+{"baseline": "5.234.1", "check": "mixed-keel", "native_turns_added": 0, "outcome": "refused"}
+{"check": "unreachable", "native": "unknown", "receipt": "delivered", "replay": "same-receipt"}
+{"actual": "0.174.0", "check": "mixed-native", "native_turns_added": 0, "outcome": "refused"}
