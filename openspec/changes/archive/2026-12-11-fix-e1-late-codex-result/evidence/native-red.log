@@ -1,0 +1,13 @@
+{"check": "native-identity", "user_agent": "keel/0.173.0 (Ubuntu 22.4.0; x86_64) unknown (keel; 1)"}
+{"check": "capability", "frontend": "deployment-controlled", "native": "0.173.0", "registration": "7c95d67a3cb6c8993dcc5536ea5bf7605241820a7df6c85a35bcd0dbd7df5157", "stop": "deployment-proof-required", "wire": "keel-codex-workflow/v1"}
+{"check": "acceptance", "conflict": "refused", "first": "delivered", "original_turn": "01a260ac-bcc3-7f90-9045-5be1b2a6d2f1", "repeat": "already-delivered"}
+{"anchor_pid": 1140465, "check": "old-child", "child_exited": false, "child_pid": 1140476, "native_turn": "completed", "parent_exited": true, "parent_pid": 1140474, "result": "available", "stop": "unknown", "terminals": "present", "thread": "01a260ac-b90d-7193-97f7-0a93b70f40a1", "turn": "01a260ac-bcc3-7f90-9045-5be1b2a6d2f1"}
+{"check": "frozen-front-door", "exact_read": true, "model_requests": 2, "native_turns": 1, "refused": 423}
+{"artifact_sha256": "17c78e34ca81c6cf3e82ad2f217fbf8160435c5c3171c20e8f30d7cf023d57c1", "check": "deployment-stop", "evidence_source": "pidfd-and-filesystem", "observed_exits": [1140474, 1140476, 1140465], "writer_domain": "three-known-fixture-processes"}
+{"after": {"reason": "no-valid-final-result", "state": "unavailable"}, "before": {"state": "available", "text": "neutral fixture report"}, "check": "late-tool-result", "kinds": [["commandExecution", null], ["agentMessage", "final_answer"], ["userMessage", null]], "provider_requests": 2, "record": "neutral-document.a1", "thread": "01a260ac-b90d-7193-97f7-0a93b70f40a1", "turn": "01a260ac-bcc3-7f90-9045-5be1b2a6d2f1", "writer_exits": [1140474, 1140476, 1140465]}
+Traceback (most recent call last):
+  File "/tmp/keel-e1-p1-7960da28/scripts/test_codex_workflow_e1_native.py", line 459, in <module>
+    run_fixture(selected, Path(incompatible).resolve(strict=True) if incompatible else None)
+  File "/tmp/keel-e1-p1-7960da28/scripts/test_codex_workflow_e1_native.py", line 407, in run_fixture
+    assert after["resultObservation"] == answer["resultObservation"], "late E1 term hid the original answer"
+AssertionError: late E1 term hid the original answer

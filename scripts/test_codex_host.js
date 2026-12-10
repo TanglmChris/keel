@@ -359,7 +359,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
     if (!s.destroyed) s.write(Buffer.concat([h,body]));
    };
    if (x.method === 'turn/start' && onTurnStart) onTurnStart(send);
-   else if (x.method === 'thread/items/list' && onFinalItems) onFinalItems(send);
+   else if (x.method === 'thread/items/list' && onFinalItems) onFinalItems(send, p);
    else send();
   }});
  });
@@ -945,9 +945,11 @@ test('recover refuses unsafe native and role boundaries without changing records
 test('workflow E1 binds original attempts and opens the exact turn without input', {timeout: 20000}, async t => {
   let hostVersion = '0.173.0';
   let loseReply = false;
+  let itemPages;
   const host = await reviewerHost({
     userAgent: () => `keel/${hostVersion} (Ubuntu 22.4.0; x86_64) unknown (keel; 1)`,
     onTurnStart: send => loseReply ? send({turn: {}}) : send(),
+    onFinalItems: (send, params) => itemPages ? send(itemPages(params)) : send(),
   });
   t.after(() => host.close());
   const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
@@ -1026,7 +1028,54 @@ test('workflow E1 binds original attempts and opens the exact turn without input
   await refuse(/view.*read-only/, 'view', '--record', record, '--text', 'new input after freeze');
   assert.equal(countTurns(), 1);
 
-  assert.equal((await data('deliver', '--record', 'legacy', '--text', 'ordinary', '--expect-result')).state, 'delivered');
+  const answer = native.items[0];
+  const late = {turnId: first.turn, item: {type: 'commandExecution'}};
+  const user = {turnId: first.turn, item: {type: 'userMessage'}};
+  const cursors = [];
+  itemPages = ({turnId, cursor}) => {
+    assert.equal(turnId, first.turn);
+    cursors.push(cursor);
+    return cursor === 'tail' ? {data: [answer, user], nextCursor: null} : {data: [late], nextCursor: 'tail'};
+  };
+  const lateResult = await data('result', '--record', record);
+  assert.deepEqual(lateResult.resultObservation, {state: 'available', text: 'original report'}, 'late E1 term hid the original answer');
+  assert.deepEqual([lateResult.thread, lateResult.turn, lateResult.record], [id, first.turn, record]);
+  assert.deepEqual(lateResult.stopObservation, cap.stopObservation);
+  assert.deepEqual(cursors, [undefined, 'tail']);
+  const badEnvelope = {turnId: first.turn, item: {...answer.item,
+    text: JSON.stringify({attemptId: 'different-record', result: 'wrong answer'})}};
+  for (const pages of [
+    {data: [late, {turnId: 'other-turn', item: answer.item}], nextCursor: null},
+    {data: [late, badEnvelope], nextCursor: null},
+    {data: [late, user], nextCursor: null},
+    {data: [{turnId: first.turn, item: {...answer.item, phase: 'commentary'}}], nextCursor: null},
+    {data: [{turnId: first.turn, item: {...answer.item, text: JSON.stringify({attemptId: record, result: ' '})}}], nextCursor: null},
+  ]) {
+    itemPages = () => pages;
+    const unavailable = await data('result', '--record', record);
+    assert.deepEqual(unavailable.resultObservation, {state: 'unavailable', reason: 'no-valid-final-result'});
+    assert.equal(unavailable.turn, first.turn);
+  }
+  itemPages = ({cursor}) => cursor ? {data: [badEnvelope], nextCursor: null} : {data: [answer], nextCursor: 'other-final'};
+  assert.deepEqual((await data('result', '--record', record)).resultObservation,
+    {state: 'unavailable', reason: 'no-valid-final-result'});
+  itemPages = ({cursor}) => ({data: cursor ? [] : [answer], nextCursor: 'repeated'});
+  assert.deepEqual((await data('result', '--record', record)).resultObservation,
+    {state: 'unknown', reason: 'observation-unavailable'});
+  assert.equal(countTurns(), 1);
+  itemPages = undefined;
+
+  const legacy = await data('deliver', '--record', 'legacy', '--text', 'ordinary', '--expect-result');
+  assert.equal(legacy.state, 'delivered');
+  native.turns.push({id: legacy.turn, status: 'completed'});
+  itemPages = ({turnId, limit}) => {
+    assert.equal(turnId, legacy.turn);
+    assert.equal(limit, 1);
+    return {data: [{turnId, item: {type: 'commandExecution'}}], nextCursor: 'older-answer'};
+  };
+  assert.deepEqual((await data('result', '--record', 'legacy')).resultObservation,
+    {state: 'unavailable', reason: 'no-valid-final-result'});
+  itemPages = undefined;
   await refuse(/workflow.*boundary/, 'deliver', ...delivery('legacy'));
   loseReply = true;
   await refuse(/no turn identity/, 'deliver', ...delivery('pending'));

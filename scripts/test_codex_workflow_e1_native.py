@@ -115,22 +115,35 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def handle_model(self):
         self.server.model_calls += 1
         count = self.server.model_calls
-        assert count in (1, 2)
         response = {"id": f"e1-response-{count}", "usage": {
             "input_tokens": 0, "input_tokens_details": None,
             "output_tokens": 0, "output_tokens_details": None, "total_tokens": 0,
         }}
+
+        def answer(attempt, phase="final_answer", suffix=""):
+            message = json.dumps({"attemptId": attempt, "result": "neutral fixture report"})
+            return {"type": "message", "role": "assistant", "id": f"e1-answer-{count}{suffix}", "phase": phase,
+                    "content": [{"type": "output_text", "text": message}]}
+
         if count == 1:
             command = shlex.join([sys.executable, str(self.server.writer), "anchor"])
-            item = {"type": "function_call", "name": "exec_command", "call_id": "e1-writer",
-                    "arguments": json.dumps({"cmd": command, "yield_time_ms": 1000})}
+            items = [{"type": "function_call", "name": "exec_command", "call_id": "e1-writer",
+                      "arguments": json.dumps({"cmd": command, "yield_time_ms": 1000})}]
+        elif count == 2:
+            items = [answer(ATTEMPT)]
         else:
-            message = json.dumps({"attemptId": ATTEMPT, "result": "neutral fixture report"})
-            item = {"type": "message", "role": "assistant", "id": "e1-answer", "phase": "final_answer",
-                    "content": [{"type": "output_text", "text": message}]}
+            case = self.server.negative_case
+            if case == "wrong-attempt":
+                items = [answer(ATTEMPT)]
+            elif case == "no-answer":
+                items = [answer(case, "commentary")]
+            else:
+                assert case == "ambiguous"
+                items = [answer(case), answer(case, suffix="-other")]
+
         events = [
             {"type": "response.created", "response": response},
-            {"type": "response.output_item.done", "item": item},
+            *({"type": "response.output_item.done", "item": item} for item in items),
             {"type": "response.completed", "response": response},
         ]
         body = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
@@ -369,6 +382,50 @@ trust_level = "trusted"
         emit("deployment-stop", observed_exits=[parent_pid, child_pid, anchor_pid], writer_domain="three-known-fixture-processes",
              artifact_sha256=sha256(expected).hexdigest(), evidence_source="pidfd-and-filesystem")
         assert cli("status", "--record", ATTEMPT, "--observe")["stopObservation"]["state"] == "unknown"
+
+        def turn_items(original_turn):
+            reply = rpc("thread/items/list", threadId=thread, turnId=original_turn, sortDirection="desc", limit=50)
+            assert reply.get("nextCursor") is None
+            rows = reply["data"]
+            assert all(row["turnId"] == original_turn for row in rows)
+            return [row["item"] for row in rows]
+
+        def after_late_item():
+            items = turn_items(turn)
+            if items and items[0]["type"] == "commandExecution":
+                return items
+            return None
+
+        items = until(after_late_item)
+        kinds = [(item["type"], item.get("phase")) for item in items]
+        assert kinds.count(("agentMessage", "final_answer")) == 1
+        after = cli("result", "--record", ATTEMPT)
+        emit("late-tool-result", thread=thread, turn=turn, record=ATTEMPT, kinds=kinds,
+             before=answer["resultObservation"], after=after["resultObservation"],
+             writer_exits=[parent_pid, child_pid, anchor_pid], provider_requests=control.model_calls)
+        assert (after["thread"], after["turn"], after["record"]) == (thread, turn, ATTEMPT)
+        assert after["resultObservation"] == answer["resultObservation"], "late E1 term hid the original answer"
+        assert after["stopObservation"]["state"] == "unknown"
+        assert control.model_calls == 2
+
+        # The closed test front door stays frozen. These separate negative turns
+        # are submitted only by the fixture operator on its private test host.
+        negative = {"wrong-attempt": 1, "no-answer": 0, "ambiguous": 2}
+        for case, expected_answers in negative.items():
+            control.negative_case = case
+            refused = deliver(case)
+            assert refused["state"] == "delivered" and refused["thread"] == thread
+            until(lambda: cli("status", "--record", case, "--observe")["observation"]["state"] == "completed")
+            items = turn_items(refused["turn"])
+            finals = [item for item in items if item["type"] == "agentMessage" and item.get("phase") == "final_answer"]
+            result = cli("result", "--record", case)
+            assert len(finals) == expected_answers, (case, items)
+            if case == "wrong-attempt":
+                assert json.loads(finals[0]["text"])["attemptId"] == ATTEMPT
+            assert (result["thread"], result["turn"], result["record"]) == (thread, refused["turn"], case)
+            assert result["resultObservation"] == {"state": "unavailable", "reason": "no-valid-final-result"}
+            emit("invalid-final-result", case=case, turn=refused["turn"], final_answer_count=len(finals),
+                 result=result["resultObservation"])
         legacy = root / "baseline"
         legacy.mkdir()
         archive = subprocess.check_output(["git", "archive", "v5.234.1"], cwd=REPO)
@@ -393,7 +450,7 @@ trust_level = "trusted"
             assert cli("status", "--record", "mixed-native")["state"] == "unrecorded"
             stop_host(mixed)
             emit("mixed-native", actual=cap["hostVersion"], outcome="refused", native_turns_added=0)
-        assert control.model_calls == 2
+        assert control.model_calls == 5
 
 
 if __name__ == "__main__":

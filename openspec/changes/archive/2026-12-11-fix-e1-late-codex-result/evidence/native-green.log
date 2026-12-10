@@ -1,0 +1,13 @@
+{"check": "native-identity", "user_agent": "keel/0.173.0 (Ubuntu 22.4.0; x86_64) unknown (keel; 1)"}
+{"check": "capability", "frontend": "deployment-controlled", "native": "0.173.0", "registration": "da641e3b6e91a01d119bd91d5b89147babe680cfa697ef37b771a50e23db05f1", "stop": "deployment-proof-required", "wire": "keel-codex-workflow/v1"}
+{"check": "acceptance", "conflict": "refused", "first": "delivered", "original_turn": "01a260ad-c40b-7580-bce9-650c88e3be4a", "repeat": "already-delivered"}
+{"anchor_pid": 1145943, "check": "old-child", "child_exited": false, "child_pid": 1145971, "native_turn": "completed", "parent_exited": true, "parent_pid": 1145950, "result": "available", "stop": "unknown", "terminals": "present", "thread": "01a260ad-be5e-7df2-a50d-7997599f445e", "turn": "01a260ad-c40b-7580-bce9-650c88e3be4a"}
+{"check": "frozen-front-door", "exact_read": true, "model_requests": 2, "native_turns": 1, "refused": 423}
+{"artifact_sha256": "17c78e34ca81c6cf3e82ad2f217fbf8160435c5c3171c20e8f30d7cf023d57c1", "check": "deployment-stop", "evidence_source": "pidfd-and-filesystem", "observed_exits": [1145950, 1145971, 1145943], "writer_domain": "three-known-fixture-processes"}
+{"after": {"state": "available", "text": "neutral fixture report"}, "before": {"state": "available", "text": "neutral fixture report"}, "check": "late-tool-result", "kinds": [["commandExecution", null], ["agentMessage", "final_answer"], ["userMessage", null]], "provider_requests": 2, "record": "neutral-document.a1", "thread": "01a260ad-be5e-7df2-a50d-7997599f445e", "turn": "01a260ad-c40b-7580-bce9-650c88e3be4a", "writer_exits": [1145950, 1145971, 1145943]}
+{"case": "wrong-attempt", "check": "invalid-final-result", "final_answer_count": 1, "result": {"reason": "no-valid-final-result", "state": "unavailable"}, "turn": "01a260ad-d0cc-71e1-be52-9337c0e0104a"}
+{"case": "no-answer", "check": "invalid-final-result", "final_answer_count": 0, "result": {"reason": "no-valid-final-result", "state": "unavailable"}, "turn": "01a260ad-d3bd-7742-90ec-d20d6220810f"}
+{"case": "ambiguous", "check": "invalid-final-result", "final_answer_count": 2, "result": {"reason": "no-valid-final-result", "state": "unavailable"}, "turn": "01a260ad-d6d2-7fa2-87e1-5fd5d00a0719"}
+{"baseline": "5.234.1", "check": "mixed-keel", "native_turns_added": 0, "outcome": "refused"}
+{"check": "unreachable", "native": "unknown", "receipt": "delivered", "replay": "same-receipt"}
+{"actual": "0.175.0", "check": "mixed-native", "native_turns_added": 0, "outcome": "refused"}

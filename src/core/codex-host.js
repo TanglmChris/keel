@@ -319,7 +319,7 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
   const fs = require("node:fs");
   const store = require("./chat/store");
   const {assertNoCompetingRegistration} = require("./managed-role-owner");
-  const {migrationPending, readFinalResult, InvalidFinalResult} = require("./managed-task-result");
+  const {migrationPending, readFinalResult, readE1FinalResult, InvalidFinalResult} = require("./managed-task-result");
   const file = path.join(where.root, "codex-roles", roleName + ".json");
   let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
   const field = view ? "viewObservation" : "resultObservation";
@@ -379,7 +379,9 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
     if (turn?.status === "inProgress") return report("pending", "turn-in-progress");
     if (turn?.status === "failed" || turn?.status === "interrupted") return report("unavailable", "turn-failed");
     if (turn?.status !== "completed") return report("unknown", "observation-unavailable");
-    const {text} = await readFinalResult(client, receipt, "attemptId");
+    const {text} = receipt.workflow?.contract === WORKFLOW_CONTRACT
+      ? await readE1FinalResult(client, receipt, timeout)
+      : await readFinalResult(client, receipt, "attemptId");
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
     return {...receipt, resultObservation: {state: "available", text}};
   } catch (error) {
