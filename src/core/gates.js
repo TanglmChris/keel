@@ -679,7 +679,13 @@ function taskStartChecked(repo, options) {
       manifestPath: guard.manifestPath,
     };
     if (guard.status !== "started") {
-      result.warnings.push(...guard.problems.map((item) => item.message));
+      const gitFailure = guard.problems.find((item) => item.code === "git-status-unavailable");
+      if (gitFailure) {
+        result.status = "fail";
+        result.problems.push(gitFailure);
+      } else {
+        result.warnings.push(...guard.problems.map((item) => item.message));
+      }
     }
   }
   if (result.status === "pass" && anchorPlan) {
@@ -1288,12 +1294,19 @@ function scopeEvidence(
   change = null,
   tasks = null
 ) {
-  const dirtyPaths = gitPaths(repo);
   // An explicit base wins. It asks a broader question than the record does —
   // everything since that commit, not only since this task started — and
   // substituting the narrower answer would make `--base` mean something other
   // than what it says.
   const baseline = base ? null : recordedBaseline(repo, change, task.id);
+  const requireWorktree = Boolean(base || baseline);
+  const git = gitPaths(repo, { requireWorktree });
+  if (git.problem) {
+    return requireWorktree
+      ? { problems: [git.problem], warnings: [] }
+      : { problems: [], warnings: [git.problem.message] };
+  }
+  const dirtyPaths = git.paths ?? [];
   if (!base && !baseline) {
     // No base and no record: the original conservatism, and the reason for it
     // is unchanged. Git alone cannot say which task of a half-finished change

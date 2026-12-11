@@ -4440,6 +4440,108 @@ def validate_push_tag_keeps_verdicts_scenario() -> int:
     return 0
 
 
+def validate_git_status_unavailable_scenario() -> int:
+    label = "git-status-unavailable:"
+    with tempfile.TemporaryDirectory(prefix="keel-scope-read-") as raw:
+        root = Path(raw)
+        repo = mailbox_repository(root / "repo")
+        tasks = repo / "openspec/changes/demo/tasks.md"
+        original = guard_task_fixture().replace(
+            "    - M1: pending",
+            "    - Contract: pending\n    - M1: verified fixture\n"
+            "    - Review:\n      - Status: pass\n      - Acceptance check: fixture\n"
+            "      - Scope check: fixture\n      - Findings: none\n"
+            "    - Blocker: none\n    - Reauthorizations: none",
+        )
+        write_text(tasks, original)
+        subprocess.run(["git", "add", "--", "."], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "gate fixture"], cwd=repo, check=True, capture_output=True)
+
+        missing = root / "without-git"
+        missing.mkdir()
+        (missing / "node").symlink_to(shutil.which("node"))
+        failing = root / "failing-git"
+        failing.mkdir()
+        git = failing / "git"
+        write_text(git, '#!/bin/sh\nif [ "$1" = status ]; then echo "fixture Git status failure" >&2; exit 128; fi\n'
+                   f'exec "{shutil.which("git")}" "$@"\n')
+        git.chmod(0o755)
+        base_env = chat_environment()
+        fail_envs = (
+            ("spawn failure", {**base_env, "PATH": str(missing)}),
+            ("Git exit 128", {**base_env, "PATH": str(failing) + os.pathsep + base_env["PATH"]}),
+        )
+        selection = ("--change", "demo", "--task", "1.1", "--json")
+        manifest = repo / "keel/guard.json"
+
+        def run(target: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+            return run_keel(target, *args, *selection, env=base_env if env is None else env)
+
+        def has_problem(result: subprocess.CompletedProcess, code: str) -> bool:
+            return any(p["code"] == code for p in json.loads(result.stdout)["problems"])
+
+        for name, env in fail_envs:
+            start = run(repo, "gate", "task-start", "--record", env=env)
+            if start.returncode != 3:
+                report(f"{label} {name} must fail task-start; got {start.returncode}: {start.stdout}")
+                return 1
+            if not has_problem(start, "git-status-unavailable"):
+                report(f"{label} {name} lost the scope diagnostic: {start.stdout}")
+                return 1
+            if manifest.exists() or tasks.read_text() != original:
+                report(f"{label} {name} wrote a manifest or an anchor during failed start.")
+                return 1
+
+        clean = run(repo, "gate", "task-start", "--record")
+        if clean.returncode != 0:
+            report(f"{label} the real Git start failed: {clean.stdout} {clean.stderr}")
+            return 1
+        if json.loads(manifest.read_bytes()).get("startedDirty") != []:
+            report(f"{label} a clean Git worktree did not record an empty dirty set.")
+            return 1
+        write_text(repo / "outside.txt", "outside Touch\n")
+        dirty = run(repo, "gate", "task-complete")
+        if not has_problem(dirty, "outside-touch"):
+            report(f"{label} healthy Git verification missed an outside path: {dirty.stdout}")
+            return 1
+        before = (manifest.read_bytes(), tasks.read_bytes())
+
+        for name, env in fail_envs:
+            for args in (("guard", "start", "--force"), ("gate", "task-start", "--record"),
+                         ("gate", "task-complete"), ("gate", "task-complete", "--base", "HEAD")):
+                result = run(repo, *args, env=env)
+                if result.returncode != 3:
+                    report(f"{label} {name} allowed {args}: {result.stdout} {result.stderr}")
+                    return 1
+                if not has_problem(result, "git-status-unavailable"):
+                    report(f"{label} {name} gave the wrong diagnostic for {args}: {result.stdout}")
+                    return 1
+                if (manifest.read_bytes(), tasks.read_bytes()) != before:
+                    report(f"{label} {name} changed the previous manifest or anchor during {args}.")
+                    return 1
+            opt_out = run(repo, "gate", "task-start", "--no-guard", env=env)
+            if opt_out.returncode != 0:
+                report(f"{label} {name} blocked an explicit no-guard start: {opt_out.stdout}")
+                return 1
+
+        non_git = root / "plain"
+        write_text(non_git / "openspec/changes/demo/tasks.md", original)
+        plain = run(non_git, "gate", "task-start", "--record")
+        if plain.returncode != 0:
+            report(f"{label} an ordinary directory cannot start its guard: {plain.stdout}")
+            return 1
+        if "startedDirty" in json.loads((non_git / "keel/guard.json").read_bytes()):
+            report(f"{label} an ordinary directory was recorded as a clean Git worktree.")
+            return 1
+        plain_complete = run(non_git, "gate", "task-complete")
+        if plain_complete.returncode != 0:
+            report(f"{label} an ordinary directory lost semantic-only completion: {plain_complete.stdout}")
+            return 1
+
+    report("git-status-unavailable scenario passed.")
+    return 0
+
+
 def validate_touch_write_guard_scenario() -> int:
     with tempfile.TemporaryDirectory(
         prefix="keel-touch-guard-", ignore_cleanup_errors=True
