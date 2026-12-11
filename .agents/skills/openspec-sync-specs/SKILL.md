@@ -289,7 +289,7 @@ Main specs are now updated. The change remains active - archive when implementat
 - Stop before every main-spec write on a non-zero or invalid JSON specs-instruction response
 - Artifact rules constrain only the specs being written and are never copied into output files
 
-<!-- keel:openspec-surface-overlay version=6.0.0-rc.3 -->
+<!-- keel:openspec-surface-overlay version=6.0.0-rc.4 -->
 ## Keel Sync Overlay
 
 Keel rules below take precedence over conflicting generic OpenSpec instructions in this file.

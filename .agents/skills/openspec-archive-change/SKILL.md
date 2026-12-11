@@ -220,7 +220,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
 - Artifact rules constrain only the specs being written and are never operation guidance
 - Never copy runtime context, operation guidance, or artifact-rule text verbatim into output files
 
-<!-- keel:openspec-surface-overlay version=6.0.0-rc.3 -->
+<!-- keel:openspec-surface-overlay version=6.0.0-rc.4 -->
 ## Keel Archive Overlay
 
 Keel rules below take precedence over conflicting generic OpenSpec instructions in this file.

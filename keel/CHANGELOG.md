@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 6.0.0-rc.4 - Durable AGY results and native terminal evidence
+
+- Preserve a confirmed AGY result before native cleanup, so a controller exit at that point leaves the original result available (#544).
+- Observe native AGY refusal and cancellation as terminal for an explicit workflow attempt, with the original acknowledgement and no partial result (#544).
+- This prerelease is available through the opt-in `retirement` npm alias.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.4; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 6.0.0-rc.3 - Predictable initialization and native AGY dispatch recovery
 
 - Use the initially selected OpenSpec for Keel-driven project generation. Native version checks remain available to explicit OpenSpec updates (#589).
