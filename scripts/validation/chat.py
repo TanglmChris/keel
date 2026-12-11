@@ -2266,8 +2266,8 @@ def validate_chat_human_view_scenario() -> int:
 def chat_bridge_node_missing(label: str) -> bool:
     """Whether this Node lacks the WebSocket the bridge needs (Node 22+).
 
-    On the Node 20 floor the bridge scenarios report themselves skipped; the
-    full-gate workflow runs them again on Node 22 in the same job.
+    The full gate runs on the supported runtime and exercises these scenarios
+    in the regular suite.
     """
     probe = subprocess.run(
         ["node", "-p", "typeof globalThis.WebSocket"], capture_output=True, text=True,

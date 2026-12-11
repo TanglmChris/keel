@@ -5,7 +5,7 @@
 > 面向 AI 编码 agent 的执行与协作，支持 Claude Code、Codex、OpenCode、DSH 和 AGY。
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![Node](https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen.svg)
+![Node](https://img.shields.io/badge/node-%3E%3D22.20.0-brightgreen.svg)
 ![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH%20%C2%B7%20AGY-blue.svg)
 
 ## Keel 是做什么的
@@ -62,7 +62,7 @@ OpenSpec 工作流 skill 上的 overlay，以及在 Claude 上写入 `.claude/se
 
 ## 环境要求
 
-Node.js `>=20.19.0`（内置的 OpenSpec CLI 需要）。
+Keel 需要 Node.js `>=22.20.0`。请先升级较旧的 Node 再更新 Keel。
 
 ## 安装
 
