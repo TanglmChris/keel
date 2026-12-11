@@ -543,8 +543,9 @@ An unreadable declaration routes all work through Full until corrected. The inst
 carries the rule to the agent at the point of decision. Keel's task gates apply to selected task
 contracts.
 
-Native plan mode can help with either workflow. In Full, record decisions about scope,
-completion, or execution boundaries in the OpenSpec artifacts before implementation.
+Native plan mode can help with either workflow. An accepted plan remains session state. In Full,
+record decisions about scope, completion, or execution boundaries in proposal/design/specs/tasks
+before implementation. The selected task contract supplies execution authority.
 
 ### How much guidance the agent loads
 
