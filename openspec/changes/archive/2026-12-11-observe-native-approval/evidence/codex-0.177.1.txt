@@ -1,0 +1,2 @@
+{"phase": "approval-pending", "thread": {"type": "active", "activeFlags": ["waitingOnApproval"]}, "repeat": {"type": "active", "activeFlags": ["waitingOnApproval"]}, "request_matches_original_turn": true, "provider_calls": 1}
+{"phase": "approval-cleared", "thread": {"type": "idle"}, "same_turn_terminal": "completed", "provider_calls": 2}

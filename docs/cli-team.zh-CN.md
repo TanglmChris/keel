@@ -63,7 +63,10 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
 
 结果命令加上 `--observe` 会额外返回原生线程的 `backgroundTerminals`。即使执行已完成且结果可读，
 `present` 仍表示观察到后台终端。清单为空且没有后续页时返回 `none-observed`。观测不可用或宿主为
-AGY 时返回 `unknown`。部署方须验证旧写入端确实退出或已隔离，再给后继写入权限。
+AGY 时返回 `unknown`。同一选项还返回 `approval`。原回合仍在执行且宿主报告正在等待审批时，
+返回 `waiting`。活动线程提供了状态标记但未报告等待审批时，返回 `none-observed`。
+历史回合、证据不可用或宿主为 AGY 时，返回 `unknown`。审批由宿主处理。部署方须验证旧写入端
+确实退出或已隔离，再给后继写入权限。
 
 ## Keel 托管的 Codex 角色
 

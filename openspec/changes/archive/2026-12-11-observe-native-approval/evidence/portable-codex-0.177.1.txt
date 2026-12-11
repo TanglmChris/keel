@@ -1,0 +1,2 @@
+Read-only reconnect: {"native":{"type":"active","activeFlags":["waitingOnApproval"]},"exactRequestSeen":false,"portable":{"state":"running"},"approval":"waiting","receiptsPreserved":true,"providerCalls":1}
+Decline settled the same original attempt: {"execution":"completed","result":"available","approval":"unknown","commandExecuted":false,"receiptsPreserved":true,"providerCalls":2}
