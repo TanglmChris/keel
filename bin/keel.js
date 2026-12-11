@@ -729,18 +729,21 @@ function openspecReportedVersion(command) {
   return match ? match[0] : null;
 }
 
-// The OpenSpec that wrote this repository's surfaces: the highest
-// `generatedBy` stamp among its OpenSpec skills (#168). Every target's root is
-// read, including `.agents/skills`, where OpenSpec 1.13 writes Codex's.
+// OpenSpec 2.1 started installing stable shared skills without a per-release
+// stamp. Recognize the format without attributing a version to an unstamped file.
+const OPENSPEC_SHARED_SKILL_ROOT = path.join(".agents", "skills");
+const OPENSPEC_SHARED_SKILL_VERSION = "2.1.0";
 const OPENSPEC_SURFACE_ROOTS = [
   path.join(".claude", "skills"),
   path.join(".codex", "skills"),
-  path.join(".agents", "skills"),
+  OPENSPEC_SHARED_SKILL_ROOT,
   path.join(".opencode", "skills"),
 ];
 
-function surfaceGeneratorVersion(repo) {
-  let newest = null;
+function openSpecSurfaceGeneration(repo) {
+  let version = null;
+  let unversionedShared = false;
+  const configuredSharedRoot = fs.existsSync(path.join(repo, OPENSPEC_SHARED_SKILL_ROOT, ".openspec-target"));
   for (const root of OPENSPEC_SURFACE_ROOTS) {
     let entries = [];
     try {
@@ -756,13 +759,27 @@ function surfaceGeneratorVersion(repo) {
       } catch {
         continue;
       }
-      const match = text.match(/generatedBy:\s*"?(\d+\.\d+\.\d+)/);
-      if (match && (!newest || compareVersions(match[1], newest) > 0)) {
-        newest = match[1];
+      const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1] || "";
+      const stamp = frontmatter.match(/^  generatedBy:[ \t]*"?(\d+\.\d+\.\d+)/m)?.[1];
+      if (stamp && (!version || compareVersions(stamp, version) > 0)) version = stamp;
+      if (!stamp && configuredSharedRoot && root === OPENSPEC_SHARED_SKILL_ROOT &&
+          /^metadata:\r?\n  author: openspec\r?$/m.test(frontmatter)) {
+        unversionedShared = true;
       }
     }
   }
-  return newest;
+  return { version, unversionedShared };
+}
+
+function openSpecSurfaceRewriteWarning(surfaces, running) {
+  if (!running) return null;
+  if (surfaces.version && compareVersions(surfaces.version, running) > 0) {
+    return `written by OpenSpec ${surfaces.version}, newer than the OpenSpec Keel runs (${running})`;
+  }
+  if (surfaces.unversionedShared && compareVersions(running, OPENSPEC_SHARED_SKILL_VERSION) < 0) {
+    return `unversioned OpenSpec project skills use the shared layout introduced in ${OPENSPEC_SHARED_SKILL_VERSION}; Keel runs ${running}`;
+  }
+  return null;
 }
 
 // What the project declares about Keel plugin auto-update (#164). Claude reads
@@ -1740,22 +1757,18 @@ function runProjectInit(options) {
   // Never downgrade (#168): surfaces a newer OpenSpec wrote keep their
   // content. The protocol and Keel's overlays still move; only OpenSpec's own
   // `--force` rewrite is skipped, and the reason is printed.
-  const surfaces = surfaceGeneratorVersion(repo);
+  const surfaces = openSpecSurfaceGeneration(repo);
   const resolvedCommand = findOpenSpecCommand();
   const resolved = resolvedCommand ? openspecReportedVersion(resolvedCommand) : null;
-  const keepSurfaces = Boolean(
-    surfaces && resolved && compareVersions(surfaces, resolved) > 0
-  );
-  if (keepSurfaces) {
+  const rewriteWarning = openSpecSurfaceRewriteWarning(surfaces, resolved);
+  if (rewriteWarning) {
     process.stdout.write(
-      `keel: OpenSpec surfaces were written by OpenSpec ${surfaces}, newer `
-        + `than the ${resolved} Keel runs; skipped \`openspec init --force\` `
-        + "and `openspec update --force`, which would downgrade them (#168). "
-        + "The protocol and Keel's overlays are still refreshed.\n"
+      `keel: OpenSpec surfaces: ${rewriteWarning}; skipped \`openspec init --force\` `
+        + "and `openspec update --force` (#168). The protocol and Keel's overlays are still refreshed.\n"
     );
   }
 
-  const openspecTools = keepSurfaces ? null : openspecToolsForTarget(options.target);
+  const openspecTools = rewriteWarning ? null : openspecToolsForTarget(options.target);
   if (openspecTools) {
     const initStatus = runOpenSpec(
       ["init", "--tools", openspecTools, "--force"],
@@ -1778,7 +1791,7 @@ function runProjectInit(options) {
       return updateStatus;
     }
   }
-  if (openspecTools || keepSurfaces) {
+  if (openspecTools || rewriteWarning) {
     return refreshInstalledTargetOverlays(repo, options.target, {
       dryRun: options.dryRun,
     }).status;
@@ -2641,21 +2654,19 @@ function runDoctor(options) {
     );
   }
 
-  const surfaces = surfaceGeneratorVersion(repo);
+  const surfaces = openSpecSurfaceGeneration(repo);
   const running = openspec ? openspecReportedVersion(openspec) : null;
   const doctorRemedyTarget = options.host === "agy" ? "agy" : options.target;
-  if (surfaces && running) {
-    const newer = compareVersions(surfaces, running) > 0;
+  const rewriteWarning = openSpecSurfaceRewriteWarning(surfaces, running);
+  if (rewriteWarning) {
     printDoctorLine(
       "OpenSpec surfaces",
-      newer ? "warning" : "ok",
-      newer
-        ? `written by OpenSpec ${surfaces}, newer than the OpenSpec Keel runs `
-          + `(${running}); keel --init leaves them unrewritten rather than `
-          + `downgrading them, and keel --install --target ${doctorRemedyTarget} `
-          + "refreshes the protocol without touching them"
-        : `written by OpenSpec ${surfaces}; Keel runs ${running}`
+      "warning",
+      `${rewriteWarning}; keel --init skips the forced OpenSpec rewrite; `
+        + `keel --install --target ${doctorRemedyTarget} refreshes the Keel protocol and overlays`
     );
+  } else if (surfaces.version && running) {
+    printDoctorLine("OpenSpec surfaces", "ok", `written by OpenSpec ${surfaces.version}; Keel runs ${running}`);
   }
 
   printProtocolVersionDrift(repo, doctorRemedyTarget);
