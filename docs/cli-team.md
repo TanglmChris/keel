@@ -175,6 +175,11 @@ Codex endpoint leaves unproved observations unknown and preserves the recorded a
 Competing registrations leave the result unknown. The query starts no turns and writes no
 receipts. The workflow still verifies and accepts its own deliverables.
 
+Add `--observe` to the result command to read `backgroundTerminals` on the owned native thread.
+`present` signals outstanding terminal activity, even with a completed execution and available result.
+`none-observed` reflects an empty final inventory page. Unavailable evidence and AGY report `unknown`.
+Establish actual writer exit or isolation through the deployment before granting a successor write access.
+
 ## Managed Codex roles
 
 From 5.231.12, `keel codex list --repo <path> --json` reads local registrations from any worktree. `roles` contains one row per registration in role order. Each row gives `role`, `worktree`, `thread`, `socket`, effective `parked` and `state` (`managed` or `invalid`). Invalid rows carry an `error` code and null for unavailable identity fields. A successful listing can contain invalid rows. An empty registry returns `{"roles":[]}`. This offline view makes no host calls and leaves unread records and receipts intact. Use `status` separately for live observations.

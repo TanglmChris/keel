@@ -5,7 +5,7 @@ const {parseArgs} = require("node:util");
 const store = require("./chat/store");
 const {registeredHosts} = require("./managed-role-owner");
 const USAGE = [
-  "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--json]",
+  "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]",
   "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]",
 ].join("\n");
 
@@ -43,12 +43,14 @@ async function deliver(where, role, record, text) {
   }
 }
 
-async function observe(where, role, record) {
+async function observe(where, role, record, observeBackground) {
   const identity = {record, role};
+  const background = terminals => observeBackground ? {backgroundTerminals: terminals ?? "unknown"} : {};
   const unknownExecution = {state: "unknown"};
   const unresolved = (state, reason, delivery = "unknown") => ({
     ...identity, delivery: {state: delivery}, execution: unknownExecution,
     result: {state, reason},
+    ...background(),
   });
 
   const {host, reason} = route(where, role);
@@ -57,7 +59,7 @@ async function observe(where, role, record) {
 
   const codex = host === "codex";
   const receipt = codex
-    ? await require("./codex-host").observeWorkflowResult(where, role, record, 5000)
+    ? await require("./codex-host").observeWorkflowResult(where, role, record, 5000, {observeBackground})
     : require("./agy-host").workflowResult(where, role, record);
   const result = receipt.resultObservation;
   const delivered = receipt.state === "delivered" || receipt.state === "permission-blocked";
@@ -71,7 +73,7 @@ async function observe(where, role, record) {
       execution = {state: "completed"};
     }
   }
-  return {...identity, delivery, execution, result};
+  return {...identity, delivery, execution, result, ...background(receipt.backgroundTerminals)};
 }
 
 async function run(args) {
@@ -88,7 +90,7 @@ async function run(args) {
       role: {type: "string"},
       record: {type: "string"},
       json: {type: "boolean"},
-      ...(submit ? {text: {type: "string"}} : {}),
+      ...(submit ? {text: {type: "string"}} : {observe: {type: "boolean"}}),
     }});
     if (!values.role || !values.record?.trim() || (submit && !values.text?.trim())) throw Error(USAGE);
     store.checkName(values.role, "Role");
@@ -103,11 +105,12 @@ async function run(args) {
         : `Workflow delivery ${response.record}: ${state}${detail}`) + "\n");
       return 0;
     }
-    const response = await observe(where, values.role, values.record);
+    const response = await observe(where, values.role, values.record, values.observe);
     const {delivery, execution, result} = response;
     const detail = result.text ? `\n${result.text}` : result.reason ? ` (${result.reason})` : "";
+    const background = response.backgroundTerminals ? `, background terminals ${response.backgroundTerminals}` : "";
     process.stdout.write((values.json ? JSON.stringify(response)
-      : `Workflow result ${response.record}: delivery ${delivery.state}, execution ${execution.state}, result ${result.state}${detail}`) + "\n");
+      : `Workflow result ${response.record}: delivery ${delivery.state}, execution ${execution.state}, result ${result.state}${background}${detail}`) + "\n");
     return 0;
   } catch (error) {
     process.stderr.write(`keel workflow: ${error.message}\n`);
