@@ -1522,21 +1522,19 @@ def validate_release_evidence_classes_scenario() -> int:
     standin = set(filter(None, (name.strip() for name in lines.get("stand-in host", "").split(","))))
     deterministic = set(filter(None, (name.strip() for name in lines.get("deterministic", "").split(","))))
     markers = set(filter(None, (name.strip() for name in lines.get("stand-in markers", "").split(","))))
-    for name in ("KEEL_CLAUDE", "CLAUDE_CODE_SESSION_ID"):
+    for name in ("KEEL_UPDATE_CLAUDE", "CLAUDE_CODE_SESSION_ID"):
         if name not in markers:
             report(f"{label} the markers derived from Keel's sources do not include {name}: {sorted(markers)!r}")
             return 1
-    for name in ("shift-cli-self-shift", "chat-claude-hooks", "codex-receiving", "update-pack-install"):
+    for name in ("agy-managed-host", "update-pack-install"):
         if name not in standin:
             report(f"{label} {name} is not counted as run against a stand-in host.")
             return 1
     if "version-alignment" not in deterministic:
         report(f"{label} version-alignment is not counted as deterministic.")
         return 1
-    # chat-core reaches the host's variables only through chat_environment,
-    # which names them to remove them: a mention is not a stand-in (5.188.0).
-    if "chat-core" not in deterministic:
-        report(f"{label} chat-core is counted as run against a stand-in host for removing host variables.")
+    if "retired-resource-leases" not in deterministic:
+        report(f"{label} the offline lease retirement check was classified as a stand-in host.")
         return 1
     registered = {name for name, _ in registry.SCENARIOS}
     if standin & deterministic:

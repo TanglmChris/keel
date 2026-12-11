@@ -1,0 +1,182 @@
+## 1. Integrate the previously verified retirement as a complete candidate
+
+- [x] 1.1 Carry retirement and current managed execution onto one baseline
+  - Covers:
+    - D1
+    - D2
+    - D3
+  - Read:
+    - openspec/changes/archive/2026-12-11-require-node-22/design.md
+    - openspec/specs/keel-portable-task-execution/spec.md
+    - src/core/workflow.js
+  - Touch:
+    - .claude-plugin/plugin.json
+    - .github/workflows/test.yml
+    - AGENTS.md
+    - PRIVACY.md
+    - README.md
+    - README.zh-CN.md
+    - assets/bootstrap/AGENTS.md
+    - bin/keel.js
+    - docs/chat-slack-setup.md
+    - docs/chat-slack-setup.zh-CN.md
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+    - docs/codex-validation.md
+    - docs/commands.md
+    - docs/commands.zh-CN.md
+    - docs/host-contract.md
+    - docs/resource-lock.md
+    - docs/shift-change.md
+    - docs/shift-change.zh-CN.md
+    - docs/updating.md
+    - keel/config.yaml
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/.openspec.yaml
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/design.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/proposal.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-agy-managed-roles/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-chat-slack-bridge/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-codex-hook-runtime/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-codex-host-team/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-codex-receiving/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-coordinator-patrol/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-core-gates/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-cross-host-mailbox/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-execution-entry-points/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-merged-branches/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-native-plugin-package/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-native-runtime-projection/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-owner-language/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-portable-task-execution/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-resource-lock/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-shift-change/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-standing-authorization/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-stateless-continuity/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-target-surface-diagnostics/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-unattended-triage/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-worktree-overview/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/specs/keel-worktree-role/spec.md
+    - openspec/changes/archive/2026-12-11-retire-chat-and-system-resources/tasks.md
+    - openspec/specs/keel-agy-managed-roles/spec.md
+    - openspec/specs/keel-chat-slack-bridge/spec.md
+    - openspec/specs/keel-codex-hook-runtime/spec.md
+    - openspec/specs/keel-codex-host-team/spec.md
+    - openspec/specs/keel-codex-receiving/spec.md
+    - openspec/specs/keel-coordinator-patrol/spec.md
+    - openspec/specs/keel-core-gates/spec.md
+    - openspec/specs/keel-cross-host-mailbox/spec.md
+    - openspec/specs/keel-execution-entry-points/spec.md
+    - openspec/specs/keel-merged-branches/spec.md
+    - openspec/specs/keel-native-plugin-package/spec.md
+    - openspec/specs/keel-native-runtime-projection/spec.md
+    - openspec/specs/keel-owner-language/spec.md
+    - openspec/specs/keel-portable-task-execution/spec.md
+    - openspec/specs/keel-resource-lock/spec.md
+    - openspec/specs/keel-shift-change/spec.md
+    - openspec/specs/keel-standing-authorization/spec.md
+    - openspec/specs/keel-stateless-continuity/spec.md
+    - openspec/specs/keel-target-surface-diagnostics/spec.md
+    - openspec/specs/keel-unattended-triage/spec.md
+    - openspec/specs/keel-worktree-overview/spec.md
+    - openspec/specs/keel-worktree-role/spec.md
+    - plugins/keel/commands/chat.md
+    - plugins/keel/commands/shift.md
+    - plugins/keel/hooks.json
+    - plugins/keel/hooks/codex.json
+    - plugins/keel/scripts/agy-mail-hook.js
+    - plugins/keel/scripts/codex-mail-hook.js
+    - plugins/keel/scripts/mail-hook.js
+    - plugins/keel/scripts/session-start.js
+    - plugins/keel/skills/chat/SKILL.md
+    - plugins/keel/skills/shift/SKILL.md
+    - scripts/fake_slack.py
+    - scripts/test_codex_host.js
+    - scripts/test_codex_workflow_e1_native.py
+    - scripts/validate_codex_receiving.py
+    - scripts/validation/agy.py
+    - scripts/validation/chat.py
+    - scripts/validation/chatwake.py
+    - scripts/validation/common.py
+    - scripts/validation/docs.py
+    - scripts/validation/feedback.py
+    - scripts/validation/guard.py
+    - scripts/validation/hosts.py
+    - scripts/validation/registry.py
+    - scripts/validation/selfcheck.py
+    - scripts/validation/shift.py
+    - scripts/validation/sync.py
+    - src/core/agy-host.js
+    - src/core/branches.js
+    - src/core/capabilities.js
+    - src/core/chat/archive.js
+    - src/core/chat/bridge.js
+    - src/core/chat/cli.js
+    - src/core/chat/config.js
+    - src/core/chat/drift.js
+    - src/core/chat/guards.js
+    - src/core/chat/lifecycle.js
+    - src/core/chat/migrate.js
+    - src/core/chat/mrkdwn.js
+    - src/core/chat/notice.js
+    - src/core/chat/redact.js
+    - src/core/chat/rename.js
+    - src/core/chat/slack.js
+    - src/core/chat/store.js
+    - src/core/chat/view.js
+    - src/core/chat/wake.js
+    - src/core/codex-host.js
+    - src/core/codex-onboarding.js
+    - src/core/config.js
+    - src/core/context.js
+    - src/core/gates.js
+    - src/core/launchd.js
+    - src/core/lock.js
+    - src/core/mail.js
+    - src/core/managed-role-owner.js
+    - src/core/managed-task-result.js
+    - src/core/patrol.js
+    - src/core/role-state.js
+    - src/core/shift.js
+    - src/core/sync.js
+    - src/core/tick.js
+    - src/core/workflow.js
+    - src/core/worktrees.js
+    - src/skills/chat/SKILL.md
+    - src/skills/shift/SKILL.md
+  - Verify:
+    - Strategy: regression-first
+    - M1: Check public chat, mail, shift, patrol and local lease retirement through the CLI and the existing archived retirement fixtures. Verify no data removal, no legacy delivery, no resource inspection, and retain Git branch lock behavior. Fails with: `retired surface still active`
+    - M2 (regression): Run the managed Codex and AGY workflow tests, including original receipt recovery, role ownership, background observation, resource blockage, and historical attempt protections.
+    - M3 (regression): Run the repository full gate with the existing pinned dependencies. Validate active specs and package/target inventories. The current Node floor, startup context, git branch guard, risk routing and installed OpenSpec checks must pass.
+  - Coupling: required
+  - Candidate Boundary:
+    - One retirement candidate integrating all source, protocol, active specification, validation and documentation updates. The original patch and consumer deployments are immutable. Provisional failures are allowed until the complete candidate reaches the local full gate.
+  - Stop Rules:
+    - Immediately stop if integration needs to modify a path outside Touch, remove durable state, bypass authorization, or operate on a real host or consumer.
+    - Do not record a passing candidate while any retirement, retained behavior, manifest, or strict validation assertion is red. Consumer cutover and the breaking release have separate gates.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:c89c75fb3ca012e412d659f35348b5f2a3bc5a028651b12c5028c2b327c29309 (keel 5.235.0)
+    - M1: The supported public role and retire-refusal fixtures ran end to end. Retired chat, mail, shift, patrol, and chat-driven drain could not process listeners or historical data. Named leases and host resource checks were retired. The 95-file npm preview contains role-state and the workflow entry and none of the retired runtime modules or skills.
+    - M1.red: The current baseline public help failed the retirement check with retired surface still active: chat, mail, shifts, local resource acquisition and patrol are advertised.
+    - M1.green: retired-resource-leases and retired-host-resources passed. The Codex suite passed retired coordination cannot process historical work and worktree role identity survives without chat.
+    - M2: All 45 Codex host and onboarding tests passed, including qualified E1, pending ack recovery, and optional background observations. The AGY explicit workflow and typed limit scenario passed. The isolated real Codex 0.173.0 E1 regression passed with the new role binding command and the 0.177.1 incompatible E1 refusal, retaining one original turn and the real writer-exit evidence.
+    - M3: The complete npm validation run with 12 jobs passed the baseline and 300 of 301 scenarios. Only codex-managed-host exceeded its 120-second subprocess deadline. Its isolated rerun passed the same gate and all 45 Node tests. The final 23-scenario documentation group passed, all 42 published specs passed strict OpenSpec 1.14.0, and the runtime and test patch did not change during those checks. OpenSpec 2.3.0 inventory was 23/42 passing with 116 length findings.
+    - Review:
+      - Status: pass
+      - Acceptance check: The retirement and retained interfaces were exercised through the public CLI and the built package inventory. The combined local runs cover every registered scenario. Remote full-gate and the breaking release boundary remain separate.
+      - Scope check: All 132 changes are within the 133 declared paths. The old retirement worktree still produces its exact original patch hash. No production checkout or host configuration changed.
+      - Findings: Resolved here: M1 and M2 preserve the scoped retirement and current execution. Durable owner: https://github.com/TanglmChris/kaiwu-ip/issues/601#issuecomment-7619764796 owns consumer migration. Durable owner: https://github.com/TanglmChris/keel/issues/589 owns remaining dependency and spec compatibility.
+    - Blocker: none
+    - Reauthorizations: none
+
+## Invalidates
+
+- I1: "keel chat todo" and automatic mailbox delivery — active CLI and operator references. Updated by: 1.1
+- I2: "keel shift ready --wake" and scheduled shift queue — active CLI, hooks, protocol and specifications. Updated by: 1.1
+- I3: "keel lock acquire cpu-heavy" and host quota patrol — active resource instructions and validation. Updated by: 1.1
+
+## Expectation Coverage
+
+- E1: Preserve the source candidate and retire the explicitly approved operations (D1). Covered by: 1.1
+- E2: Preserve current managed execution, source-control protection, and scope checks (D2). Covered by: 1.1
+- E3: Breaking release and consumer deployment gate (D3). Durable owner: https://github.com/TanglmChris/kaiwu-ip/issues/601#issuecomment-7619764796

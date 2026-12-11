@@ -8,12 +8,127 @@ const path=require('node:path');
 const fs=require('node:fs');
 const {spawn}=require('node:child_process');
 const cli=path.resolve(__dirname,'../bin/keel.js');
-function run(args,action="status"){return new Promise(resolve=>{const p=spawn(process.execPath,['chat','tick','workflow'].includes(action)?[cli,action,...args]:[cli,'codex',action,...args]);let out='',err='';p.stdout.on('data',b=>out+=b);p.stderr.on('data',b=>err+=b);p.on('close',code=>resolve({code,out,err}));});}
+function run(args,action="status"){return new Promise(resolve=>{const p=spawn(process.execPath,['chat','mail','shift','patrol','tick','context','role','workflow'].includes(action)?[cli,action,...args]:[cli,'codex',action,...args]);let out='',err='';p.stdout.on('data',b=>out+=b);p.stderr.on('data',b=>err+=b);p.on('close',code=>resolve({code,out,err}));});}
+function historicRecord(where, id) {
+  const log = path.join(where.root, 'groups', 'team', 'log');
+  fs.mkdirSync(log, {recursive: true});
+  const file = path.join(log, id + '.md');
+  fs.writeFileSync(file, 'Historic chat data.\n');
+  return file;
+}
+
+test('retired coordination cannot process historical work', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-retired-coordination-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  require('node:child_process').execFileSync('git', ['init', '-q', dir]);
+  const {createServer} = require('node:net');
+  let connections = 0;
+  const socket = path.join(dir, 'endpoint.sock');
+  const peer = createServer(client => { connections += 1; client.destroy(); });
+  await new Promise(resolve => peer.listen(socket, resolve));
+  t.after(() => new Promise(resolve => peer.close(resolve)));
+  const store = require('../src/core/role-state');
+  const where = store.requireLocation(dir);
+  store.setRole(where, 'worker');
+  historicRecord(where, 'historical-work');
+  const roleDir = path.join(where.root, 'codex-roles');
+  fs.mkdirSync(roleDir);
+  fs.writeFileSync(path.join(roleDir, 'worker.json'), JSON.stringify({
+    state: 'managed', role: 'worker', thread: 'original', worktree: where.worktree, socket,
+  }));
+  const queue = path.join(where.root, 'shift', 'queue');
+  fs.mkdirSync(queue, {recursive: true});
+  fs.writeFileSync(path.join(queue, 'worker.json'), JSON.stringify({
+    role: 'worker', session: 'historic-session', worktree: where.worktree, state: 'pending',
+  }));
+  const cfg = path.join(dir, 'keel');
+  fs.mkdirSync(cfg);
+  fs.writeFileSync(path.join(cfg, 'config.yaml'), 'patrol:\n  role: worker\n  every: 1m\n  runner: tick\n');
+  function snapshot() {
+    return fs.readdirSync(where.root, {recursive: true}).sort().filter(name => !name.startsWith('tick')).map(name => {
+      const file = path.join(where.root, name);
+      return [name, fs.statSync(file).isFile() ? fs.readFileSync(file) : null];
+    });
+  }
+  const before = snapshot();
+  for (const action of ['chat', 'mail', 'shift', 'patrol', 'drain']) {
+    const result = await run([...(action === 'drain' ? [] : ['--help']), '--repo', dir], action);
+    assert.notEqual(result.code, 0, `${action} unexpectedly ran`);
+    assert.match(result.err, /retired/);
+  }
+  const agy = await new Promise(resolve => {
+    const p = spawn(process.execPath, [cli, 'agy', 'drain', '--repo', dir]);
+    let stderr = '';
+    p.stderr.on('data', chunk => { stderr += chunk; });
+    p.on('close', code => resolve({code, stderr}));
+  });
+  assert.notEqual(agy.code, 0);
+  assert.match(agy.stderr, /retired/);
+  const tick = await run(['--repo', dir, '--json'], 'tick');
+  assert.equal(tick.code, 0, tick.err);
+  assert.deepEqual(JSON.parse(tick.out), {sync: []});
+  const context = await run([dir, '--json'], 'context');
+  assert.equal(context.code, 0, context.err);
+  assert.equal(JSON.parse(context.out).role, 'worker');
+  assert.doesNotMatch(context.out, /"patrol"|"shift"|keel chat|keel shift/);
+  for (const manifest of ['hooks/hooks.json', 'hooks/codex.json', 'hooks.json']) {
+    const hooks = fs.readFileSync(path.join(__dirname, '../plugins/keel', manifest), 'utf8');
+    assert.match(hooks, /session-start\.js/);
+    assert.match(hooks, /pretooluse-guard\.js/);
+    assert.doesNotMatch(hooks, /mail-hook\.js/);
+  }
+  for (const retired of ['chat/cli.js', 'mail.js', 'patrol.js', 'shift.js']) {
+    assert.ok(!fs.existsSync(path.join(__dirname, '../src/core', retired)), `retired implementation still shipped: ${retired}`);
+  }
+  assert.equal(connections, 0);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('worktree role identity survives without chat', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-worktree-role-'));
+  t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
+  const {execFileSync} = require('node:child_process');
+  const primary = path.join(dir, 'primary');
+  const sibling = path.join(dir, 'sibling');
+  execFileSync('git', ['init', '-q', primary]);
+  execFileSync('git', ['-C', primary, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty']);
+  execFileSync('git', ['-C', primary, 'worktree', 'add', '-q', '--detach', sibling]);
+  async function role(worktree, ...args) {
+    return run(['--repo', worktree, '--json', ...args], 'role');
+  }
+  const root = path.join(primary, '.git', 'keel-chat');
+  assert.deepEqual(JSON.parse((await role(primary)).out), {role: null});
+  assert.ok(!fs.existsSync(root));
+  const original = await role(primary, '--set', 'worker');
+  assert.equal(original.code, 0, original.err);
+  assert.deepEqual(JSON.parse(original.out), {role: 'worker'});
+  assert.deepEqual(JSON.parse((await role(primary)).out), {role: 'worker'});
+  assert.deepEqual(JSON.parse((await role(sibling)).out), {role: null});
+  for (const [worktree, name] of [[primary, 'different'], [sibling, 'worker']]) {
+    const conflict = await role(worktree, '--set', name);
+    assert.notEqual(conflict.code, 0);
+    assert.match(conflict.err, /already bound/);
+  }
+  const registry = path.join(root, 'codex-roles');
+  fs.mkdirSync(registry);
+  fs.writeFileSync(path.join(registry, 'worker.json'), JSON.stringify({
+    state: 'managed', role: 'worker', thread: 'original-thread', worktree: primary, socket: '/tmp/fixture.sock',
+  }));
+  const listed = await run(['--repo', sibling, '--json'], 'list');
+  assert.equal(listed.code, 0, listed.err);
+  assert.deepEqual(JSON.parse(listed.out).roles, [{role: 'worker', state: 'managed', worktree: primary,
+    thread: 'original-thread', socket: '/tmp/fixture.sock', parked: false}]);
+  const roles = path.join(root, 'roles.json');
+  fs.writeFileSync(roles, JSON.stringify({[primary]: 'worker', [sibling]: 'legacy-worker'}));
+  assert.deepEqual(JSON.parse((await role(sibling)).out), {role: 'legacy-worker'});
+  assert.ok(!fs.existsSync(path.join(root, 'groups')));
+});
+
 test('list managed roles offline without draining or changing the shared mailbox', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-role-list-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   require('node:child_process').execFileSync('git', ['init', '-q', dir]);
-  const store = require('../src/core/chat/store');
+  const store = require('../src/core/role-state');
   const where = store.requireLocation(dir);
   async function list() {
     const result = await run(['--repo', dir, '--json'], 'list');
@@ -39,9 +154,10 @@ test('list managed roles offline without draining or changing the shared mailbox
     }));
   }
   fs.writeFileSync(path.join(where.root, 'roles.json'), JSON.stringify(bindings));
-  store.createGroup(where, 'owner', 'team', ['worker', 'group-only']);
-  store.writeRecord(where, {group: 'team', kind: 'todo', from: 'owner', assignee: 'worker', text: 'pending'});
-  require('../src/core/chat/notice').park(where, 'paused', 'owner', 'maintenance');
+  historicRecord(where, 'old-group-only-record');
+  const parked = path.join(where.root, 'parked');
+  fs.mkdirSync(parked, {recursive: true});
+  fs.writeFileSync(path.join(parked, 'paused.json'), JSON.stringify({role: 'paused', at: '2026-11-26T00:00:00Z'}));
   fs.writeFileSync(path.join(registry, 'broken.json'), '{');
   fs.writeFileSync(path.join(registry, 'broken-new.json'), JSON.stringify({state: 'creation-pending'}));
   function snapshot() {
@@ -70,14 +186,13 @@ test('damaged delivery claims stay unknown and refuse offline replay', async t =
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-damaged-claim-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   require('node:child_process').execFileSync('git', ['init', '-q', dir]);
-  const store = require('../src/core/chat/store');
+  const store = require('../src/core/role-state');
   const where = store.requireLocation(dir);
-  store.createGroup(where, 'owner', 'team', ['worker']);
-  const todo = store.writeRecord(where, {group: 'team', kind: 'todo', from: 'owner', assignee: 'worker', text: 'verify artifact'});
-  const key = crypto.createHash('sha256').update(todo.id).digest('hex');
+  const id = 'damaged-claim';
+  const key = crypto.createHash('sha256').update(id).digest('hex');
   const registry = path.join(where.root, 'codex-roles', 'worker.json');
   const base = {state: 'managed', role: 'worker', worktree: where.worktree, socket: path.join(dir, 'offline.sock'), thread: 'original'};
-  const args = ['--repo', dir, '--role', 'worker', '--record', todo.id, '--json'];
+  const args = ['--repo', dir, '--role', 'worker', '--record', id, '--json'];
   fs.mkdirSync(path.dirname(registry), {recursive: true});
   const cases = [
     [undefined, 'unrecorded'], [{}, 'unrecorded'],
@@ -98,9 +213,6 @@ test('damaged delivery claims stay unknown and refuse offline replay', async t =
       assert.equal(receipt.state, expected, before);
       assert.equal(receipt.observation.state, 'unknown');
     }
-    const portable = await run(['--repo', dir, 'show', todo.id, '--json'], 'chat');
-    assert.equal(portable.code, 0, portable.err);
-    assert.equal(JSON.parse(portable.out).delivery.state, missing ? 'unobserved' : 'unknown');
     if (!missing) {
       const retry = await run([...args, '--text', 'must not run'], 'deliver');
       assert.notEqual(retry.code, 0);
@@ -110,7 +222,7 @@ test('damaged delivery claims stay unknown and refuse offline replay', async t =
   }
 });
 
-test('managed CLI lifecycle, mailbox scheduling and frame boundaries',async()=>{
+test('managed CLI lifecycle, explicit delivery and frame boundaries',async()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'keel-host-'));const sock=path.join(dir,'host.sock');const requests=[];const requestDetails=[];const peers=[];const blank=new Set(),lost=new Set();let active=true,serial=0,uncertain=false,invalidHost=false,injectNotice=false,unloaded=false,resumeActive=false,resumeFails=false,resumeMismatch=false,readMismatch=false,resumeDelay=false,initNameFails=false;
  let observationTurn = null;
  let observationCursor = null;
@@ -186,46 +298,15 @@ test('managed CLI lifecycle, mailbox scheduling and frame boundaries',async()=>{
  readMismatch=true;
  await observe('fixture-record',{state:'unknown',backgroundTerminals:'unknown'},['initialize','thread/read']);
  readMismatch=false;
- const store=require('../src/core/chat/store');const where=store.requireLocation(dir);
- store.createGroup(where,'owner','team',['test-role']);
- store.writeRecord(where,{group:'team',kind:'message',from:'owner',mentions:['test-role'],text:'addressed fixture'});
- store.writeRecord(where,{group:'team',kind:'message',from:'owner',mentions:['test-role'],no_wake:true,text:'do not wake'});
- const beforeDrain=requests.filter(x=>x==='turn/start').length;
- const drained=await run(['--repo',dir,'--json'],'drain');assert.equal(drained.code,0,drained.err);assert.equal(requests.filter(x=>x==='turn/start').length,beforeDrain+1);
- const drainedAgain=await run(['--repo',dir,'--json'],'drain');assert.equal(drainedAgain.code,0,drainedAgain.err);assert.equal(requests.filter(x=>x==='turn/start').length,beforeDrain+1);
- const beforeTick=requests.filter(x=>x==='turn/start').length;
- const portableTodo=store.writeRecord(where,{group:'team',kind:'todo',from:'owner',assignee:'test-role',text:'tick addressed fixture'});
- const readPortable=async ({id})=>{
-   const registryBefore=fs.readFileSync(receiptFile);
-   const nativeRequests=requests.length;
-   const read=await run(['--repo',dir,'show',id,'--json'],'chat');
-   assert.equal(read.code,0,read.err);
-   assert.equal(requests.length,nativeRequests,'query must not contact app-server');
-   assert.deepEqual(fs.readFileSync(receiptFile),registryBefore,'query must preserve the registry');
-   const view=JSON.parse(read.out);
-   assert.deepEqual(view.task,{id,state:'open',closureRecordId:null});
-   return view.delivery;
- };
- assert.deepEqual(await readPortable(portableTodo),{state:'unobserved'},'portable query needs an unobserved delivery state');
- const ticked=await run(['--repo',dir,'--json'],'tick');assert.equal(ticked.code,0,ticked.err);assert.ok(JSON.parse(ticked.out).codex.some(x=>x.state==='delivered'));assert.equal(requests.filter(x=>x==='turn/start').length,beforeTick+1);
- assert.deepEqual(await readPortable(portableTodo),{state:'acknowledged'});
- const noReceipt=store.writeRecord(where,{group:'team',kind:'todo',from:'test-role',assignee:'owner',text:'no native receipt'});
- assert.deepEqual(await readPortable(noReceipt),{state:'unobserved'});
- const uncertainTodo=store.writeRecord(where,{group:'team',kind:'todo',from:'owner',assignee:'test-role',text:'ambiguous native receipt'});
- uncertain=true;const failedMessage=['--repo',dir,'--role','test-role','--record',uncertainTodo.id,'--text','read pending','--json'];const failed=await run(failedMessage,'deliver');assert.notEqual(failed.code,0);const retried=await run(failedMessage,'deliver');assert.notEqual(retried.code,0);assert.match(retried.err,/unknown/);assert.equal(requests.filter(x=>x==='turn/start').length,4);
+ const uncertainTodo = {id: 'ambiguous-native-receipt'};
+ const turnsBeforeUnknown = requests.filter(x => x === 'turn/start').length;
+ uncertain=true;const failedMessage=['--repo',dir,'--role','test-role','--record',uncertainTodo.id,'--text','read pending','--json'];const failed=await run(failedMessage,'deliver');assert.notEqual(failed.code,0);const retried=await run(failedMessage,'deliver');assert.notEqual(retried.code,0);assert.match(retried.err,/unknown/);assert.equal(requests.filter(x=>x==='turn/start').length,turnsBeforeUnknown+1);
  const lock=path.join(dir,'.git/keel-chat/codex-roles/test-role.json.lock');fs.writeFileSync(lock,'owned by another process');const locked=await run(message,'deliver');assert.notEqual(locked.code,0);assert.equal(fs.readFileSync(lock,'utf8'),'owned by another process');fs.unlinkSync(lock);
  const registry=JSON.parse(fs.readFileSync(path.join(dir,'.git/keel-chat/codex-roles/test-role.json')));assert.equal(registry.history.length,1);assert.equal(registry.history[0].note,'finish fixture');
  const pending=await inspectReceipt(uncertainTodo.id);
  assert.deepEqual(pending.parsed,{role:'test-role',record:uncertainTodo.id,state:'unknown',thread:'fixture-thread-2',turn:null});
  assert.equal(requests.length,pending.nativeRequests);
  assert.deepEqual(fs.readFileSync(receiptFile),pending.before);
- assert.deepEqual(await readPortable(uncertainTodo),{state:'unknown'});
- fs.writeFileSync(receiptFile,'{');
- try {
-   assert.deepEqual(await readPortable(portableTodo),{state:'unknown'});
- } finally {
-   fs.writeFileSync(receiptFile,pending.before);
- }
  const absent=await inspectReceipt('unrecorded-fixture');
  assert.deepEqual(absent.parsed,{role:'test-role',record:'unrecorded-fixture',state:'unrecorded',thread:null,turn:null});
  assert.equal(requests.length,absent.nativeRequests);
@@ -307,24 +388,9 @@ test('public capability and help distinguish managed host from native enforcemen
   assert.equal(capabilities.guard.enforcement.level,'manual');
   assert.equal(capabilities.compaction.postCompactReinjection.level,'manual');
   const help=spawnSync(process.execPath,[cli,'--help'],{encoding:'utf8'});
-  assert.match(help.stdout,/keel codex status\|start\|deliver\|handover\|drain/);
+  assert.match(help.stdout,/keel codex status\|start\|deliver\|handover/);
 });
 
-test('tick renders managed host failures without starting a replacement', async () => {
-  const {spawnSync}=require('node:child_process');
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'keel-codex-tick-'));
-  try {
-    spawnSync('git',['init','-q',dir]);
-    const store=require('../src/core/chat/store'),where=store.requireLocation(dir);
-    fs.mkdirSync(path.join(where.root,'codex-roles'),{recursive:true});
-    fs.writeFileSync(path.join(where.root,'codex-roles/bad-role.json'),JSON.stringify({state:'creation-pending',role:'bad-role'}));
-    const result=await run(['--repo',dir],'tick');
-    assert.equal(result.code,0,result.err);
-    assert.match(result.out,/Codex bad-role.*unverified/);
-  } finally {fs.rmSync(dir,{recursive:true,force:true});}
-});
-
-// A native protocol boundary fixture; the public CLI and store run unchanged.
 async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-reviewer-fixture'}={}) {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'keel-reviewer-'));
  require('node:child_process').spawnSync('git',['init','-q',dir]);
@@ -371,130 +437,6 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
  return {dir,sock,requests,threads,turnReviewers,dropStartReply:()=>{dropStartReply=true;},rejectPersistence:()=>{rejectPersistence=true;},mismatch:()=>{mismatch=true;},args:(reviewer='auto_review')=>['--socket',sock,'--repo',dir,'--role','reviewer-worker','--approvals-reviewer',reviewer,'--json'],close:async()=>{peers.forEach(p=>p.destroy());await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
-for (const action of ['tick', 'drain']) {
-  test(`${action} delivers an independent role before a slow acknowledgement`, {timeout: 20000}, async () => {
-    const {spawnSync} = require('node:child_process');
-    const {setTimeout: wait} = require('node:timers/promises');
-    let slowStarted, healthyStarted, releaseSlow;
-    const slowRequest = new Promise(resolve => { slowStarted = resolve; });
-    const healthyRequest = new Promise(resolve => { healthyStarted = resolve; });
-    const slow = await reviewerHost({onTurnStart: send => {
-      releaseSlow = () => send({turn:{}});
-      slowStarted();
-    }});
-    const healthy = await reviewerHost({onTurnStart: send => {
-      healthyStarted();
-      send();
-    }});
-    try {
-      const tree = path.join(slow.dir, 'healthy-worktree');
-      for (const args of [
-        ['-c','user.name=Keel Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture','--allow-empty'],
-        ['worktree','add','-q','--detach',tree],
-      ]) {
-        const git = spawnSync('git',args,{cwd:slow.dir,encoding:'utf8'});
-        assert.equal(git.status,0,git.stderr);
-      }
-      for (const [cwd, socket, role] of [[slow.dir,slow.sock,'a-slow'],[tree,healthy.sock,'b-healthy']]) {
-        const managed = await run(['--repo',cwd,'--socket',socket,'--role',role,'--json'],'start');
-        assert.equal(managed.code,0,managed.err);
-      }
-
-      const store = require('../src/core/chat/store');
-      const where = store.requireLocation(slow.dir);
-      store.createGroup(where, 'owner', 'team', ['a-slow','b-healthy']);
-      const todo = (assignee, text, date) => store.writeRecord(where, {group:'team',kind:'todo',from:'owner',assignee,text}, date);
-      const began = new Date();
-      const first = todo('a-slow', 'First slow record', began);
-      todo('a-slow', 'Second slow record', new Date(began.getTime()+1));
-      const ready = todo('b-healthy', 'Healthy record', began);
-      const dispatch = () => run(['--repo',slow.dir,'--json'],action);
-      const tick = dispatch();
-      await Promise.race([slowRequest, tick.then(result => { throw Error(result.err || result.out); })]);
-      const whileHeld = await Promise.race([healthyRequest.then(() => true), wait(2500, false, {ref:false})]);
-      releaseSlow();
-      const result = await tick;
-      assert.equal(whileHeld,true,'healthy delivery waited for slow acknowledgement');
-      assert.equal(result.code,action === 'tick' ? 0 : 1,result.err);
-      const observed = JSON.parse(result.out);
-      assert.deepEqual((observed.codex ?? observed.deliveries).map(entry => entry.role), ['a-slow','b-healthy']);
-      const receipt = await run(['--repo',slow.dir,'--role','a-slow','--record',first.id,'--json']);
-      assert.equal(JSON.parse(receipt.out).state,'unknown');
-      const delivered = await run(['--repo',tree,'--role','b-healthy','--record',ready.id,'--json']);
-      assert.equal(JSON.parse(delivered.out).state,'delivered');
-
-      await dispatch();
-      const starts = host => host.requests.filter(request=>request.method==='turn/start').length;
-      assert.equal(starts(slow),1,'uncertain claim must hold later work for this role');
-      assert.equal(starts(healthy),1,'successful claim must deduplicate subsequent delivery');
-    } finally {
-      await Promise.all([slow.close(), healthy.close()]);
-    }
-  });
-}
-
-test('tick resumes an independent Claude session during managed delivery', {timeout: 20000}, async () => {
-  const {execFile} = require('node:child_process');
-  const exec = require('node:util').promisify(execFile);
-  const wait = require('node:timers/promises').setTimeout;
-  let releaseReceipt;
-  const slow = await reviewerHost({onTurnStart: send => { releaseReceipt = () => send({turn:{}}); }});
-  try {
-    const tree = path.join(slow.dir, 'claude-worktree');
-    const git = args => exec('git', args, {cwd:slow.dir});
-    await git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','seed','--allow-empty']);
-    const checkout = git(['worktree','add','-q','--detach',tree]);
-    await checkout;
-    const started = await run(['--repo',slow.dir,'--role','managed','--socket',slow.sock,'--json'],'start');
-    assert.equal(started.code,0,started.err);
-    const bound = await run(['--repo',tree,'role','--set','reviewer','--json'],'chat');
-    assert.equal(bound.code,0,bound.err);
-
-    const store = require('../src/core/chat/store');
-    const notice = require('../src/core/chat/notice');
-    const where = store.requireLocation(slow.dir);
-    store.createGroup(where,'owner','team',['managed','reviewer']);
-    const todo = assignee => store.writeRecord(where,{group:'team',kind:'todo',from:'owner',assignee,text:'Independent review'});
-    const managed = todo('managed');
-    const review = todo('reviewer');
-    store.writeJsonAtomic(where,notice.presenceFile(where,'reviewer'),{
-      cli_session:'fixture-claude',cli_pid:checkout.child.pid,cli_worktree:tree,
-    });
-    const executable = path.join(slow.dir,'fixture-claude');
-    const calls = path.join(tree,'resumes');
-    fs.writeFileSync(executable, `#!/usr/bin/env node
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-if (args[0] === 'agents') console.log(JSON.stringify([{sessionId:'fixture-claude'}]));
-else fs.appendFileSync('resumes', JSON.stringify(args) + '\\n');
-`, {mode:0o755});
-    const tick = () => exec(process.execPath,[cli,'tick','--repo',slow.dir,'--json'],{
-      env:{...process.env,KEEL_CLAUDE:executable}, timeout:12000,
-    }).then(result => JSON.parse(result.stdout));
-    const first = tick();
-    for (let i=0; i<200 && !releaseReceipt; i++) await wait(25);
-    assert.ok(releaseReceipt,'expected a held managed turn');
-    const stateFile = path.join(where.root,'tick','state.json');
-    const alreadyWoken = () => store.readJsonFile(stateFile).woken?.reviewer === review.id;
-    for (let i=0; i<100 && !alreadyWoken(); i++) await wait(25);
-    const persistedBeforeReceipt = alreadyWoken();
-    if (persistedBeforeReceipt) assert.deepEqual((await tick()).woken,[]);
-    releaseReceipt();
-    const result = await first;
-    assert.ok(persistedBeforeReceipt,'Claude wake waited for Codex acknowledgement');
-    assert.equal(result.woken[0].session,'fixture-claude');
-    assert.equal(result.woken[0].ok,true);
-    const resumes = fs.readFileSync(calls,'utf8').trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(resumes.length,1);
-    assert.deepEqual(resumes[0].slice(0,3),['--bg','--resume','fixture-claude']);
-    const receipt = await run(['--repo',slow.dir,'--role','managed','--record',managed.id,'--json']);
-    assert.equal(JSON.parse(receipt.out).state,'unknown');
-    assert.equal(slow.requests.filter(r => r.method === 'turn/start').length,1);
-  } finally {
-    await slow.close();
-  }
-});
-
 test('workflow result delivery enrolls only a new external attempt', async () => {
   let loseReply = false;
   const host = await reviewerHost({onTurnStart: send => loseReply ? send({turn: {}}) : send()});
@@ -527,12 +469,11 @@ test('workflow result delivery enrolls only a new external attempt', async () =>
     assert.equal(plain.code, 0, plain.err);
     const before = fs.readFileSync(file);
     assert.match((await deliver('plain.a1', '--expect-result')).err, /already delivered without a workflow result/);
-    const store = require('../src/core/chat/store');
+    const store = require('../src/core/role-state');
     const where = store.requireLocation(host.dir);
-    store.createGroup(where, 'owner', 'team', ['reviewer-worker']);
-    const todo = store.writeRecord(where, {group: 'team', from: 'owner', kind: 'todo',
-      assignee: 'reviewer-worker', text: 'Existing chat task'});
-    assert.match((await deliver(todo.id, '--expect-result')).err, /existing chat record/);
+    const former = 'legacy-workflow';
+    historicRecord(where, former);
+    assert.match((await deliver(former, '--expect-result')).err, /existing chat record/);
     assert.match((await deliver('../different', '--expect-result')).err, /attempt ID/);
     assert.deepEqual(fs.readFileSync(file), before);
     assert.equal(turns().length, 2);
@@ -677,7 +618,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   const agy = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-portable-agy-'));
   t.after(() => fs.rmSync(agy, {recursive: true, force: true}));
   require('node:child_process').execFileSync('git', ['init', '-q', agy]);
-  const where = require('../src/core/chat/store').requireLocation(agy);
+  const where = require('../src/core/role-state').requireLocation(agy);
   const saved = path.join(where.root, 'agy-roles', role + '.json');
   fs.mkdirSync(path.dirname(saved), {recursive: true});
   fs.writeFileSync(path.join(where.root, 'roles.json'), JSON.stringify({[where.worktree]: role}));
@@ -905,21 +846,20 @@ test('workflow result ownership remains verified until text is returned', {timeo
   assert.equal(optedIn.code, 0, optedIn.err);
   const turn = JSON.parse(optedIn.out).turn;
   assert.equal((await deliver('plain.a1')).code, 0);
-  const store = require('../src/core/chat/store');
+  const store = require('../src/core/role-state');
   const where = store.requireLocation(host.dir);
-  store.createGroup(where, 'owner', 'team', ['reviewer-worker']);
-  const todo = store.writeRecord(where, {group: 'team', from: 'owner', kind: 'todo',
-    assignee: 'reviewer-worker', text: 'Legacy review'});
-  const legacy = await deliver(todo.id);
+  const former = 'legacy-review';
+  const legacyFile = historicRecord(where, former);
+  const legacy = await deliver(former);
   assert.equal(legacy.code, 0, legacy.err);
   const requestIndex = host.requests.length;
   const snapshot = fs.readFileSync(registry);
-  const history = store.readLog(where, 'team');
+  const history = fs.readFileSync(legacyFile);
   const verifyUnavailable = async (id, reason) => {
     assert.deepEqual((await read(id)).resultObservation, {state: 'unavailable', reason});
   };
   await verifyUnavailable('plain.a1', 'no-result-enabled-receipt');
-  await verifyUnavailable(todo.id, 'no-result-enabled-receipt');
+  await verifyUnavailable(former, 'no-result-enabled-receipt');
   await verifyUnavailable('missing.a1', 'no-result-enabled-receipt');
   assert.equal(host.requests.length, requestIndex);
 
@@ -956,79 +896,10 @@ test('workflow result ownership remains verified until text is returned', {timeo
   assert.deepEqual([outcome.thread, outcome.turn], [thread, turn]);
   assert.deepEqual(outcome.resultObservation, {state: 'unknown', reason: 'ownership-unverified'});
   assert.deepEqual(fs.readFileSync(registry), whileChanged);
-  assert.deepEqual(store.readLog(where, 'team'), history);
+  assert.deepEqual(fs.readFileSync(legacyFile), history);
   assert.equal(fs.existsSync(path.join(where.root, 'cursors')), false);
   assert.ok(host.requests.slice(requestIndex).every(({method}) =>
     ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method)));
-});
-
-test('collect an owned reviewer result by todo identity', async () => {
-  const h = await reviewerHost();
-  try {
-    const started = await run(h.args(),'start');
-    assert.equal(started.code,0,started.err);
-    const thread = JSON.parse(started.out).thread;
-    const host = h.threads.get(thread);
-    const store = require('../src/core/chat/store');
-    const where = store.requireLocation(h.dir);
-    store.createGroup(where,'owner','team',['reviewer-worker']);
-    const todo = store.writeRecord(where,{group:'team',from:'owner',kind:'todo',assignee:'reviewer-worker',text:'Review fixture'});
-    const drain = await run(['--repo',h.dir,'--json'],'drain');
-    assert.equal(drain.code,0,drain.err);
-    const turn = JSON.parse(drain.out).deliveries[0].turn;
-    const collect = () => run(['--repo',h.dir,'show',todo.id,'--collect','--json'],'chat');
-    const show = () => run(['--repo',h.dir,'show',todo.id,'--json'],'chat');
-    const item = {id:'a1',type:'agentMessage',phase:'final_answer',text:JSON.stringify({taskId:todo.id,result:'reviewed fixture'})};
-    host.turns = [{id:turn,status:'completed'}];
-    host.items = [{turnId:turn,item}];
-    const registry = path.join(where.root,'codex-roles','reviewer-worker.json');
-    const original = fs.readFileSync(registry);
-    async function refused() {
-      const before = fs.readFileSync(registry);
-      assert.notEqual((await collect()).code,0);
-      assert.deepEqual(fs.readFileSync(registry),before);
-      assert.equal(JSON.parse((await show()).out).result,undefined);
-    }
-    for (const mutate of [
-      role => { role.thread = 'successor'; },
-      role => { role.handover = {state:'pending'}; },
-      role => { role.endpointMigrations = [{plan:'moved'}]; },
-      role => { delete Object.values(role.deliveries)[0].resultSource; },
-      role => { Object.values(role.deliveries)[0].state = 'pending'; },
-    ]) {
-      const role = JSON.parse(original);
-      mutate(role);
-      fs.writeFileSync(registry,JSON.stringify(role));
-      await refused();
-    }
-    fs.writeFileSync(registry,original);
-    for (const badItem of [
-      {turnId:'other-turn',item},
-      {turnId:turn,item:{...item,phase:'commentary'}},
-      {turnId:turn,item:{...item,text:JSON.stringify({taskId:'other',result:'unrelated'})}},
-      {turnId:turn,item:{...item,type:'commandExecution'}},
-    ]) {
-      host.items = [badItem];
-      await refused();
-    }
-    host.items = [{turnId:turn,item}];
-    host.turns = [{id:turn,status:'inProgress'}];
-    await refused();
-    host.turns = [{id:turn,status:'completed'}];
-    const migration = path.join(where.root,'codex-transitions','fixture.json');
-    store.writeJsonAtomic(where,migration,{plan:{role:'reviewer-worker'},state:'pending'});
-    await refused();
-    fs.unlinkSync(migration);
-    const collected = await collect();
-    assert.equal(collected.code,0,'owned result collection failed: '+collected.err);
-    assert.deepEqual(JSON.parse(collected.out).result,{text:'reviewed fixture',role:'reviewer-worker',thread,turn});
-    const shown = JSON.parse((await show()).out);
-    assert.deepEqual(shown.result,JSON.parse(collected.out).result);
-    assert.equal(shown.task.state,'open');
-    const count = h.requests.length;
-    assert.equal((await collect()).out,collected.out);
-    assert.equal(h.requests.length,count,'a stored result needs no native connection');
-  } finally { await h.close(); }
 });
 
 test('long native history can resume the original managed role and deduplicate delivery',async () => {
@@ -1251,7 +1122,7 @@ test('workflow E1 binds original attempts and opens the exact turn without input
     assert.match(response.err, pattern);
   };
 
-  const store = require('../src/core/chat/store');
+  const store = require('../src/core/role-state');
   const where = store.requireLocation(host.dir);
   store.setRole(where, 'reviewer-worker');
   const id = 'same-host-original';

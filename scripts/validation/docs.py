@@ -96,42 +96,6 @@ def validate_decisions_are_selectable_scenario() -> int:
     return 0
 
 
-def validate_chat_role_apps_are_documented_scenario() -> int:
-    """Issue #187: the setup guides and READMEs describe shared bots.
-
-    Both guides carry the bot section — `keel chat bot add`, the Keychain
-    accounts named by bot, the `slack.bots` mapping, that one bot serves a role
-    in each of several projects, and that such a bot takes no direct messages
-    — and neither still ties a token to a role or equates the app limit with a
-    machine count.
-    """
-    label = "chat-role-apps-are-documented:"
-    guides = {
-        "docs/chat-slack-setup.md": ("serve a role in each of several projects", "takes no direct messages"),
-        "docs/chat-slack-setup.zh-CN.md": ("在多个项目里各当一个角色", "不接私聊"),
-    }
-    for relative, phrases in guides.items():
-        text = (ROOT / relative).read_text(encoding="utf-8")
-        for needle in ('"bots"', "keel chat bot add", "bot:<name>", "app:<name>", "chat:write.public", "im:history", *phrases):
-            if needle not in text:
-                report(f"{label} {relative} does not carry {needle!r}.")
-                return 1
-        for stale in ("bot:<role>", "which means 10 machines", "也就是最多 10 台电脑"):
-            if stale in text:
-                report(f"{label} {relative} still says {stale!r}.")
-                return 1
-    readmes = {"README.md": "one bot can serve several projects", "README.zh-CN.md": "一个 bot 可以服务多个项目"}
-    for relative, needle in readmes.items():
-        if needle not in (ROOT / relative).read_text(encoding="utf-8"):
-            report(f"{label} {relative} does not say {needle!r}.")
-            return 1
-    if "chat-role-apps-are-documented" not in {name for name, _ in registry.SCENARIOS}:
-        report(f"{label} scenario is not registered.")
-        return 1
-    report("chat-role-apps-are-documented scenario passed.")
-    return 0
-
-
 def validate_guidance_names_openspec_skills_scenario() -> int:
     """Issue #406: guidance names no `/opsx:` command, since Keel generates none.
 
@@ -1473,14 +1437,14 @@ def validate_surfaces_agree_with_code_scenario() -> int:
         return 1
 
     help_text = run_keel(ROOT, "--help").stdout
-    for command in ("keel patrol", "keel tick"):
+    for command in ("keel role", "keel tick", "keel codex"):
         if command not in help_text:
             report(f"{label} keel --help does not name {command!r}.")
             return 1
-    chat_help = run_keel(ROOT, "chat", "help").stdout
-    if "post-tool-use" not in chat_help:
-        report(f"{label} keel chat help does not name the post-tool-use hook.")
-        return 1
+    for retired in ("keel chat", "keel shift", "keel patrol"):
+        if retired in help_text:
+            report(f"{label} keel --help still advertises {retired!r}.")
+            return 1
 
     config = (ROOT / "src/core/config.js").read_text(encoding="utf-8")
     declared = re.search(r"const STANDING_AUTHORIZATION_ACTIONS = \[(.*?)\];", config, re.S)
@@ -1657,8 +1621,8 @@ def validate_config_documents_in_declaration_order_scenario() -> int:
             if phrase in text:
                 report(f"{label} {name} still says {phrase!r}.")
                 return 1
-        if "keel chat help" not in text:
-            report(f"{label} {name} does not point to `keel chat help` for the full chat command list.")
+        if "keel role --set" not in text:
+            report(f"{label} {name} does not explain how to bind a role.")
             return 1
     if label.rstrip(":") not in {name for name, _ in registry.SCENARIOS}:
         report(f"{label} the scenario registry does not include it.")
@@ -1697,8 +1661,8 @@ def validate_docs_zh_match_english_scenario() -> int:
                 report(f"{label} {zh_path.name} does not name `{command}`, which {en_path.name} names.")
                 return 1
     slack = (ROOT / "docs/chat-slack-setup.zh-CN.md").read_text(encoding="utf-8")
-    if "编辑和删除" not in slack:
-        report(f"{label} chat-slack-setup.zh-CN.md does not say edits and deletions carry over.")
+    if "该功能已退役" not in slack:
+        report(f"{label} chat-slack-setup.zh-CN.md does not mark the old bridge as retired.")
         return 1
     if label.rstrip(":") not in {name for name, _ in registry.SCENARIOS}:
         report(f"{label} the scenario registry does not include it.")
@@ -1889,13 +1853,9 @@ def validate_review_checklist_conditional_checks_scenario() -> int:
         if needle not in conditional:
             report(f"{label} conditional-checks.md does not hold {needle!r}.")
             return 1
-    # The handoff skill is retired (#485); the shift-change guide tells the two apart.
-    shift_doc = (ROOT / "docs/shift-change.md").read_text(encoding="utf-8")
-    if "It is not `keel/HANDOFF.md` either" not in shift_doc:
-        report(f"{label} docs/shift-change.md does not say the shift note is not `keel/HANDOFF.md`.")
-        return 1
-    if "`keel context` does not read it" not in shift_doc:
-        report(f"{label} docs/shift-change.md does not say `keel context` does not read the shift note.")
+    instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    if "`keel/HANDOFF.md` is a pointer override" not in instructions:
+        report(f"{label} AGENTS.md does not describe the continuity pointer.")
         return 1
     if label.rstrip(":") not in {name for name, _ in registry.SCENARIOS}:
         report(f"{label} the scenario registry does not include it.")

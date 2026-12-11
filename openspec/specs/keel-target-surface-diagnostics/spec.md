@@ -471,7 +471,8 @@ Keel MUST accept `--target agy` across `capabilities`, `project`, `--init`, `--i
 - **AND THEN** doctor does not report `.codex/skills` as `ok`, does not check `$CODEX_HOME/prompts`, and names `--target agy` rather than `--target codex` in remediation lines
 
 ### Requirement: AGY capabilities report managed roles conservatively
-`keel capabilities --target agy --json` and `keel --doctor --target agy` MUST report `host.managedRoles` at `level: "manual"`, naming the `keel agy list|status|start|deliver|handover|drain --repo <path> --json` command surface and stating that source tests and dated real-host probes do not establish this installation's runtime connectivity or trust.
+
+`keel capabilities --target agy --json` and `keel --doctor --target agy` MUST report `host.managedRoles` at `level: "manual"`, naming the `keel agy list|status|start|deliver|handover --repo <path> --json` command surface and stating that source tests and dated real-host probes do not establish this installation's runtime connectivity or trust.
 
 #### Scenario: Capabilities probe reports AGY managedRoles as manual
 - **WHEN** `keel capabilities --target agy --json` runs

@@ -16,28 +16,13 @@ coordination and evidence.
 
 ### Assign a task and check delivery
 
-Use `keel chat todo <group> --assignee <role> <text>` to assign work. With the
-returned ID, run `keel chat show <todo-id> --json`. The `task` reports the
-original ID, open/closed chat state and any closure record. The sibling
-`delivery.state` reports `acknowledged` for a locally recorded native receipt,
-`unknown` for an ambiguous submission or `unobserved` when no local evidence
-is available. An acknowledgement confirms delivery to the execution host.
-Work, completion and acceptance each require their own evidence.
 Submit an explicit attempt to a managed Codex or AGY role with
 `keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`.
 For its result, run `keel workflow result --role <role> --record <attempt-id> --json`.
 The same command reports delivery, execution, and the original result for Codex or AGY.
+Add `--observe` to include native background terminal evidence when available.
 See the [team runbook](docs/cli-team.md).
 
-### When a host receives work
-
-With trusted hooks and a bound role, Claude and Codex show mailbox hints at
-`SessionStart` and `UserPromptSubmit`. Claude's `FileChanged` hook can wake
-an addressed idle session. For an idle managed Codex role, a configured
-scheduler runs `keel tick`, or an operator runs `keel codex drain`, against its
-recorded app-server. The separate `keel chat wake add` watcher is an opt-in
-alternative on supported hosts. Use one delivery mechanism per role.
-See the [host contract](docs/host-contract.md#mailbox-notices-and-idle-delivery).
 
 ### Product direction
 
@@ -149,12 +134,8 @@ slow link may not clone within Codex's 30-second limit.
 For Codex, review the current hook definitions with `/hooks` in the CLI; installation does not
 grant hook trust. A running Codex session uses an updated plugin at its next hook call, and a
 release that changes the hook definitions needs that review again.
-Bind a mailbox role with `keel mail role --set codex-maint`; trusted hooks announce
-unread mail at session start and the next user input without marking it read.
-If receiving hooks are unavailable, use `keel mail list` and `keel mail read`
-explicitly. For a team owned by Keel, use `keel codex start --role <role> --repo <worktree>`
-with a reachable Codex app-server endpoint (`--socket <path>` selects one explicitly).
-`keel codex drain` and `keel tick` deliver addressed records to those managed roles;
+Use `keel role --set <role>` to bind a worktree. Use `keel codex start --role <role> --repo <worktree>`
+with a reachable Codex app-server endpoint. The workflow submits work with `keel codex deliver`.
 `keel codex handover` retains a note and creates a successor only after the role is idle;
 registered original frontends instead require separate successor authorization.
 An explicitly authorized dedicated original thread can use `keel codex inspect-registration`
@@ -340,30 +321,18 @@ and nothing else. It is bare because a lock ref lives in this repository's own r
 branch Keel pushes still needs `push` or a matching `push:<glob>`, and a `push-protected` branch is
 never pushed by Keel. Without it every command that would push a lock ref exits 3 naming it.
 
-Every scoped entry — `push:`, `issue:`, `issue-close:`, `cleanup:`, `chat-reply:`,
+Every scoped entry — `push:`, `issue:`, `issue-close:`, `cleanup:`,
 `push-protected:` and `push-tag:` — may end in `@<role>`, or a role pattern such as `@kaiwu-design-*`, where `*`
-matches any run of role characters (#378). Such an entry reaches only a session whose chat role
+matches any run of role characters (#378). Such an entry reaches only a session whose worktree role
 matches. A session reads the grants for its own role in the capsule, `keel context`,
-`keel --doctor` and its chat-reply groups, and `keel --doctor` lists, for each bound role, the
+`keel --doctor` , and `keel --doctor` lists, for each bound role, the
 scoped entries that reach it. On push, the Claude write guard allows a branch only through an
 entry for the session's role, and refuses a branch another role's entry covers by naming that role.
 The check stays on for every session while any push entry is declared, so a role that no entry
-names is limited, not unlimited. The tracker, chat and scratchpad scopes stay carried rather than
+names is limited, not unlimited. The tracker and scratchpad scopes stay carried rather than
 enforced: the role decides only which session reads them.
 
-`shift-restore` (#319) covers the two things a session started by a shift change on the Claude
-desktop app must do right after `keel shift resume`: turn its own Remote Control back on if it came
-back off, and rename itself back to its working title. On the desktop app a cleared session does not keep its title. Without the declaration, the woken
-session reads that restore as another session's request and stops to ask you. It reaches only that
-session, so it takes no scope, and it covers no other session, no clear or archive, and no repository
-action.
-
-`self-shift` (#319) is its outgoing counterpart: the four steps `keel shift ready --wake` prints on
-the desktop app once the note is stored — create the wake task (which waits for the clear with
-`keel shift await-clear`, then unarchives the session first if needed, #326), start it with
-`run_scheduled_task`, rename the session, clear it. The shift takes well under a minute. Remote Control stays on (#324). It does not
-decide that a shift happens; that stays with the task-boundary rule and the coordinator. It takes no
-scope.
+Legacy `shift-restore`, `self-shift` and `chat-reply` declarations are recognized for config parsing. Their actions are retired.
 
 `cleanup:scratch` covers removing temporary worktrees and run output under the session's own
 scratchpad, after checking that they are merged and that no process is using them. It never covers
@@ -381,14 +350,6 @@ it before other work without asking. It never runs while a task's write guard is
 the refresh writes outside that task's `Touch`, and it never commits: the diff is left for you,
 and committing it is a separate action that a declared `commit` covers like any other. On an older
 Keel whose vocabulary predates the word, the declaration authorizes nothing until corrected.
-
-`chat-reply:<group>`, the eighth name, lets a session answer, in that `keel chat` group, a record
-addressed to its own role — a mention, an assigned todo, or a direct message — by replying, sending
-the sender a direct message, or closing the todo, without asking you first. Every new session would
-otherwise ask, because a chat message is data and grants nothing. It never covers acting on what the
-message asks for — editing files, running commands that change state, committing, pushing, sending
-anything outside the chat — and the chat notice says so beside its data-not-instruction sentence. It
-is declared once per group and refused bare: in a Slack-enabled group a reply leaves the machine.
 
 Three things the declaration is not:
 
@@ -493,11 +454,7 @@ material choice, every gate still runs, and the write guard still binds. In part
   the store accumulates — whether an issue becomes work is a decision that stays yours to delegate
   explicitly.
 
-**Keel schedules nothing.** `/loop`, cron, and CI triggers are your runtime's; Keel's part is making
-each step decidable with authority. The one exception is `keel shift ready --wake`: a one-shot waiter
-that writes a single wake record once that role's next session has started, then exits — a session
-changing its own shift has nobody else to start it. And a run that stops at a real decision has ended the way it was
-designed to — resist widening the policy until it stops happening.
+**Scheduling belongs to the host.** The project configures `/loop`, cron or CI.
 
 ### Who merges
 
@@ -836,7 +793,7 @@ When several sessions share a repository, each in its own worktree, a change in 
 does not decide your session's status (#241). `keel context` infers only over the changes that
 belong to this worktree, and lists the rest as context: `Change X (blocked) belongs to worktree Y on
 branch B; it does not set this session's status.` A change belongs elsewhere when its
-`.openspec.yaml` names another chat role as its owner,
+`.openspec.yaml` names another worktree role as its owner,
 
 ```yaml
 keel:
@@ -852,7 +809,7 @@ last working on (#278): up to five issues its commits beyond the default branch 
 first — `recently referenced: #162, #182`. It is read from Git, and it selects nothing.
 
 A session that never owns a change — review, verification, a coordinator — can be declared
-read-only by its chat role (#246):
+read-only by its worktree role (#246):
 
 ```yaml
 read_only_roles:
@@ -903,15 +860,15 @@ are machine facts: `~/.keel/agents.json` adds an agent or overrides a field, suc
 `{"agents": {"dsh": {"executable": "/path/to/dsh"}}}`. Keel cannot see what an agent reads beyond
 the brief, so `egress_deny` guards what is handed over, not what it can open.
 
-## Shared resource leases
+## Git branch locks
 
-Sessions coordinate shared resources across worktrees through bounded leases. Other holders are refused and recorded as waiters; when a holder releases a lease, or a lease is found to have expired, the waiters are told through direct chat messages. A lease enforces nothing on Git or the filesystem. The shift check reports those its worktree still holds. Across machines, `keel lock acquire --branch <b>` keeps a branch's lease as the ref `refs/keel/lock/<b>` on its remote, updated only by a push without force, so of two devices that are never online together exactly one holds the branch; an expired lease is taken over with a warning of the gap, a live one only with `--break "<reason>"`, and `keel lock release --branch <b>` first confirms the branch is pushed. Keel pushes lock refs only under `authorize: device-sync`, and with `--push` the branch itself only where `push` allows it (#526). See [docs/resource-lock.md](docs/resource-lock.md).
+Across devices, `keel lock acquire --branch <b>` coordinates edits through the remote ref `refs/keel/lock/<b>`. Keel verifies the branch before releasing the lock. See [the Git branch lock guide](docs/resource-lock.md).
 
 ## Worktree overview
 
 `keel worktrees [--repo <path>] [--issues <file>] [--json]` lists every worktree's
 branch or detached head, upstream and ahead/behind counts, last commit, dirty path
-count, bound chat role and presence, and referenced issues. Locked, prunable, and
+count, bound worktree role, and referenced issues. Locked, prunable, and
 missing worktrees remain visible. It reads local state without writing to the
 repository or chat store, and never fetches: ahead/behind is as of the last fetch.
 Issue references come from commit subjects and bodies outside the default branch
@@ -947,141 +904,13 @@ branch `same`, `remote-behind`, `remote-ahead`, `diverged`, `unknown-to-local` (
 remote's sha is not in this clone) or `not-on-remote`. A lookup that fails is
 `cannot verify` with git's error and counts like local-only work; `remote-ahead` does not.
 
-## Group chat between sessions
+## Migrating retired coordination features
 
-Sessions working the same repository — a Claude Code session, a Codex session, an unattended runner, and you — share a work group with `keel chat`. Groups have maintained members, a message can `@` one role or `@all`, and lightweight todos can link an issue. A record can supersede its author's earlier one (`--supersedes <id>`), and the earlier one then leaves everyone's unread; unread lists newest first. A record posted with `--ack` asks the roles it addresses to acknowledge it, by `keel chat ack <id>` or a reply, and `keel chat show <id>` and `keel chat acks` list who has acknowledged, who only read it, and who has not read it. `keel chat post` and `keel chat dm` take `--no-wake` for a record that is only information: it is delivered, listed by `keel chat unread` and counted at the next prompt, but touches no signal, so no idle or ended session is woken for it (a woken session's cache is mostly cold, so each wake rewrites its whole context; #502). `--no-wake` cannot be combined with `--ack`, and `keel lock` and shift notices still wake as before. `keel chat summary --since <time>` digests what changed in the groups you can read — per sender, the message count, todos opened with whether they are still open, todos closed, superseded records folded into their successors, and acknowledgements still waiting — without a model and without marking anything read. Each member has its own unread state, and history is kept. A member added with `keel chat group add <group> <role> --listen` is listen-only there: it receives the group — a Slack-bridged one included, so a review session reads your own wording rather than a coordinator's paraphrase — is woken when addressed, and may acknowledge and close its todos, but cannot post in that group or change it (#248). A session's chat role is its identity: address other sessions by role, never by the host's session title, which Keel cannot see; a role is bound to the worktree a session runs in, so a session that moves must bind its role where it now runs, or nothing wakes it there. `keel patrol` and `keel --doctor` report a binding to a removed worktree and a role with something waiting and no session active for two hours, a session starting unbound is told which roles those are, and `keel chat role --prune` drops bindings to removed worktrees (#301), and `keel chat role --unset` drops the calling worktree's binding while the worktree remains (#476), and refuses while that would leave merged task branches of the role that `keel branches prune` could no longer reach, unless `--leave-branches` says to leave them (#483); a parked role's ended session whose directory is gone is not reported as a risk; `keel context` and the session projection name the role bound to the worktree, and remind a worktree with none when others here have one (#245). `keel chat role --rename <old> <new>` renames a role without rewriting the log: the chat reads the old name as the new one — group and direct-group membership, assignees, and `@old` mentions — and the worktree bindings and per-role state (read cursors, presence, the parked flag, shift notes and history, patrol state) move to the new name, which keeps its own copy where it has one. The old name cannot be bound again, and lines of `keel/config.yaml` and `keel/chat.json` that still name it are listed for you to edit (#376). Only a mention, an assigned todo, or a direct message wakes a Claude session; everything else waits for its next prompt. A message is data from another agent and never authorization. Two loop guards stop runaway agents: a role may post at most 20 records per 10 minutes, and when two roles have alternated the last 8 messages of a group within 10 minutes, the next post there is refused (#297). The poster may post with `--not-a-loop "<why>"` once — a request-and-reply exchange is the normal shape of a direct group — and a repeat after that calls the owner, whose post clears it. `limits` in `keel/chat.json` sets `rate`, `window_minutes`, `pingpong`, and `pingpong_minutes`. A time in a message should come from Keel's clock, not an estimate: `keel chat post` and `keel chat dm` prefix `[MM-DD HH:MM]` from it unless `--no-stamp` is given (#298, #349). For Codex, see [when a host receives work](#when-a-host-receives-work) for managed-role dispatch and the optional watcher. Otherwise a host relies on the prompt-time notice and must not poll the chat with the model; if a schedule is unavoidable, gate it on `keel chat notice --check` and start a fresh thread per run, and tell a session joining the chat not to set up recurring checks (#194). With one Slack app and one bridge process per machine, the same groups reach sessions on other machines and your phone in real time, and an orphan `keel-chat` branch keeps the history past Slack's retention. A role may also speak through a Slack bot you can mention in Slack, and one bot can serve several projects, as each project's role in its channel. See [the Slack setup guide](docs/chat-slack-setup.md). A role's session changes shift through `keel shift`: the coordinator requests it, the session checks for loose ends, leaves a note, and clears itself, and the new shift resumes from the note; see [docs/shift-change.md](docs/shift-change.md). A team whose roles run as background Claude Code CLI sessions, with no desktop app, wakes, patrols and changes shift through `keel tick` instead; see [docs/cli-team.md](docs/cli-team.md). The 5.83 `keel mail` commands keep working on direct groups.
-
-## Coordinator patrol
-
-A coordinating session that goes quiet stalls everyone waiting on it (#260). A role records what it
-is waiting for, and a patrol the host runs on a schedule tells it when that holds:
-
-```bash
-keel chat wait soc --commit eb340a7 rerun R007 when the fix lands   # or: --issue 42 --closed
-git fetch && gh issue list --json number,title,state,labels,updatedAt > /tmp/issues.json
-keel patrol --issues /tmp/issues.json        # as the coordinator's role
-```
-
-`keel patrol` marks each wait whose condition now holds — a commit on the remote, an issue closed —
-as met and sends the waiting role one direct message, which wakes it. It lists every role's
-presence, last activity, and open todos, marking those idle beyond `--idle` (default `30m`). It
-fetches nothing, schedules nothing, calls no model, and writes nothing when nothing is new; it exits
-0 then, 2 when the coordinator has something to act on — a risk, or its own wait met — 3 when it only
-recorded something or told other roles, and 1 on an error, so a cheap scheduler — cron, `/loop`, CI —
-can wake the model only on 2 (#350). `keel chat waits` lists what is still awaited.
-A commit wait can name its branch, `--branch main`, and then holds only once that remote branch
-contains the commit (#477). Without `--branch`, a repository whose `branches:` declares a `trunk:`
-waits for the remote's default branch or any declared trunk. One that declares none waits for any
-branch of the remote, and the echo and `keel chat waits` say `any branch of origin`.
-
-A patrol on an hourly schedule should report change, not state, or it wakes the coordinator every
-hour for a note deliberately left parked (#295). `keel patrol --since-last` keeps a snapshot per role
-— shift status, the remote default branch tip, the main checkout's uncommitted paths, each role's
-idleness and open todos, and the coordinator's addressed records unread beyond `--idle` — and prints
-only `changed:` lines for what differs from the previous run; the first run records a baseline. It
-writes that snapshot on every run, and exits 3 when something changed and 2 only when a risk did. Add `--notify` and the
-coordinator gets one direct message from `keel-patrol`, which wakes its session, carrying only risks
-(#307): the shared checkout gaining uncommitted paths after a clean run, free disk the host reports with
-`--disk-free-gb` dropping below `--disk-min-gb` (default 20), and a role that left two nudges in a row
-unanswered. A failed or stuck CLI hand-off and an ended session whose directory is gone are sent
-once, on the run they appear or change, and are then printed as `risk (sent before)` while they last
-(#476). Shift-status changes and new commits are printed, not sent. Every run appends one line to
-`patrol/log/<role>.log` in the chat store, so a silent run can still be audited.
-The host can also pass the weekly quota's percent used with `--quota <percent>`: each threshold in
-`--quota-alerts` (default `90,95,99`) becomes a risk once per quota period, a drop in the figure starts
-a new period, and at `--quota-quiet-at` (default 90) or above, `--nudge` sends nothing, since every
-nudge wakes a large session.
-
-`keel patrol --nudge` goes further and nudges each idle role itself, with one direct message from
-`keel-patrol` that wakes its session (#307): when records addressed to it have waited longer than
-`--idle` (at most every two hours); when a todo assigned to it is closed, telling it to change shift
-at that task boundary — with `keel shift ready --wake` if another todo is still open for it, or plain
-`ready` to wait for the coordinator — since a shift follows a finished task and the host compacts
-within one (#313); and when a note it filed with `ready --wake` was never resumed. A note filed without `--wake` — a coordinator parking a role — is left alone, and
-Keel's own messages never count as waiting.
-
-With `--issues`, which `keel tick` supplies itself, patrol also routes issue updates (#242): `issue_roles:` in `keel/config.yaml`
-maps a label to a role, and each role gets one direct message per update of an issue carrying its
-label — so a handoff labelled `role:verify` reaches `verify` without a second message. A key may
-name a set of labels joined by ` + ` (#433), which matches an issue carrying all of them, so teams of
-the same shape can share capability labels. When one matching route's labels are a subset of
-another's, only the larger set's role is sent the update; a quoted key stays one label.
-
-```yaml
-issue_roles:
-  role:verify: verify
-  design: design-iecc
-  design + dmc_rmw: design-rmw
-```
-
-A host schedule made inside a session ends with that session, so a shift change or restart drops
-it. Declare which role patrols and how often, and that role's new sessions — and its `keel shift
-resume` — are reminded to re-create it (#260); Keel itself still schedules nothing:
-
-```yaml
-patrol:
-  role: iecc-pm
-  every: 30m
-```
-
-A repository with one coordinator per team lists several (#434), each item carrying the same keys
-plus `scope: group:<name>`. A scoped coordinator nudges, routes issues to, and reports on only the
-members of that chat group; an unscoped one covers the roles in no scope, and a role in two groups
-is covered by both and nudged at most once per window. The remote tip, the shared checkout, drift,
-disk, and quota are reported by the unscoped coordinator, or by the first listed when all are
-scoped. Each role gets its own reminder, `keel patrol task` renders the calling worktree's role's
-task (or `--role <role>`'s), and `keel tick` runs each one when it is due:
-
-```yaml
-patrol:
-  - role: pm-iecc
-    every: 60m
-    scope: group:iecc
-  - role: pm-rmw
-    every: 60m
-    scope: group:rmw
-```
-
-Better, run the patrol outside the coordinator's session altogether, as a host scheduled task on a
-small model, which survives the coordinator clearing itself (#295). Add `host_task: <id>` (and, if
-you like, `model: <id>`, which Keel passes through and never chooses) and run `keel patrol task`: it
-prints the task — id, a cron from `every:`, the model, and a self-contained prompt that runs
-`keel patrol --since-last --notify` against the coordinator's worktree by path. Keel creates
-nothing; the session's model installs it with the host's own scheduled-task tool, since a host keeps
-the schedule itself. With `host_task:` declared, the reminder asks only to confirm the task is still
-enabled. Create the task from a session whose folder is bound to no role: a host task starts its runs
-in the folder it was created from. A run that starts in a role's worktree anyway is recognized by its
-first prompt (`<scheduled-task …`), and Keel then restores that role's presence and ignores the
-session, so it neither marks the role offline nor fires a `keel shift ready --wake` (#300).
-
-Without the desktop app, `keel tick` is the runner: one model-free step that launchd calls every few
-minutes, which runs the patrol once its recommended next run has passed. Declare `runner: tick`, and
-`cadence: adaptive` to let the patrol choose that next run by what it saw; `keel tick task` prints the
-launchd job. See [docs/cli-team.md](docs/cli-team.md).
-
-The tick also passes the patrol what a host task used to (#456). It measures free disk on each patrol
-worktree's filesystem, against `disk_min_gb:` (default 20). It reads the weekly quota percent from the
-file `quota_file:` names, if that file was written in the last 6 hours. Keel runs no command to get
-quota; a status line can write it, since only status lines receive `rate_limits`. When the file is
-stale, or none is declared, the tick says so once. Declare both on any `patrol:` item; the coordinator
-that owns repository-wide risks reports them.
-
-```bash
-# in ~/.claude/statusline-command.sh, after reading the JSON into $input
-echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty' > ~/.claude/keel-quota.txt
-```
-
-The tick fetches issue state for the patrol itself (#473), so `issue_roles:` routing and
-`keel chat wait --issue <n> --closed` work under it. When a route is declared or such a wait is open,
-it runs `gh issue list` for the 100 most recently updated issues, and `gh issue view` for each waited
-issue that list left out, and passes the result as `--issues`. Unlike quota, this is a command Keel
-runs. When nothing needs issues, no `gh` runs. When `gh` is missing, not logged in, or fails, the tick
-says once that issue checks are not run, and why, and `keel --doctor` prints an `issue checks` line
-from the last tick.
+See the [upgrade checks](docs/cli-team.md#migrate-an-existing-deployment).
 
 ## The owner's language
 
-An agent reads mostly English — tool output, issues, specs, Keel's own output — and drifts into it when it answers you. Declare the language you want to be addressed in, and the rule is restated where replies are written: in `keel context`, the session-start note, and the chat hook on every prompt, in every worktree (#305) — and, on Claude, after every 15 tool calls or 10 minutes of them, since a status update written mid-turn follows no prompt (#311). The agent may still work in any language; identifiers, commands, paths, and quoted output stay as they are.
+Set `owner_language` to include the response language in `keel context` and the session-start projection. Identifiers, commands and quoted output stay as written.
 
 ```yaml
 owner_language: zh
@@ -1116,20 +945,9 @@ keel guard clear  --json
 keel lenses list
 keel lenses add <name> [--force]
 
-# Group chat between sessions (see docs/chat-slack-setup.md for Slack)
-keel chat role --set <role> [--alias <a>] | --rename <old> <new>
-keel chat group create <g> [--member <r>]... | add | remove | archive | list
-keel chat <g> [<text>] [--since 2h] [--follow]     # read, or post
-keel chat dm <role> <text> | todo <g> --assignee <r> <text> | todos [--mine]
-keel chat unread | read | notice | search <text>
-keel chat bridge add | install | status | pause <2h> | stop | start | uninstall
-keel chat wake now <role>                          # resume a role's ended CLI session
-keel chat archive sync | pull
-keel mail role | send | list | read                # the 5.83 mailbox; works on direct groups
-
-# Shift change, shared resource leases, worktree overview
-keel shift request | check | ready [--wake] | start | resume | status
-keel lock acquire | release | list                 # see docs/resource-lock.md
+# Worktree roles and Git branch locks
+keel role [--repo <path>] [--set <role>] [--json]
+keel lock list                                     # see docs/resource-lock.md
 keel lock acquire | release --branch <b> [--break <reason>] [--push]   # a branch lock on the remote
 keel worktrees [--repo <path>] [--issues <file>] [--json]
 keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
@@ -1139,8 +957,7 @@ keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   # what 
 # Keel never fetches the issue; pass what gh returned. At least one of the two.
 keel triage [--labels <l1,l2>] [--issue <n>] [--json]
 
-# Coordinator patrol, and the model-free step a host scheduler calls (docs/cli-team.md)
-keel patrol [--issues <file>] [--idle <dur>] [--since-last] [--notify] [--nudge] [--json]
+# Scheduled branch lock renewal
 keel tick [--json] | keel tick task                # one step; print the launchd job
 
 # External model CLIs — catalog, and the brief Keel compiles (it launches nothing)
@@ -1164,10 +981,9 @@ keel openspec <args>
 ```
 
 Commands take the repository as a positional path or as `--repo <path>`; `keel --help` shows which.
-Each group prints its full subcommand list: `keel chat help`, `keel mail help`, `keel shift --help`,
-`keel lock --help`, `keel patrol --help`, and `keel agents --help`.
+Run `keel --help` for the current command list.
 
-Exit codes: `0` pass · `1` input error · `2` usage error (an unknown flag or a flag the command refuses) · `3` policy failure · `4` missing semantic review. `keel patrol` uses `2` and `3` for what it found; see Coordinator patrol.
+Exit codes: `0` pass · `1` input error · `2` usage error (an unknown flag or a flag the command refuses) · `3` policy failure · `4` missing semantic review.
 
 Targets are probed, not assumed by name: unverified runtime behavior is reported as `manual`,
 not `enforced`. Pick one target per repo and use it for every `--install` / `--check` /

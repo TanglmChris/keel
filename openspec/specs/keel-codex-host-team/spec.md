@@ -159,24 +159,6 @@ Keel MUST negotiate the native capability required by a recovery request that re
 - **WHEN** an idle legacy role's original thread has a different native cwd
 - **THEN** explicit recover negotiates the required capability and restores the recorded cwd and runtime workspace roots on the original endpoint without rewriting the registry or starting a turn
 
-### Requirement: Managed mailbox delivery is independent across roles
-
-Both `keel tick` and `keel codex drain` SHALL allow an independent ready managed role to receive its addressed record while another role's delivery is awaiting an endpoint. Within each role, delivery SHALL stay serial and retain its existing claims, lock and refusal semantics. The command SHALL report delivery results by role in the existing order.
-
-#### Scenario: One endpoint has an uncertain result
-- **WHEN** two independently owned roles have addressed records and one endpoint withholds an acknowledgement
-- **THEN** the healthy role receives its record before that acknowledgement returns
-- **AND THEN** an uncertain result retains its claim and starts no later record for the affected role
-
-### Requirement: Independent Claude wake during managed delivery
-
-A tick SHALL start managed Codex delivery and allow an independently bound, eligible ended Claude CLI session to resume while a managed receipt is pending. It SHALL record the successful wake before waiting for the pending receipt. Shift hand-over and patrol SHALL follow both wake operations.
-
-#### Scenario: Another tick runs while the Codex receipt is held
-- **WHEN** an independent Claude role has an addressed record and another tick runs after its successful wake but before a managed Codex acknowledgement returns
-- **THEN** the later tick observes the recorded wake and does not resume that Claude session again for the same record
-- **AND** an ambiguous Codex receipt remains subject to the existing claim checks
-
 ### Requirement: Bounded resume of managed Codex threads
 The managed delivery and recovery paths SHALL request original thread metadata without hydrating historical turns. They SHALL retain the existing thread, admission checks, native policy and uncertain delivery semantics.
 

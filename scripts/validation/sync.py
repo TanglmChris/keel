@@ -624,9 +624,6 @@ def validate_branch_lock_race_scenario() -> int:
         if d.env(loser)["KEEL_CHAT_ROLE"] not in json.dumps(feat.get("waiters", [])):
             report(f"{label} `keel lock list` on the loser does not list it as a waiter on feat: {feat}")
             return 1
-        local = d.keel(winner, "lock", "acquire", "scratch-dir", "--for", "1h", "--note", "local lease")
-        if not _expect(label, "a local lease without --branch", local, 0, ("enforces nothing",), "stdout"):
-            return 1
     report("branch-lock-race scenario passed.")
     return 0
 
@@ -670,9 +667,8 @@ def validate_branch_lock_head_and_expiry_scenario() -> int:
             report(f"{label} the take-over should show the last head and the remote's sha: {output.strip()}")
             return 1
         chat = Path(d.git(d.b, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "keel-chat" / "groups"
-        records = "".join(f.read_text(encoding="utf-8") for f in chat.rglob("*") if f.is_file()) if chat.exists() else ""
-        if "feat" not in records or "pm" not in records:
-            report(f"{label} the previous holder's role has no chat record of the take-over.")
+        if chat.exists():
+            report(f"{label} taking a branch lock created retired chat state.")
             return 1
         # A live lock held elsewhere: only --break with a reason takes it.
         live = d.plant(f"keel-lock: held\n\nHolder: pm@live-22222222\nDevice: live-22222222\nSeq: 20\n"
@@ -701,11 +697,11 @@ def validate_branch_lock_head_and_expiry_scenario() -> int:
 
 
 def validate_branch_lock_release_scenario() -> int:
-    """#526 D9: release confirms the push, messages the waiter, and refuses otherwise."""
+    """#526 D9: release confirms the push, clears local waiters, and refuses otherwise."""
     label = "branch-lock-release:"
     with tempfile.TemporaryDirectory(prefix="keel-branch-release-") as raw:
         d = _Devices(Path(raw).resolve())
-        # Two worktrees of clone a on one chat store, as two devices, so the waiter can be messaged.
+        # Two worktrees of clone a on one Git common directory, acting as two devices.
         other = d.base / "a-other"
         d.git(d.a, "worktree", "add", "-q", "--detach", str(other))
         a_env = {**d.env(d.a), "KEEL_DEVICE": "laptop-aaaaaaaa"}
@@ -743,10 +739,10 @@ def validate_branch_lock_release_scenario() -> int:
             report(f"{label} release after the push should publish released with Head {tip[:8]}: "
                    f"{done.returncode} {done.stderr.strip()} {message}")
             return 1
-        chat = Path(d.git(d.a, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "keel-chat" / "groups"
-        records = "".join(f.read_text(encoding="utf-8") for f in chat.rglob("*") if f.is_file()) if chat.exists() else ""
-        if "released" not in records or "verify" not in json.dumps(sorted(str(p) for p in chat.rglob("*"))):
-            report(f"{label} the waiter verify has no message that feat was released.")
+        listing = json.loads(d.keel(d.a, "lock", "list", "--json", env=a_env).stdout)
+        feat = next((row for row in listing["branchLocks"] if row["branch"] == "feat"), {})
+        if feat.get("state") != "released" or feat.get("waiters") != []:
+            report(f"{label} release did not clear the local waiters: {feat!r}")
             return 1
     report("branch-lock-release scenario passed.")
     return 0
@@ -811,66 +807,6 @@ def _declare_in(d: _Devices, path: Path, text: str) -> None:
     d.git(path, "add", "keel/config.yaml")
     d.git(path, "commit", "-qm", "declare")
     d.git(path, "push", "-q", "origin", "HEAD")
-
-
-def validate_archive_carries_shift_notes_scenario() -> int:
-    """#526 D9: the chat archive carries hand-over notes written once under shift-notes/."""
-    label = "archive-carries-shift-notes:"
-    with tempfile.TemporaryDirectory(prefix="keel-archive-notes-") as raw:
-        base = Path(raw).resolve()
-        r = _Repo(base)
-        gh = base / "gh"
-        write_text(gh, "#!/bin/sh\necho PUBLIC\n")
-        gh.chmod(0o755)
-        env = {**r.env, "KEEL_CHAT_ROLE": "pm", "KEEL_CHAT_GH": str(gh)}
-        bound = run_keel(r.repo, "chat", "role", "--set", "pm", env=env)
-        if bound.returncode != 0:
-            report(f"{label} could not bind pm: {bound.stderr.strip()}")
-            return 1
-        chat = r.chat()
-        note = chat / "shift-notes" / "pm" / "20261116T080000Z-mac-1a2b3c4d.md"
-        write_text(note, "next: rerun R007 on 1b64e8c\n")
-        write_text(chat / "shift" / "pm.md", "the rewritten-in-place note\n")
-
-        def tree(ref: str, cwd: Path) -> list[str]:
-            return r.git("ls-tree", "-r", "--name-only", ref, cwd=cwd).split()
-
-        public = run_keel(r.repo, "chat", "archive", "sync", env=env)
-        if public.returncode != 0:
-            report(f"{label} archive sync failed: {public.stderr.strip()}")
-            return 1
-        files = tree("refs/heads/keel-chat", r.repo)
-        if "shift-notes/pm/20261116T080000Z-mac-1a2b3c4d.md" not in files:
-            report(f"{label} the local keel-chat commit does not carry the shift-notes file: {files}")
-            return 1
-        if any(name.startswith("shift/") for name in files):
-            report(f"{label} a rewritten-in-place shift/ file was archived: {files}")
-            return 1
-        if r.git("ls-remote", str(r.remote), "refs/heads/keel-chat"):
-            report(f"{label} a public repository with no archive_public pushed the archive.")
-            return 1
-        write_text(r.repo / "keel" / "chat.json", json.dumps({"archive": {"remote": "origin"}}) + "\n")
-        pushed = run_keel(r.repo, "chat", "archive", "sync", env=env)
-        if pushed.returncode != 0 or not r.git("ls-remote", str(r.remote), "refs/heads/keel-chat"):
-            report(f"{label} with archive.remote the archive should be pushed: {pushed.stdout} {pushed.stderr}")
-            return 1
-        second = base / "second"
-        subprocess.run(["git", "clone", "-q", str(r.remote), str(second)], env=r.env, check=True, capture_output=True)
-        write_text(second / "keel" / "chat.json", json.dumps({"archive": {"remote": "origin"}}) + "\n")
-        pulled = run_keel(second, "chat", "archive", "pull", env={**env, "KEEL_CHAT_ROLE": "verify"})
-        if pulled.returncode != 0:
-            report(f"{label} archive pull on a second clone failed: {pulled.stderr.strip()}")
-            return 1
-        copy = Path(r.git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=second)) / "keel-chat" / \
-            "shift-notes" / "pm" / "20261116T080000Z-mac-1a2b3c4d.md"
-        if not copy.exists():
-            report(f"{label} the second clone did not import the shift-notes file.")
-            return 1
-        if copy.read_bytes() != note.read_bytes():
-            report(f"{label} the imported note differs from the original.")
-            return 1
-    report("archive-carries-shift-notes scenario passed.")
-    return 0
 
 
 # --- the gates at the sync points (#526 D12) ---------------------------------------------
@@ -1113,7 +1049,7 @@ def validate_context_warns_local_only_scenario() -> int:
 
 
 def validate_context_lock_next_action_scenario() -> int:
-    """#526 D15: under the lock, context sends the session to acquire or resume before a task."""
+    """#526 D15: under the lock, context sends the session to acquire before a task."""
     from validation.common import ROOT, PLUGIN_ROOT, run_session_start_hook, session_start_context
     label = "context-lock-next-action:"
     with tempfile.TemporaryDirectory(prefix="keel-context-lock-") as raw:
@@ -1150,7 +1086,7 @@ def validate_context_lock_next_action_scenario() -> int:
         if "keel lock acquire --branch feat" not in projected:
             report(f"{label} the SessionStart projection does not show `keel lock acquire --branch feat`: {projected[:400]}")
             return 1
-        # pm on dev-b takes it and releases it; pm on dev-a is sent to resume.
+        # pm on dev-b takes it and releases it; pm on dev-a is sent to acquire.
         if run_keel(r.repo, "lock", "acquire", "--branch", "feat", "--break", "test", env=pm_b).returncode != 0:
             report(f"{label} pm@dev-b could not take feat.")
             return 1
@@ -1159,8 +1095,8 @@ def validate_context_lock_next_action_scenario() -> int:
             report(f"{label} pm@dev-b could not release feat: {released.stderr.strip()}")
             return 1
         resume = ctx(pm_a).get("nextAction", {})
-        if resume.get("kind") != "shift-resume" or resume.get("command") != "keel shift resume":
-            report(f"{label} a lock released by this role should send the session to `keel shift resume`, got {resume}")
+        if resume.get("kind") != "lock-acquire" or resume.get("command") != "keel lock acquire --branch feat":
+            report(f"{label} a lock released by this role should prompt acquisition, got {resume}")
             return 1
         if run_keel(r.repo, "lock", "acquire", "--branch", "feat", env=pm_a).returncode != 0:
             report(f"{label} pm@dev-a could not acquire feat.")
@@ -1170,269 +1106,6 @@ def validate_context_lock_next_action_scenario() -> int:
             report(f"{label} with this device holding a live lock, nextAction should be task-start, got {mine}")
             return 1
     report("context-lock-next-action scenario passed.")
-    return 0
-
-
-# --- keel shift (#526 D9, D14, D16, D17) ----------------------------------------------
-
-def _shift_json(path: Path, env: dict[str, str], *args: str) -> tuple[int, dict]:
-    result = run_keel(path, "shift", *args, "--json", env=env)
-    try:
-        return result.returncode, json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return result.returncode, {"raw": result.stdout + result.stderr}
-
-
-def validate_shift_check_stash_and_notes_scenario() -> int:
-    """#526 D16: a stash of this branch holds the shift; other local-only work is a note."""
-    label = "shift-check-stash-and-notes:"
-    with tempfile.TemporaryDirectory(prefix="keel-shift-stash-") as raw:
-        base = Path(raw).resolve()
-        r = _Repo(base)
-        env = {**r.env, "KEEL_CHAT_ROLE": "pm", "KEEL_DEVICE": "dev-a"}
-        r.git("checkout", "-qb", "feat")
-        r.git("push", "-qu", "origin", "feat")
-        r.git("checkout", "-qb", "other")
-        (r.repo / "seed").write_text("other change\n", encoding="utf-8")
-        r.git("stash", "push", "-q")
-        r.git("checkout", "-q", "feat")
-        # Modern Git rejects storing an ordinary commit as a stash. Generate
-        # a real stash object without adding a branch-shaped reflog entry.
-        (r.repo / "seed").write_text("custom stash change\n", encoding="utf-8")
-        loose = r.git("stash", "create", "detached")
-        r.git("checkout", "--", "seed")
-        r.git("stash", "show", "--stat", loose)
-        r.git("stash", "store", "-m", "custom message", loose)
-        (r.repo / "seed").write_text("feat change\n", encoding="utf-8")
-        r.git("stash", "push", "-q")
-        r.git("branch", "scratch", "main")
-        r.git("checkout", "-q", "scratch")
-        r.commit("s1")
-        r.git("checkout", "-q", "feat")
-        code, data = _shift_json(r.repo, env, "check")
-        items = data.get("items", [])
-        stash_items = [i for i in items if i.get("kind") == "stash"]
-        for failed, why in ((code != 1, f"the check should exit 1, got {code}"),
-                            (len(stash_items) != 1, f"expected exactly one stash item, got {items}"),
-                            (bool(stash_items) and "feat" not in stash_items[0].get("detail", ""), f"the stash item does not name feat: {stash_items}")):
-            if failed:
-                report(f"{label} {why}")
-                return 1
-        notes = " ".join(data.get("notes", []))
-        for needle in ("scratch", "on other", "custom message", "keel sync status"):
-            if needle not in notes:
-                report(f"{label} the notes do not name {needle!r}: {data.get('notes')}")
-                return 1
-        ref = next((s.split(":")[0] for s in r.git("stash", "list").splitlines() if "on feat" in s), None)
-        r.git("stash", "drop", "-q", ref)
-        code, data = _shift_json(r.repo, env, "check")
-        if code != 0:
-            report(f"{label} with the feat stash dropped the check should exit 0: {data.get('items')}")
-            return 1
-        _declare(r, "authorize:\n  - device-sync\nsync:\n  lock: true\n")
-        r.git("add", "keel/config.yaml")
-        r.git("commit", "-qm", "lock")
-        r.git("push", "-q", "origin", "feat")
-        if run_keel(r.repo, "lock", "acquire", "--branch", "feat", env=env).returncode != 0:
-            report(f"{label} could not acquire feat.")
-            return 1
-        code, data = _shift_json(r.repo, env, "check")
-        if not any("keel shift ready" in n and "releases" in n for n in data.get("notes", [])):
-            report(f"{label} a held lock should be a note that `keel shift ready` releases it: {data.get('notes')}")
-            return 1
-    report("shift-check-stash-and-notes scenario passed.")
-    return 0
-
-
-def _archived_devices(base: Path) -> _Devices:
-    d = _Devices(base, config=_LOCK_CONFIG)
-    for path in (d.a, d.b):
-        write_text(path / "keel" / "chat.json", json.dumps({"archive": {"remote": "origin"}}) + "\n")
-        info = path / ".git" / "info" / "exclude"
-        info.write_text(info.read_text(encoding="utf-8") + "keel/chat.json\n", encoding="utf-8")
-    return d
-
-
-def _note_body(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.exists() else ""
-
-
-def validate_shift_ready_releases_lock_scenario() -> int:
-    """#526 D9, D16: ready releases the lock with the archived note and lists what stays local."""
-    label = "shift-ready-releases-lock:"
-    with tempfile.TemporaryDirectory(prefix="keel-shift-ready-") as raw:
-        base = Path(raw).resolve()
-        d = _archived_devices(base)
-        env = d.env(d.a)
-        if d.keel(d.a, "lock", "acquire", "--branch", "feat").returncode != 0:
-            report(f"{label} could not acquire feat.")
-            return 1
-        d.git(d.a, "branch", "scratch", "feat")
-        d.git(d.a, "checkout", "-q", "scratch")
-        d.git(d.a, "commit", "-q", "--allow-empty", "-m", "local only")
-        d.git(d.a, "checkout", "-q", "feat")
-        chat = Path(d.git(d.a, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "keel-chat"
-        # A remote that cannot be reached: ready refuses and stores nothing.
-        d.git(d.a, "remote", "set-url", "origin", str(base / "nowhere.git"))
-        failed = run_keel(d.a, "shift", "ready", "next: rerun R007", env=env)
-        if failed.returncode != 1 or (chat / "shift" / "pm.md").exists() or (chat / "shift-notes").exists():
-            report(f"{label} with the remote unreachable ready should exit 1 and store nothing: {failed.returncode} "
-                   f"{failed.stderr.strip()[:300]}")
-            return 1
-        d.git(d.a, "remote", "set-url", "origin", str(d.remote))
-        done = run_keel(d.a, "shift", "ready", "next: rerun R007", env=env)
-        if done.returncode != 0:
-            report(f"{label} ready should succeed: {done.stderr.strip()[:400]}")
-            return 1
-        message = d.lock_message()
-        if _trailer(message, "keel-lock") != "released":
-            report(f"{label} the lock should be released: {message}")
-            return 1
-        head = d.git(d.a, "rev-parse", "HEAD")
-        if _trailer(message, "Head") != head:
-            report(f"{label} the released Head should be {head[:8]}: {message}")
-            return 1
-        note_path = _trailer(message, "Note") or ""
-        if not note_path.startswith("shift-notes/pm/"):
-            report(f"{label} Note should name a shift-notes/pm/ file: {note_path!r}")
-            return 1
-        if "next: rerun R007" not in _note_body(chat / note_path):
-            report(f"{label} the file Note names does not hold the note: {note_path!r}")
-            return 1
-        archived = d.git(d.a, "ls-tree", "-r", "--name-only", "refs/heads/keel-chat").split()
-        if note_path not in archived:
-            report(f"{label} the archive does not carry {note_path}: {archived}")
-            return 1
-        stored = _note_body(chat / "shift" / "pm.md")
-        if "## Not on the remote at hand-over" not in stored or "scratch" not in stored.split("## Not on the remote at hand-over")[1]:
-            report(f"{label} the stored note should end with the local-only section naming scratch: {stored}")
-            return 1
-    with tempfile.TemporaryDirectory(prefix="keel-shift-ready-off-") as raw:
-        base = Path(raw).resolve()
-        r = _Repo(base)
-        env = {**r.env, "KEEL_CHAT_ROLE": "pm"}
-        chat = r.chat()
-        plain = run_keel(r.repo, "shift", "ready", "just the text", env=env)
-        body = _note_body(chat / "shift" / "pm.md")
-        for failed, why in ((plain.returncode != 0, f"ready with nothing to list failed: {plain.stderr.strip()}"),
-                            (not body.rstrip().endswith("just the text"), f"the note should end with the text given: {body!r}"),
-                            ("Not on the remote" in body, f"with nothing to list the note carries a section: {body!r}")):
-            if failed:
-                report(f"{label} {why}")
-                return 1
-        run_keel(r.repo, "shift", "resume", env=env)
-        r.git("branch", "scratch", "main")
-        r.git("checkout", "-q", "scratch")
-        r.commit("s1")
-        r.git("checkout", "-q", "main")
-        listed = run_keel(r.repo, "shift", "ready", "with a branch left", env=env)
-        body = _note_body(chat / "shift" / "pm.md")
-        for failed, why in ((listed.returncode != 0, f"ready without the declaration failed: {listed.stderr.strip()}"),
-                            ("## Not on the remote at hand-over" not in body, f"the section is missing: {body!r}"),
-                            ("scratch" not in body, f"the section does not name scratch: {body!r}")):
-            if failed:
-                report(f"{label} {why}")
-                return 1
-        if r.git("for-each-ref", "refs/keel/"):
-            report(f"{label} without the declaration a lock ref was written.")
-            return 1
-    report("shift-ready-releases-lock scenario passed.")
-    return 0
-
-
-def validate_shift_resume_takes_over_scenario() -> int:
-    """#526 D14: resume is the takeover: switch, acquire, pull the archive, print the note."""
-    label = "shift-resume-takes-over:"
-    with tempfile.TemporaryDirectory(prefix="keel-shift-resume-") as raw:
-        base = Path(raw).resolve()
-        d = _archived_devices(base)
-        a_env = d.env(d.a)
-        if d.keel(d.a, "lock", "acquire", "--branch", "feat").returncode != 0:
-            report(f"{label} could not acquire feat on a.")
-            return 1
-        d.git(d.a, "commit", "-q", "--allow-empty", "-m", "a's last commit")
-        d.git(d.a, "push", "-q", "origin", "feat")
-        head = d.git(d.a, "rev-parse", "HEAD")
-        ready = run_keel(d.a, "shift", "ready", f"next: verify feat @ {head[:10]}", env=a_env)
-        if ready.returncode != 0:
-            report(f"{label} a could not hand over: {ready.stderr.strip()[:300]}")
-            return 1
-        d.git(d.b, "checkout", "-q", "main")
-        b_env = {**_git_env(), "KEEL_CHAT_ROLE": "pm"}
-        run_keel(d.b, "chat", "role", "--set", "pm", env=b_env)
-        resumed = run_keel(d.b, "shift", "resume", env=b_env)
-        if resumed.returncode != 0:
-            report(f"{label} resume on b failed: {resumed.stderr.strip()[:400]}")
-            return 1
-        if d.git(d.b, "rev-parse", "--abbrev-ref", "HEAD") != "feat" or d.git(d.b, "rev-parse", "HEAD") != head:
-            report(f"{label} b should be on feat at a's head {head[:8]}.")
-            return 1
-        holder = _trailer(d.lock_message(), "Holder") or ""
-        if _trailer(d.lock_message(), "keel-lock") != "held":
-            report(f"{label} the lock should be held after b's resume: {d.lock_message()}")
-            return 1
-        if not holder.startswith("pm@"):
-            report(f"{label} the holder should be pm at b's device, got {holder!r}")
-            return 1
-        if f"next: verify feat @ {head[:10]}" not in resumed.stdout:
-            report(f"{label} resume should print a's note: {resumed.stdout[:400]}")
-            return 1
-        # A third clone: a dirty worktree, then a live lock held elsewhere, are refused.
-        c = d.clone("c", "pm")
-        d.git(c, "checkout", "-q", "main")
-        c_env = {**_git_env(), "KEEL_CHAT_ROLE": "pm"}
-        run_keel(c, "chat", "role", "--set", "pm", env=c_env)
-        (c / "untracked.txt").write_text("x\n", encoding="utf-8")
-        dirty = run_keel(c, "shift", "resume", env=c_env)
-        if not _expect(label, "resume over an untracked file", dirty, 1, ("untracked.txt",)):
-            return 1
-        (c / "untracked.txt").unlink()
-        held = run_keel(c, "shift", "resume", env=c_env)
-        if not _expect(label, "resume while b holds feat live", held, 1, (holder,)):
-            return 1
-        if "next: verify" in held.stdout:
-            report(f"{label} a refused resume printed the note as current.")
-            return 1
-    report("shift-resume-takes-over scenario passed.")
-    return 0
-
-
-def validate_handover_waits_for_lock_scenario() -> int:
-    """#526 D17: a queued hand-over starts no session while another device holds the branch."""
-    label = "handover-waits-for-lock:"
-    with tempfile.TemporaryDirectory(prefix="keel-handover-lock-") as raw:
-        base = Path(raw).resolve()
-        d = _Devices(base)
-        if d.keel(d.b, "lock", "acquire", "--branch", "feat").returncode != 0:
-            report(f"{label} b could not acquire feat.")
-            return 1
-        d.git(d.a, "fetch", "-q", "origin", "+refs/keel/lock/*:refs/keel/lock/*")
-        a_env = d.env(d.a)
-        run_keel(d.a, "chat", "role", "--set", "pm", env=a_env)
-        chat = Path(d.git(d.a, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "keel-chat"
-        write_text(chat / "shift" / "queue" / "pm.json", json.dumps({
-            "role": "pm", "session": "11111111-2222-3333-4444-555555555555", "pid": None,
-            "worktree": str(d.a), "requested_at": "2026-11-16T08:00:00+08:00", "state": "pending"}))
-        calls = base / "claude.log"
-        stub = base / "claude"
-        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\n'
-                        'case "$1" in agents) echo "[]";; esac\nexit 0\n', encoding="utf-8")
-        stub.chmod(0o755)
-        tick = run_keel(Path("/"), "tick", "--repo", str(d.a), env={**a_env, "KEEL_CLAUDE": str(stub)})
-        started = [line for line in (calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []) if "--bg" in line]
-        if started:
-            report(f"{label} a session was started while b holds feat: {started} {tick.stdout[-300:]}")
-            return 1
-        entry = json.loads((chat / "shift" / "queue" / "pm.json").read_text(encoding="utf-8"))
-        holder = _trailer(d.lock_message(), "Holder") or ""
-        if "feat" not in str(entry.get("waiting_on")) or holder not in str(entry.get("waiting_on")):
-            report(f"{label} the entry should wait naming feat and {holder}: {entry}")
-            return 1
-        shown = run_keel(d.a, "shift", "status", env=a_env)
-        if "feat" not in shown.stdout or holder not in shown.stdout:
-            report(f"{label} `keel shift status` does not name feat and the holder: {shown.stdout[:400]}")
-            return 1
-    report("handover-waits-for-lock scenario passed.")
     return 0
 
 
@@ -1490,116 +1163,6 @@ def validate_tick_renews_and_pushes_scenario() -> int:
             report(f"{label} no device-sync must leave network untouched: {log.read_text()}")
             return 1
     report("tick-renews-and-pushes scenario passed.")
-    return 0
-
-
-def validate_prompt_hook_renews_when_due_scenario() -> int:
-    label = "prompt-hook-renews-when-due:"
-    with tempfile.TemporaryDirectory(prefix="keel-prompt-sync-") as raw:
-        base = Path(raw)
-        d = _Devices(base)
-        env, log = _git_wrapper(base)
-        env["KEEL_DEVICE"] = "dev-a"
-        d.keel(d.a, "lock", "acquire", "--branch", "feat", env=env)
-        message = d.lock_message()
-        # The commit trailer is the public lease clock; 15 minutes left means renewal is due.
-        from datetime import datetime, timedelta, timezone
-        due = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
-        message = message.replace(_trailer(message, "Expires"), due)
-        d.plant(message, d.lock_sha())
-        d.git(d.a, "fetch", "-q", "origin", "+refs/keel/lock/feat:refs/keel/lock/feat")
-        before = int(_trailer(message, "Seq"))
-        payload = json.dumps({"cwd": str(d.a)})
-        def prompt() -> subprocess.CompletedProcess[str]:
-            from validation.common import ROOT
-            return subprocess.run(["node", str(ROOT / "bin/keel.js"), "chat", "hook", "user-prompt-submit"],
-                                  input=payload, cwd="/", env=env, text=True, capture_output=True)
-        first, second = prompt(), prompt()
-        if first.returncode or second.returncode or int(_trailer(d.lock_message(), "Seq")) != before + 1:
-            report(f"{label} two due prompts must renew only once: {first.stdout} {first.stderr} / {second.stdout} {second.stderr}")
-            return 1
-        message = d.lock_message().replace(_trailer(d.lock_message(), "Expires"), due)
-        d.plant(message, d.lock_sha())
-        d.git(d.a, "fetch", "-q", "origin", "+refs/keel/lock/feat:refs/keel/lock/feat")
-        state = d.a / ".git/keel-chat/lock-renewals.json"
-        state.unlink(missing_ok=True)
-        d.git(d.a, "remote", "set-url", "origin", str(base / "gone"))
-        failed = prompt()
-        if failed.returncode or failed.stdout or failed.stderr:
-            report(f"{label} unreachable remote must stay quiet and exit 0: {failed}")
-            return 1
-        # A foreign lock in the last fetched refs makes no network calls.
-        d.git(d.a, "remote", "set-url", "origin", str(d.remote))
-        message = message.replace("Device: dev-a", "Device: dev-b")
-        d.plant(message, d.lock_sha())
-        d.git(d.a, "fetch", "-q", "origin", "+refs/keel/lock/feat:refs/keel/lock/feat")
-        log.write_text("")
-        prompt()
-        if _logged(log, "push") or _logged(log, "ls-remote") or _logged(log, "fetch"):
-            report(f"{label} a foreign lock must not renew: {log.read_text()}")
-            return 1
-    report("prompt-hook-renews-when-due scenario passed.")
-    return 0
-
-
-def validate_patrol_old_local_only_risk_scenario() -> int:
-    label = "patrol-old-local-only-risk:"
-    with tempfile.TemporaryDirectory(prefix="keel-patrol-sync-") as raw:
-        base = Path(raw)
-        r = _Repo(base)
-        r.git("checkout", "-qb", "feat")
-        wrap, log = _git_wrapper(base)
-        wrap["KEEL_CHAT_ROLE"] = "pm"
-        run_keel(r.repo, "chat", "role", "--set", "verify", env=_git_env())
-        def commit_at(hours: int) -> None:
-            env = {**r.env, "GIT_COMMITTER_DATE": f"{int(time.time()) - hours * 3600} +0000"}
-            subprocess.run(["git", "commit", "--allow-empty", "-qm", "work"], cwd=r.repo, env=env, check=True)
-        commit_at(30)
-        def patrol() -> subprocess.CompletedProcess[str]:
-            return run_keel(r.repo, "patrol", "--since-last", "--notify", env=wrap)
-        def records(needle: str) -> list[str]:
-            files = (r.chat() / "groups/dm-keel-patrol--pm/log").glob("*.md")
-            return [f.read_text() for f in files if needle in f.read_text() and "kind: message" in f.read_text()]
-        log.write_text("")
-        runs = [patrol(), patrol(), patrol()]
-        sent = records("feat")
-        if len(sent) != 1:
-            report(f"{label} keel-patrol must send one old feat risk, got {len(sent)}: {[x.stdout for x in runs]}")
-            return 1
-        if "verify" not in sent[0]:
-            report(f"{label} old branch risk must name covered role verify: {sent}")
-            return 1
-        commit_at(0)
-        patrol()
-        if len(records("feat")) != 1:
-            report(f"{label} growing feat must not send its risk twice")
-            return 1
-        r.git("checkout", "-qb", "recent", "origin/main")
-        commit_at(2)
-        recent = patrol()
-        if "recent" in recent.stdout:
-            report(f"{label} two-hour work should add no risk: {recent.stdout}")
-            return 1
-        r.git("checkout", "-q", "main")
-        for i in range(20):
-            (r.repo / f"dirty{i}").write_text("uncommitted")
-        dirty = patrol()
-        if "local-only" in dirty.stdout and "main" in dirty.stdout:
-            report(f"{label} dirty paths alone should add no main risk: {dirty.stdout}")
-            return 1
-        for i in range(20):
-            (r.repo / f"dirty{i}").unlink()
-        (r.repo / "seed").write_text("stash this")
-        env = {**r.env, "GIT_COMMITTER_DATE": f"{int(time.time()) - 3 * 86400} +0000"}
-        subprocess.run(["git", "stash", "push", "-qm", "old stash"], cwd=r.repo, env=env, check=True)
-        patrol(); patrol()
-        if len(records("stash@{0}")) != 1:
-            report(f"{label} old stash must send one standing risk: {records('stash')}")
-            return 1
-        if _logged(log, "fetch") or _logged(log, "ls-remote"):
-            report(f"{label} patrol must use only local refs: {log.read_text()}")
-            return 1
-    report("patrol-old-local-only-risk scenario passed.")
     return 0
 
 

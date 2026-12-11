@@ -94,24 +94,21 @@ Usage:
   keel gate change-close [repo] [--change name] --action sync|archive [--base git-ref] [--json]
   keel guard start|status|clear [repo] [--change name] [--task id] [--force] [--json]
   keel lenses list|add [name] [repo] [--force]
-  keel chat role|group|post|dm|unread|read|show|<group> ... [--repo path]   (group chat between sessions; see keel chat help)
-  keel mail role|send|list|read|hook [repo] ...   (cross-host mailbox; see keel mail help)
+  keel role [--repo <path>] [--set <name>] [--json]     (worktree identity)
   keel triage [repo] [--labels <l1,l2>] [--issue <n>] [--json]
   keel agents [name] [--repo path] [--json]   (external model CLIs, read on demand; Keel launches none)
   keel feedback "<one sentence>" [--command <cmd>] [--output-file <file>] [--expected <t>] [--repro <t>] [--impact <t>] [--doctor] [--create [--confirmed]]   (draft a redacted issue for Keel; creates nothing without --create)
   keel branches [repo] [--role <role>] [--json]   (a role's merged task branches, with their sha; fetches and deletes nothing)
   keel branches prune [repo] [--role <role>] [--json]   (delete them, local and remote, under authorize: delete-branch:merged; exit 3 without it)
-  keel shift request|check|ready|start|resume|status ...   (a role's shift change; see keel shift --help)
-  keel lock acquire|release|list ...                    (shared resource leases; see keel lock --help)
+  keel lock list [--repo <path>] [--json]               (Git branch locks as last fetched)
   keel lock acquire|release --branch <b> [--break <reason>] [--push]   (a branch lock kept on the remote; device-sync)
   keel worktrees [--repo <path>] [--issues <file>] [--json] (read-only worktree overview)
   keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
-  keel patrol [--issues <file>] [--idle <dur>] [--since-last [--notify]] [--nudge] [--json] [--repo <path>]   (the coordinator's patrol; keel patrol task prints its schedule)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
-  keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--json]
+  keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
-  keel codex status|start|deliver|handover|drain|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
+  keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)
   keel codex result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read the original workflow attempt result)
   keel codex inspect-registration --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
@@ -120,10 +117,10 @@ Usage:
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]
   keel agy list [--repo <path>] [--json]               (read local managed AGY role registrations offline)
-  keel agy status|start|deliver|result|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
+  keel agy status|start|deliver|result|handover [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
   keel agy status [--repo <path>] --role <role> --record <id> [--json]   (read the durable AGY delivery receipt locally)
   keel agy result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read a saved explicit AGY attempt result locally)
-  keel tick [--repo <path>] [--json]                   (one model-free step for a host scheduler; keel tick task prints the job)
+  keel tick [--repo <path>] [--json]                   (renew authorized Git branch locks; keel tick task prints the job)
   keel openspec [args...]
   keel --init [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update]
   keel --install [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update] [--with-git-hooks]
@@ -1588,7 +1585,7 @@ function adoptClaudeSessions(options) {
   const named = (row) => `${row.name || row.sessionId.slice(0, 8)} (${row.id || row.sessionId.slice(0, 8)})`;
   if (!options.adopt) {
     updateLine(component, "manual", `${older.length} started before the plugin was installed and still run the skills they loaded: `
-      + `${older.map(named).join(", ")}; \`keel --update --adopt\` restarts the idle ones, and a shift change starts its new session on the installed plugin`);
+      + `${older.map(named).join(", ")}; \`keel --update --adopt\` restarts the idle ones, or restart an individual session from its native host`);
     return true;
   }
   const adopted = [];
@@ -1626,7 +1623,7 @@ function adoptClaudeSessions(options) {
   }
   const parts = [];
   if (adopted.length) parts.push(`adopted ${adopted.join(", ")} — restarted on the installed plugin, same session, no turn run`);
-  if (left.length) parts.push(`left ${left.join("; ")} — each adopts at its next shift change or another --adopt`);
+  if (left.length) parts.push(`left ${left.join("; ")} — retry --adopt when idle`);
   if (failed.length) parts.push(`could not adopt ${failed.join("; ")}`);
   updateLine(component, failed.length ? "failed" : "updated", parts.join("; "));
   return failed.length === 0;
@@ -2699,8 +2696,6 @@ function runDoctor(options) {
   printMergeSurface(repo);
   printFastPrePushSurface(repo);
   printSourceRepoCliResolution(repo);
-  printChatRoleDrift(repo);
-  printTickIssueChecks(repo);
   printTickHeartbeat(repo);
   printMergedBranches(repo);
   printSyncDoctor(repo);
@@ -2709,8 +2704,6 @@ function runDoctor(options) {
   return authorizationOk ? checkStatus : 1;
 }
 
-// Chat role bindings that drifted from where sessions run (#301 D3). Nothing
-// is printed without a chat store that binds roles.
 // A launchd job that names a node an upgrade removed fails silently every
 // interval (#387); the report does not change doctor's exit status, since the
 // job belongs to the machine and not to this repository.
@@ -2719,6 +2712,11 @@ function printLaunchdJobs() {
   if (!jobs.length) return;
   let problems = 0;
   for (const job of jobs) {
+    if (job.retired) {
+      problems += 1;
+      printDoctorLine("launchd", "problem", `${job.name} is a retired chat job; remove it using the host scheduler.`);
+      continue;
+    }
     if (!job.exists) {
       problems += 1;
       printDoctorLine(
@@ -2748,33 +2746,10 @@ function printLaunchdJobs() {
 // `keel branches`, never a deletion.
 // The issue state `keel tick` last recorded (#473 D3); nothing when no tick
 // has fetched here.
-function printTickIssueChecks(repo) {
-  let where = null;
-  try {
-    where = require("../src/core/chat/store").locate(repo);
-  } catch {
-    where = null;
-  }
-  if (!where) return;
-  const file = path.join(where.root, "tick", "state.json");
-  let issues = null;
-  try {
-    issues = JSON.parse(fs.readFileSync(file, "utf8")).issues || null;
-  } catch {
-    issues = null;
-  }
-  if (!issues || !issues.state) return;
-  if (issues.state === "failed") printDoctorLine("issue checks", "not checked", `${issues.text} (tick at ${issues.at})`);
-  else if (issues.state === "read") printDoctorLine("issue checks", "ok", `last read by \`keel tick\` at ${issues.at}`);
-  else printDoctorLine("issue checks", "ok", "nothing needs them: no issue_roles route and no issue wait");
-}
-
-// Whether `keel tick` has run lately, from the trace it leaves in its own state
-// (#510); the host is not asked. Nothing for a repository that uses no tick.
 function printTickHeartbeat(repo) {
   let where = null;
   try {
-    where = require("../src/core/chat/store").locate(repo);
+    where = require("../src/core/role-state").locate(repo);
   } catch {
     where = null;
   }
@@ -2796,14 +2771,13 @@ function printSyncDoctor(repo) {
     return;
   }
   printDoctorLine("sync", "declared", `lock: ${declared.lock}, ttl ${declared.ttl}`);
-  const store = require("../src/core/chat/store");
+  const store = require("../src/core/role-state");
   const where = store.locate(repo);
   if (!where) return;
   const lock = require("../src/core/lock");
   const device = lock.existingDeviceId(where);
   const heartbeat = require("../src/core/tick").heartbeat(where);
-  const renewal = heartbeat.at ? `tick (${heartbeat.text}); prompt hook on Claude when due`
-    : "prompt hook on Claude when due; tick has no recorded run here";
+  const renewal = heartbeat.at ? `tick (${heartbeat.text})` : "tick has no recorded run here";
   printDoctorLine("sync device", "ok", `${device || "no device id yet"}; renewal: ${renewal}`);
   for (const held of lock.branchLocks(where, repo).filter((row) => row.state === "held" && row.device === device)) {
     const renewed = spawnSync("git", ["log", "-1", "--format=%cI", held.sha], {
@@ -2817,7 +2791,7 @@ function printSyncDoctor(repo) {
 function printMergedBranches(repo) {
   let where = null;
   try {
-    where = require("../src/core/chat/store").locate(repo);
+    where = require("../src/core/role-state").locate(repo);
   } catch {
     where = null;
   }
@@ -2839,23 +2813,6 @@ function printMergedBranches(repo) {
     return;
   }
   printDoctorLine("branches", "merged", `${counts.join(", ")} merged task branch(es) may be deleted; \`keel branches --role <role>\` lists them`);
-}
-
-function printChatRoleDrift(repo) {
-  let where = null;
-  try {
-    where = require("../src/core/chat/store").locate(repo);
-  } catch {
-    where = null;
-  }
-  if (!where || !fs.existsSync(path.join(where.root, "roles.json"))) return;
-  const drift = require("../src/core/chat/drift");
-  const lines = drift.driftLines(drift.roleDrift(where));
-  if (!lines.length) {
-    printDoctorLine("chat roles", "ok", "every binding points at a worktree, and no role with something waiting has gone unattended");
-    return;
-  }
-  for (const line of lines) printDoctorLine("chat roles", "drift", line.text);
 }
 
 // Only meaningful in Keel's own repository: a bare `keel` resolves to the
@@ -2958,7 +2915,7 @@ function printStandingAuthorizationSurface(repo) {
   if (entries.some((entry) => entry.role)) {
     let bound = [];
     try {
-      const store = require("../src/core/chat/store");
+      const store = require("../src/core/role-state");
       const where = store.locate(repo);
       if (where) bound = [...new Set(Object.values(store.readRoles(where.root)).map((name) => store.canonicalRole(where.root, name)))].sort();
     } catch {
@@ -3558,6 +3515,14 @@ function main() {
     return 1;
   }
 
+  const action = process.argv[2];
+  if (["chat", "mail", "shift", "patrol"].includes(action)) {
+    process.stderr.write(`keel ${action}: retired. Use native session controls and explicit workflow delivery.\n`);
+    return 2;
+  }
+  if (process.argv[2] === "role") {
+    return require("../src/core/role-state").runRole(process.argv.slice(3));
+  }
   if (process.argv[2] === "workflow") {
     require("../src/core/workflow").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
@@ -3570,25 +3535,8 @@ function main() {
     require("../src/core/agy-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
-  // `keel mail` parses its own arguments: it is host-neutral messaging between
-  // sessions (#180), sharing no option with the gate and projection commands.
-  if (process.argv[2] === "mail") {
-    return require("../src/core/mail").runMail(process.argv.slice(3));
-  }
-  // `keel chat` likewise: the group chat between sessions (#187).
-  if (process.argv[2] === "chat") {
-    Promise.resolve(require("../src/core/chat/cli").runChat(process.argv.slice(3))).then(code => { process.exitCode = code; });
-    return 0;
-  }
-  // `keel shift` likewise: a coordinated shift change for a role's session.
-  if (process.argv[2] === "shift") {
-    return require("../src/core/shift").runShift(process.argv.slice(3));
-  }
   if (process.argv[2] === "lock") {
     return require("../src/core/lock").runLock(process.argv.slice(3));
-  }
-  if (process.argv[2] === "patrol") {
-    return require("../src/core/patrol").runPatrol(process.argv.slice(3));
   }
   // `keel tick` likewise: the model-free step a host scheduler calls (#356).
   if (process.argv[2] === "tick") {

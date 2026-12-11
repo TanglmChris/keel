@@ -241,7 +241,7 @@ function runBranches(argv) {
   }
   const pruning = options.positionals[0] === "prune";
   if (pruning) options.positionals.shift();
-  const store = require("./chat/store");
+  const store = require("./role-state");
   try {
     const where = store.requireLocation(path.resolve(options.positionals[0] || process.cwd()));
     const role = options.role || store.currentRole(where);
@@ -258,7 +258,7 @@ function runBranches(argv) {
     if (result.refused) return 3;
     return result.failed.length ? 1 : 0;
   } catch (error) {
-    if (error instanceof BranchesError || error instanceof store.ChatError) {
+    if (error instanceof BranchesError || error instanceof store.RoleStateError) {
       process.stderr.write(`keel branches: ${error.message}\n`);
       return error.code || 1;
     }

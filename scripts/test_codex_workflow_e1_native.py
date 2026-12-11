@@ -258,7 +258,7 @@ stream_max_retries = 0
 trust_level = "trusted"
 """)
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        subprocess.run(["node", KEEL, "chat", "role", "--set", ROLE], cwd=repo, env=env, check=True,
+        subprocess.run(["node", KEEL, "role", "--set", ROLE], cwd=repo, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
         def start_host(executable, name):

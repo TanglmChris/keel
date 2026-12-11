@@ -2,7 +2,7 @@
 
 const path = require("node:path");
 const {parseArgs} = require("node:util");
-const store = require("./chat/store");
+const store = require("./role-state");
 const {registeredHosts} = require("./managed-role-owner");
 const USAGE = [
   "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]",

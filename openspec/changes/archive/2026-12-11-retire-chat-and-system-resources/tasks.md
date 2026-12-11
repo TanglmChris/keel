@@ -1,0 +1,314 @@
+## 1. Retire system resource management
+
+- [x] 1.1 Remove local named resource operations while keeping Git branch locks
+  - Covers:
+    - D1
+    - D2
+    - F1
+    - keel-resource-lock / Local resource leases are retired
+  - Touch:
+    - bin/keel.js
+    - src/core/lock.js
+    - src/core/shift.js
+    - scripts/validation/chat.py
+    - scripts/validation/registry.py
+    - scripts/validation/sync.py
+    - docs/resource-lock.md
+    - README.md
+    - README.zh-CN.md
+  - Verify:
+    - Strategy: regression-first
+    - M1: Through public lock and shift commands, verify local acquire/release fail with a retirement message, existing lease bytes survive including an expired entry, listing gives only branch locks, and the retired shift command refuses and leaves the historical records intact.
+    - M2 (regression): Run remote branch lock race, head and expiry, release and push authorization regressions.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:4c35965c19e12ac4e4bbf686499cc88fe10d5736bcf0504bb5745fb19872dccb (keel 5.234.1)
+    - M1: The public CLI rejected renew, release and acquire with exit 2. The historical live and expired records plus the rest of the fixture mailbox stayed byte-identical. Listing contains only branch locks. Shift check refused with exit 2, and the state snapshot stayed byte-identical.
+    - M1.red: The pre-change CLI returned a held-lease error with exit 1 instead of reporting retirement.
+    - M1.green: retired-resource-leases passed on the final candidate using two real worktrees, live and expired lease records, and the retired shift check.
+    - M2: All four branch lock regression scenarios passed. The race still checks a single winner, renewal, refusal without changes and the recorded waiter.
+    - Review:
+      - Status: pass
+      - Acceptance check: The test verifies exit codes, listing, shift behavior and the filesystem snapshot through public commands. The separate isolated Git-remote cases cover the branch protection.
+      - Scope check: Compared git diff against 39907c95. Only declared runtime, docs, and corresponding validation paths changed for this slice.
+      - Findings: Resolved here: M1 and M2 cover the retirement and the branch waiters path.
+    - Blocker: none
+    - Reauthorizations: D6 replaced the temporary shift check with an explicit retired-command refusal. The local retirement and remote branch scenarios were rerun against the final candidate.
+
+- [x] 1.2 Remove periodic and manual host resource monitoring
+  - Covers:
+    - D2
+    - F2
+    - keel-coordinator-patrol / Host resource monitoring is retired
+  - Touch:
+    - src/core/config.js
+    - src/core/tick.js
+    - src/core/patrol.js
+    - scripts/validation/shift.py
+    - scripts/validation/registry.py
+    - keel/config.yaml
+    - README.md
+    - README.zh-CN.md
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: regression-first
+    - M1: With historical disk and quota settings and a populated quota file, verify the public tick reads neither input, returns only branch maintenance, preserves the quota file, and the retired patrol refuses without reading either input.
+    - M2 (regression): Verify tick heartbeat advances, historical patrol state stays intact, and authorized Git branch renewal works.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:3efec948515b6ae6521fff2ec756c6206ae7c299537fad333249b10f8f7eed9e (keel 5.234.1)
+    - M1: retired-host-resources passed on the final candidate with historical disk/quota configuration. Tick returned only an empty sync list, and patrol refused. No telemetry access was recorded and the quota file stayed byte-identical.
+    - M1.red: The fixture observed one quota read and two statfs calls on the old tick.
+    - M1.green: The candidate recorded zero statfs, quota stat or quota read calls while checking tick and the old patrol command.
+    - M2: tick-writes-heartbeat, doctor-reports-silent-tick, and tick-renews-and-pushes passed. They cover heartbeat and legacy patrol state preservation, stale detection, and remote renewal under existing grants.
+    - Review:
+      - Status: pass
+      - Acceptance check: The public CLI is instrumented only at the filesystem boundary. The fixture checks tick output, no resource reads, unchanged data and the former patrol's explicit refusal.
+      - Scope check: The diff contains the authored runtime, config, docs and validations. Native host resource-exhausted observation is independent.
+      - Findings: Resolved here: M1 and M2 prove telemetry retirement, historical state preservation and retained branch maintenance.
+    - Blocker: none
+    - Reauthorizations: D3 retired the remaining patrol before change closure. Reverified no disk or quota reads and checked the tick's surviving branch synchronization and heartbeat.
+
+## 2. Separate execution from chat
+
+- [x] 2.1 Keep worktree identity accessible outside chat
+  - Covers:
+    - D3
+    - F3
+    - keel-worktree-role / Repository execution roles do not require chat
+  - Touch:
+    - bin/keel.js
+    - src/core/role-state.js
+    - src/core/chat/store.js
+    - src/core/managed-role-owner.js
+    - src/core/codex-onboarding.js
+    - src/core/codex-host.js
+    - scripts/test_codex_host.js
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: Through keel role, read pre-existing bindings, bind an unbound worktree with no mailbox, refuse rebinding or another worktree claiming that role, and observe the existing registry via native CLI list.
+    - M2 (regression): Run the managed host suites, including public explicit workflow results and cross-host role ownership.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:8f7d0781c90796639ed7129252ba263abcebb825e78b2f820776090db9bceaf2 (keel 5.234.1)
+    - M1: Public role read and assignment worked without message groups in two real Git worktrees. Conflicting binds were refused. The native managed list still recognized the assigned role and an existing historical role remained readable.
+    - M1.red: The first public role command produced no JSON on the old CLI because it had no role entry point.
+    - M1.green: The worktree identity test passed after introducing the independent role entry point, using the unchanged Git-common registration layout.
+    - M2: All 44 managed host and onboarding Node tests passed, including native result, deduplication, ownership and endpoint migration fixtures.
+    - Review:
+      - Status: pass
+      - Acceptance check: The role is persisted and accessed by separate public processes and the established native list. Negative cases demonstrate no second binding or reassignment.
+      - Scope check: Only declared role state, entry point, adapters and tests changed for this slice.
+      - Findings: Resolved here: M1 extracts usable identity. M2 proves compatibility of the moved state API.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.2 Retire public chat, mail and shift actions, their scheduler and hooks
+  - Covers:
+    - D3
+    - D6
+    - keel-execution-entry-points / Chat and shift operations are retired
+  - Touch:
+    - bin/keel.js
+    - src/core/lock.js
+    - src/core/context.js
+    - src/core/gates.js
+    - src/core/tick.js
+    - src/core/codex-host.js
+    - src/core/agy-host.js
+    - plugins/keel/hooks/codex.json
+    - plugins/keel/hooks.json
+    - plugins/keel/scripts/session-start.js
+    - scripts/test_codex_host.js
+  - Verify:
+    - Strategy: regression-first
+    - M1: Invoke the retired public commands and existing tick against a fixture containing unread input and a pending shift. Require explicit refusal, no connection and byte-identical historical state. Inspect exported hook commands and common context.
+    - M2 (regression): Verify explicit Codex workflow attempt and Git remote lease renewal still work through their public entries.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:4a867a031e59f7a2f162de6e589138830ee71c63a066f7115239a26d3378b728 (keel 5.234.1)
+    - M1: All six retired entry points refused. The old tick opened no native connection and preserved the historical fixture bytes. Context and published hook manifests no longer expose automated coordination.
+    - M1.red: The old public chat command successfully ran instead of refusing with retirement.
+    - M1.green: The full isolated fixture passed with zero endpoint connections and byte-identical historical chat and shift state.
+    - M2: All three focused workflow result cases and three branch lock cases passed, including tick renewal and push, lock race and push authorization.
+    - Review:
+      - Status: pass
+      - Acceptance check: The tests exercise actual commands, a listening socket and old on-disk queue state, and directly inspect all host hook manifests.
+      - Scope check: Only the declared CLI, scheduler, native drain handlers, context, hook surface and test changed for this slice.
+      - Findings: Resolved here: M1 covers runtime entry retirement. M2 protects the execution and Git guards. Remaining dead code and migration are owned by 2.3 and 2.4.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.3 Remove unreachable runtime and keep historical identity checks
+  - Covers:
+    - D3
+    - D6
+    - keel-execution-entry-points / History cannot enable a retired workflow
+  - Touch:
+    - src/core/agy-host.js
+    - src/core/branches.js
+    - src/core/codex-host.js
+    - src/core/config.js
+    - src/core/managed-task-result.js
+    - src/core/role-state.js
+    - src/core/worktrees.js
+    - src/core/mail.js
+    - src/core/patrol.js
+    - src/core/shift.js
+    - plugins/keel/scripts/agy-mail-hook.js
+    - plugins/keel/scripts/codex-mail-hook.js
+    - plugins/keel/scripts/mail-hook.js
+    - scripts/test_codex_host.js
+    - src/core/chat/archive.js
+    - src/core/chat/bridge.js
+    - src/core/chat/cli.js
+    - src/core/chat/config.js
+    - src/core/chat/drift.js
+    - src/core/chat/guards.js
+    - src/core/chat/lifecycle.js
+    - src/core/chat/migrate.js
+    - src/core/chat/mrkdwn.js
+    - src/core/chat/notice.js
+    - src/core/chat/redact.js
+    - src/core/chat/rename.js
+    - src/core/chat/slack.js
+    - src/core/chat/store.js
+    - src/core/chat/view.js
+    - src/core/chat/wake.js
+  - Verify:
+    - Strategy: regression-first
+    - M1: With the retired runtime modules absent, public worktree, role and host commands can read existing registration and refuse historical record reenrollment. Tick and context keep the public retirement guarantees.
+    - M2 (regression): Run the remaining managed host and onboarding Node suites, including identity, explicit result, deduplication and policy refusal.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:8fdc9c86a9c7f18bcfccf30a1711d47176374ca67b850d305b2fd8b1590d55c6 (keel 5.234.1)
+    - M1: The historical-state fixture and native result enrollment tests pass with the retired modules and hook scripts removed. An existing chat record file remains unchanged and bars reenrollment.
+    - M1.red: The runtime isolation test failed because chat/cli.js was still shipped.
+    - M1.green: Retired modules are absent. Snapshot, zero-host-contact, historical-ID denial, and managed identity tests passed.
+    - M2: All 40 remaining managed host and onboarding Node tests passed.
+    - Review:
+      - Status: pass
+      - Acceptance check: Public workflow commands check the same original bindings and durable resolutions. The test creates real historical bytes and observes actual socket behavior.
+      - Scope check: Changed only the listed runtime dependency paths and their host validation. Old user data stayed in the fixture.
+      - Findings: Resolved here: M1 covers the runtime and historical files; M2 covers the retained execution path.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.4 Remove retired operator and plugin entry points
+  - Covers:
+    - D1
+    - D3
+    - D4
+    - D6
+  - Touch:
+    - AGENTS.md
+    - assets/bootstrap/AGENTS.md
+    - README.md
+    - README.zh-CN.md
+    - PRIVACY.md
+    - keel/config.yaml
+    - bin/keel.js
+    - src/core/capabilities.js
+    - src/core/config.js
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+    - docs/commands.md
+    - docs/commands.zh-CN.md
+    - docs/host-contract.md
+    - docs/updating.md
+    - docs/codex-validation.md
+    - docs/chat-slack-setup.md
+    - docs/chat-slack-setup.zh-CN.md
+    - docs/shift-change.md
+    - docs/shift-change.zh-CN.md
+    - docs/resource-lock.md
+    - plugins/keel/commands/chat.md
+    - plugins/keel/commands/shift.md
+    - plugins/keel/skills/chat/SKILL.md
+    - plugins/keel/skills/shift/SKILL.md
+    - src/skills/chat/SKILL.md
+    - src/skills/shift/SKILL.md
+  - Verify:
+    - Strategy: evidence-first
+    - Reason: The observable behavior of command retirement is covered in 2.2 and 2.3. This slice verifies the packaged assets and current written guidance.
+    - M1: Inspect an npm package manifest preview and published host entry descriptions. Require retained session context and scoped guard, and no retired chat or shift skills or hooks.
+    - M2: Inspect the two CLI guides for the explicit workflow commands and the consumer migration prerequisite as the operational source for new deployments.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:786a1e998859c51d899be6d0325d10d301b7190d312111352bf9fcc7980daf26 (keel 5.234.1)
+    - M1: The local npm dry-run file list contains the retained session-start and write guard, and no chat/shift command, skill or mail hook. Both current command menus expose explicit worktree role and managed execution.
+    - M2: Both guides lead with deployment migration and require a replacement for dependent cpu-heavy toolchains before upgrading. They show explicit identity, receipt, result and native recovery commands.
+    - Review:
+      - Status: pass
+      - Acceptance check: Package dry run is the distribution view. Operational commands and migration match retained CLI and removed transport.
+      - Scope check: Only documented active package and protocol surfaces changed. Historical host measurement remains labeled as history.
+      - Findings: Resolved here: M1 and M2 cover operator and packaging surfaces. Repository-wide validation/spec retirement is tracked by 2.5.
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.5 Reconcile compatibility checks and validate the complete candidate
+  - Covers:
+    - D1
+    - D2
+    - D3
+    - D4
+    - D6
+  - Touch:
+    - .github/workflows/test.yml
+    - .claude-plugin/plugin.json
+    - scripts/validation/chatwake.py
+    - scripts/validation/selfcheck.py
+    - scripts/fake_slack.py
+    - scripts/validate_codex_receiving.py
+    - scripts/validation/registry.py
+    - scripts/validation/common.py
+    - scripts/validation/chat.py
+    - scripts/validation/shift.py
+    - scripts/validation/agy.py
+    - scripts/validation/hosts.py
+    - scripts/validation/docs.py
+    - scripts/validation/sync.py
+    - scripts/validation/install.py
+    - scripts/validation/guard.py
+    - scripts/validation/evidence.py
+    - scripts/validation/baseline.py
+    - scripts/validation/feedback.py
+    - docs/commands.md
+    - docs/commands.zh-CN.md
+    - docs/host-contract.md
+    - assets/bootstrap/AGENTS.md
+    - bin/keel.js
+    - plugins/keel/scripts/session-start.js
+    - src/core/launchd.js
+    - src/core/lock.js
+    - src/core/sync.js
+    - keel/config.yaml
+  - Verify:
+    - Strategy: regression-first
+    - M1: Run the full package baseline and registered scenarios. Retire validations for removed behavior and migrate independent cases that merely used chat for fixture setup.
+    - M2 (regression): Validate strict active OpenSpec requirements and check the two CLI guides against the packed runtime. Confirm no old helper is invoked during fresh-install verification.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:e1eb05bf4024c6a4506148958b75dc4d4b1578e93cb35d2e266198f2741e58d4 (keel 5.234.1)
+    - M1: Ran the package baseline and all 299 registered checks. The only failure was a migrated AGY test parsing a human-readable start response. The same test passed using the public JSON output. The 40 Codex managed host/onboarding checks also passed independently.
+    - M1.red: The first full candidate inventory still required the retired chat help, shift handoff, mailbox hooks, and larger menu. The later full gate isolated the AGY fixture's missing JSON flag.
+    - M1.green: The complete package baseline run passed every other registered scenario. The AGY retake passed with JSON start, two concurrent calls for one attempt, one native prompt and an offline receipt for the same original session.
+    - M2: OpenSpec 1.14.0 validated the strict change and all 22 promoted-spec previews. npm pack dry-run listed 93 files including the role CLI support and retained hooks, with no old executable command, hook or skill. The package and installation regression checks passed.
+    - Review:
+      - Status: pass
+      - Acceptance check: Public retirement refusals preserve old data and cause no delivery or telemetry reads. Git lock admission and renewal, role identity, explicit execution and native receipts run through public CLI and package entry points.
+      - Scope check: The scoped worktree changes concern retired paths and the retained behavior they shared. Legacy grant keys still parse. No production host, resource lease, native registry or consumer checkout was modified.
+      - Findings: Resolved here: M1 and M2. Durable owner: https://github.com/TanglmChris/kaiwu-ip/issues/601 for consumer migration and its separate qualification.
+    - Blocker: none
+    - Reauthorizations: Add the repository-root Claude plugin mirror and its dependent retired validation sources found by the full inventory run. Recheck the feedback command inventory against the package instead of the retired six-command menu. Remove obsolete guidance from installed bootstrap, lock gates and legacy launchd job diagnostics discovered during review. Remove the final unused patrol-only Git risk reader and update sync examples. Keep the four surviving AGY menu entries documented in both languages and label saved Claude host measurements as historical.
+
+## Invalidates
+- I1: "Use a bounded lease to coordinate a checkout, branch, tool or other resource" — README.md, README.zh-CN.md, docs/resource-lock.md and the published resource-lock spec. Updated by: 1.1
+
+- I2: "The tick passes free disk and a declared quota to the patrol." — README, CLI team guides, example config and the patrol spec. Updated by: 1.2
+
+- I3: "The one exception is `keel shift ready --wake`" — README, runtime projection, plugins and shift specs. Updated by: 2.2, 2.4, 2.5
+- I4: "Use `keel chat todo <group> --assignee <role> <text>` to assign work." — README, team guides, plugin surfaces, current chat and host execution specs. Updated by: 2.2, 2.3, 2.4, 2.5
+- I5: "the prompt-time hook MUST renew only when more than a third of the TTL has passed" — branch lock spec and host installation guidance. Updated by: 2.2, 2.5
+
+## Expectation Coverage
+- E1: Retire local named resource leases while preserving the Git branch guard (D1, D2, F1). Covered by: 1.1
+- E2: Retire resource patrol (D2, F2). Covered by: 1.2
+- E3: Retire chat and keep the managed workflow kernel (D1, D3, D4, F3). Covered by: 2.1, 2.2, 2.3, 2.4
+- E4: Risk-sensitive workflow defaults (D5). Durable owner: https://github.com/TanglmChris/keel/issues/544
+- E5: Retire standalone shift coordination while preserving the historical data and native host recovery (D6). Covered by: 2.2, 2.3, 2.4
+- E6: Consumer qualification on its separately pinned package (F4). Durable owner: https://github.com/TanglmChris/kaiwu-ip/issues/601

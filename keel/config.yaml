@@ -1,6 +1,6 @@
 # Keel project configuration.
 #
-# Fifteen independent declarations live here, each documented below in this
+# Twelve independent declarations live here, each documented below in this
 # order: fast_check, which names a command; authorize, which names repository
 # actions this project has decided may proceed without being asked each time;
 # precedents, which points at a directory of decisions already made and the
@@ -10,11 +10,8 @@
 # guidance this project's skills should load; merge, which names who merges
 # into the default branch; external_agents, which names the external model CLIs
 # this project allows and the paths that must not be handed to one;
-# read_only_roles, which names the chat roles whose sessions own no change;
-# issue_roles, which names the chat role each issue label routes to; patrol,
-# which names the role that runs `keel patrol` and how often; shift, which
-# names how a CLI hand-over starts the new session and how many old ones stay
-# listed; branches, which names the trunks a task branch counts as merged into
+# read_only_roles, which names the worktree roles whose sessions own no change;
+# branches, which names the trunks a task branch counts as merged into
 # and the branches never to delete; sync, which names whether a branch lock
 # held on the remote guards the sync points and how long its lease lasts; and
 # owner_language, which names the language every message to the owner is
@@ -49,10 +46,7 @@
 # (`refs/tags/<name>`, `tag <name>`); `--tags`, `--follow-tags` and tag deletion keep
 # their verdicts, and no branch grant carries tags (#499).
 # `push-protected:main@<role>` names a branch the guard asks the user about,
-# one push at a time, instead of refusing (#280). `chat-reply:<group>` lets a session answer,
-# in that chat group, a record addressed to its role, and nothing the record
-# asks for beyond the answer; in a Slack-enabled group a reply leaves the
-# machine, which is why the group is named.
+# one push at a time, instead of refusing (#280).
 #
 # For `issue`, the reasoning is that every other name acts on this checkout, so the
 # declaration and the thing it permits are the same size; the credentials that
@@ -70,11 +64,8 @@
 # repository's managed protocol block is older than the running Keel: never
 # while a task's write guard is active, and never the commit of what it wrote.
 #
-# `shift-restore` covers what a session started by a shift change on the Claude
-# desktop app does right after `keel shift resume`: turning its own Remote
-# Control back on and renaming itself back (#319). Nothing else. `self-shift`
-# covers the outgoing side: the four steps `keel shift ready --wake` prints
-# there once the note is stored. Neither decides that a shift happens.
+# `chat-reply:<group>`, `shift-restore`, and `self-shift` remain valid in old
+# configuration files. The retired operations ignore those declarations.
 #
 # `continuation` is accepted and changes nothing: since #414, moving from a
 # durably complete task to the next unchecked task of the same change, inside a
@@ -92,11 +83,8 @@ authorize:
   - push
   - release
   - archive
-  # Declared 2026-10-13 by the owner's decision on #319: a keel-maint shift on
-  # the desktop app restores its Remote Control and title without asking.
+  # Historical declarations still parse and grant no retired operation.
   - shift-restore
-  # Declared 2026-10-13 by the owner's decision on #319: a keel-maint session
-  # takes its own outgoing shift steps on the desktop app without asking.
   - self-shift
   # Declared 2026-09-24 so the repository that ships the scoped form is the one
   # that demonstrates it, as the bare-list `triage:` below already records for
@@ -274,77 +262,6 @@ external_agents:
 #
 # This repository declares none.
 
-# issue_roles (optional): `keel patrol --issues <gh output>` sends the role a
-# label names one direct message per update of an issue carrying it (#242).
-# `keel tick` fetches that output with `gh` itself when a route is declared
-# (#473).
-# One `<label>: <role>` per line; a label may contain a colon. A key may
-# name a set of labels joined by ` + ` (#433), matching an issue that carries
-# all of them; when one matching route's labels are a subset of another's,
-# only the larger set's role is sent the update. A quoted key is one label.
-#
-# Example:
-#   issue_roles:
-#     role:verify: verify
-#     design: design-iecc
-#     design + dmc_rmw: design-rmw
-#
-# This repository declares none.
-
-# patrol (optional): the role whose sessions run `keel patrol` on a host
-# schedule, and its interval (#260), or a list of `- role:` items, one per
-# team coordinator, each scoped with `scope: group:<name>` to the members of
-# that chat group (#434). Keel schedules nothing; it reminds that
-# role's new sessions and `keel shift resume` to re-create the schedule, since
-# a session's schedule ends with the session. `host_task:` names a host
-# scheduled task that runs it instead, which outlives the session, and the
-# reminder then asks only to confirm it is enabled; `model:` is the model that
-# task declares, passed through and never chosen by Keel. `keel patrol task`
-# prints the task to install with the host's own tool (#295). Without the
-# desktop app, `runner: tick` lets launchd run `keel tick`, which runs the
-# patrol once its recommended next run has passed, and `cadence: adaptive` lets
-# the patrol choose that next run by what it saw (#356; docs/cli-team.md). The
-# tick passes free disk against `disk_min_gb:` (default 20), and the weekly
-# quota read from the file `quota_file:` names when it is under 6 hours old;
-# Keel runs no command to get quota (#456).
-#
-# Example:
-#   patrol:
-#     role: iecc-pm
-#     every: 30m
-#     host_task: rtl-ppa-pm-patrol
-#
-# This repository declares no `patrol:` (owner, 2026-11-08: "去掉 patrol"). The
-# resident `keel tick` stays installed (launchd runs it every 300 s; `keel tick
-# task` prints the job), so a keel-maint CLI session's `keel shift ready --wake`
-# is still carried out (stop the old session, start the new one) and an ended
-# session addressed in the chat is still resumed; with no patrol declared, each
-# run reports that and runs no patrol (#509). Declared 2026-10-19, removed
-# 2026-11-08.
-
-# shift (optional): how a Claude Code CLI hand-over runs (#357, docs/cli-team.md).
-# `permission_mode:` is the mode the new session starts in — default,
-# acceptEdits, auto, plan or bypassPermissions; `auto` when absent.
-# `keep_old_sessions:` is how many stopped old shifts of a role stay listed in
-# `claude agents` and on claude.ai; 0 when absent or unreadable (#418), so the
-# old shift is removed with `claude rm` once Keel's store holds its transcript,
-# and `keel shift history <role> --show <id>` still prints it in full.
-# `model:` and `effort:` start the new shifts on something else on purpose
-# (#500). Without `model:` the call names the owner's default: the first of
-# ANTHROPIC_MODEL, the worktree's .claude/settings.local.json and
-# .claude/settings.json, then the user's settings.json that names a model; it
-# names none when none does. `--effort` (low, medium, high, xhigh, max) is
-# passed only when `effort:` is declared.
-#
-# Example:
-#   shift:
-#     permission_mode: auto
-#     keep_old_sessions: 1
-#     model: opus
-#     effort: high
-#
-# This repository declares none.
-
 # branches (optional): which of a role's task branches count as merged (#469).
 # The remote default branch is always a trunk; `trunk:` names more, such as a
 # team's integration branch, each read as origin/<name>. `keep:` names branch
@@ -371,8 +288,8 @@ external_agents:
 # the branch's remote, updated only by a push without force, so two devices
 # that are never online together cannot both hold a branch. With it,
 # `task-start` and `change-close` check that this device holds the lock and that
-# the work is on the remote, `keel shift ready` releases the lock and
-# `keel shift resume` takes it over. `ttl:` is the lease, <n>m or <n>h from 5
+# the work is on the remote. `keel lock release --branch <b>` releases the lock
+# and `keel lock acquire --branch <b>` acquires it. `ttl:` is <n>m or <n>h from 5
 # minutes to 24 hours, 30m by default. Keel pushes a lock ref only under
 # `authorize: device-sync`, and a work branch only where `push` already allows
 # it. `keel sync status` lists what is only on this machine with or without it.
