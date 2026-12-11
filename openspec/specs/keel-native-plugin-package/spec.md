@@ -165,7 +165,7 @@ git-type spec.
 
 ### Requirement: The Claude plugin is the npm package
 
-Keel's Claude plugin MUST be described by a manifest at the repository root, `.claude-plugin/plugin.json`, which declares the canonical skills and commands, and hooks equal to `plugins/keel/hooks/hooks.json` with their script paths resolved from the repository root, and whose version is the release version. Codex explicitly selects its host-compatible `plugins/keel/hooks/codex.json`. The npm package MUST ship that manifest, so that the package root is the plugin. Keel's Claude marketplace entry MUST take the plugin from the npm package `@christang/keel` at exactly the release version, MUST carry that version, and MUST NOT restate the manifest's components. The package MUST carry an extensionless executable `bin/keel` and its `npm-shrinkwrap.json`, so that the host can put `keel` on the agent's PATH and install the pinned OpenSpec dependency.
+The npm package MUST be the Claude plugin and ship its root `.claude-plugin/plugin.json`, extensionless executable `bin/keel` and `npm-shrinkwrap.json`. The Claude marketplace MUST select `@christang/keel` at the exact release version, carry that version and avoid restating manifest components.
 
 #### Scenario: One package carries the plugin and its CLI
 - **WHEN** the root manifest, the npm package's file list, and the Claude marketplace entry are inspected
@@ -184,9 +184,14 @@ Keel's Claude plugin MUST be described by a manifest at the repository root, `.c
 - **WHEN** a configuration that installed Keel from the git-sourced entry updates after the marketplace names the npm-sourced one
 - **THEN** the updated plugin is the npm package's tree and carries the pinned OpenSpec
 
+#### Scenario: Package manifests preserve native hook paths
+
+- **WHEN** Claude or Codex loads the packaged plugin
+- **THEN** the Claude root manifest at the release version declares the canonical skills and commands and the same hooks as `plugins/keel/hooks/hooks.json` with paths resolved from repository root, while Codex selects `plugins/keel/hooks/codex.json`. The executable and shrinkwrap supply the CLI and pinned OpenSpec.
+
 ### Requirement: Each release updates the directory branch
 
-Keel MUST be able to build, from the files its npm package publishes, the plugin tree that Anthropic's plugin directory lists. The tree MUST leave out the scripts only development uses, keeping from `scripts/` exactly the ones the shipped code runs. In that tree, `.claude-plugin/plugin.json` is the root manifest with the name `keel-openspec`, the repository as its `homepage`, and the repository's `PRIVACY.md` as its `privacyPolicyUrl`, and `.claude-plugin/icon.png` is a square PNG. The repository's own root manifest MUST keep the name `keel`. The release job MUST commit that tree to the `claude-directory` branch and push it, and MUST name the resulting commit in the release notes. Building the tree MUST be local, and nothing in Keel MAY submit it to the directory.
+Build the Claude directory tree locally from npm-published files. Keep exactly the scripts the shipped code runs. The tree MUST carry the renamed root manifest and square PNG icon. The release job MUST push the tree to `claude-directory` and name its commit in release notes. Keel MUST NOT submit the plugin to the directory.
 
 #### Scenario: The tree is the package with the directory's name
 - **WHEN** `scripts/directory_tree.js` builds into an empty directory
@@ -202,9 +207,14 @@ Keel MUST be able to build, from the files its npm package publishes, the plugin
 - **WHEN** the release job creates the release for a landed version
 - **THEN** it runs `scripts/directory_branch.js` for that version and the tag's commit, and the notes name `keel-openspec`, the `claude-directory` branch, and the commit it printed
 
+#### Scenario: Directory metadata preserves both plugin names
+
+- **WHEN** the directory tree is generated
+- **THEN** set its root `.claude-plugin/plugin.json` name to `keel-openspec`, homepage to the repository, and privacyPolicyUrl to its PRIVACY.md. Write the square PNG to `.claude-plugin/icon.png`. Keep the repository manifest named `keel`.
+
 ### Requirement: Project setup declares Claude plugin auto-update
 
-On the Claude target, `keel --init` and `keel --install` MUST declare auto-update for the Keel marketplace in the project's `.claude/settings.json`. The declaration is an `extraKnownMarketplaces` entry named `keel-marketplace` with the Keel repository as its source and `autoUpdate: true`. The merge MUST preserve every other setting, MUST keep an existing entry's source, and MUST NOT overwrite an `autoUpdate` value the project already states. `keel --uninstall` MUST remove the entry only when it is exactly the one Keel writes. `keel --doctor` MUST report whether auto-update is declared on, declared off, or not declared, and MUST NOT claim to observe whether the host performs updates.
+For Claude setup, init and install MUST merge `extraKnownMarketplaces.keel-marketplace` with the repository source and `autoUpdate: true` into project `.claude/settings.json`. Preserve other settings, any existing entry's source and explicit autoUpdate value. Uninstall removes only the exact generated entry. Doctor reports declared on, off or absent and leaves actual host behavior unverified.
 
 #### Scenario: Init declares auto-update
 - **WHEN** `keel --init --target claude` runs in a repository with no `.claude/settings.json`
@@ -241,7 +251,7 @@ The Codex plugin manifest MUST explicitly select a Codex hook configuration whos
 
 ### Requirement: One owner-run update covers every installed Keel component
 
-`keel --update` MUST update the global CLI and then, for each of Claude Code and Codex whose executable resolves and whose `plugin list --json` reports `keel` installed, update that host's Keel plugin through the host's own documented commands. It MUST report exactly one status line per component — the CLI, the Claude plugin, and the Codex plugin — naming the version before and after, when the update takes effect, and any step the owner must still take. A host that is absent or has no Keel plugin MUST be reported `absent` and MUST NOT fail the command. Each `plugin list --json` query MUST be allowed at most 30 seconds, while the update commands keep their longer limit; a query that times out MUST be retried once with the same limit, and a query that times out twice, exits nonzero, or prints no JSON MUST report that component `failed`, naming the command and why — for a timeout, the limit — and MUST NOT report it `absent`, except that when the failed query is Codex's and Codex's own `config.toml` declares the Keel marketplace as a Git source and its plugin cache holds an installed Keel version, the update MUST run from that state and the Codex line MUST name the versions as read from the cache because the query did not answer. A Codex marketplace whose source is not a Git repository MUST be reported `manual`, naming its source and the command that would make it upgradable, and MUST NOT be re-pointed. The Claude marketplace refresh MUST be retried once when it fails, and when the retry also fails, the Claude line MUST read `failed` and say the refresh failed twice. A `failed` line for a host step that exited nonzero MUST name its exit status and, when the host wrote any, its last line of stderr. The Codex marketplace refresh MUST be retried once when it fails, and when the retry also fails, the Codex line MUST name the sparse marketplace paths `.agents/plugins` and `plugins/keel` as `sparse_paths` under `[marketplaces.keel-marketplace]` in the Codex config. The command that makes a marketplace upgradable MUST add it with `--sparse .agents/plugins --sparse plugins/keel`, and those paths MUST contain the Codex catalog and the plugin source it names. When Codex's hook definitions differ between the installed and the new plugin, the Codex line MUST say Codex will ask for review before those hooks run. When the source is the default registry package, the CLI line MUST name the version the npm registry served as its latest. The CLI line MUST take its before and after versions from `<npm root -g>/@christang/keel/package.json`, read before packing and after installing; when the install exits 0 but that file holds a version other than the packed one, the line MUST read `failed`, naming the file and the version it holds, and when the file cannot be read after installing, the line MUST say the install was not verified and why. When `claude plugin update` fails with `E404 No match found for version X` and `npm view @christang/keel version`, allowed the host-query limit, answers a version older than X, the Claude line MUST read `pending`, naming X, the registry's latest, and that `keel --update` should be rerun in a few minutes, and that line MUST NOT count as a failure; an E404 for a version the registry already serves, or an `npm view` that fails or answers nothing, MUST leave the line `failed`. The exit status MUST be nonzero only when a step that ran failed. `--dry-run` MUST print each planned command and run none. No hook or projection MAY invoke this behavior.
+`keel --update` MUST update the global CLI, then installed Claude and Codex Keel plugins using their native commands. Report one line per component with versions, activation and any remaining owner step. An absent host or plugin reports absent and succeeds. Exit nonzero only if a step that ran failed. Dry-run prints each planned command and runs none. Hooks and projections MUST NOT invoke this behavior.
 
 #### Scenario: Both plugins are updated and each line says when it applies
 - **WHEN** `claude` and `codex` both report Keel installed at an older version, from a Git marketplace, and `keel --update` runs
@@ -316,6 +326,36 @@ The Codex plugin manifest MUST explicitly select a Codex hook configuration whos
 - **THEN** the CLI line reads `failed`, names the prefix's `package.json` and `5.0.9`, and the command exits nonzero
 - **AND THEN** when the install leaves 5.1.0, the line reads `updated 5.0.0 -> 5.1.0`, its before version read from the prefix rather than from the running copy
 
+#### Scenario: Plugin queries distinguish absence from failure
+
+- **WHEN** a resolved host is queried with `plugin list --json`
+- **THEN** allow 30 seconds per query and retry a timeout once. Report failed on a second timeout, nonzero exit, or missing JSON, naming the command and cause and the limit for a timeout.
+
+#### Scenario: Codex can update from verified Git cache state
+
+- **WHEN** the Codex query fails and its config.toml declares a Git Keel marketplace with an installed Keel plugin cache
+- **THEN** update from that state and report versions from the cache. A non-Git source instead reports manual, names the source and remedy, and keeps its configuration.
+
+#### Scenario: Marketplace refresh failures report their remedies
+
+- **WHEN** the Claude or Codex marketplace refresh fails
+- **THEN** retry once. A twice-failed Claude refresh reports failed and both failures. A twice-failed Codex refresh names `.agents/plugins` and `plugins/keel` as sparse_paths beneath `[marketplaces.keel-marketplace]`. The remedy uses `--sparse .agents/plugins --sparse plugins/keel` to cover the actual catalog and its named plugin source. A nonzero host step reports the exit status and last stderr line when present.
+
+#### Scenario: Codex announces hook review after an update
+
+- **WHEN** the installed and replacement plugin define different hooks
+- **THEN** the Codex line says Codex will ask for review before those hooks run.
+
+#### Scenario: CLI update verifies the installed package version
+
+- **WHEN** the CLI update packs and installs a version
+- **THEN** read the before and after versions from `<npm root -g>/@christang/keel/package.json`. For the default registry source report the registry's latest. A successful install with a different version reports failed with the file and version. An unreadable installed file reports why the install was unverified.
+
+#### Scenario: Claude reports registry lag separately from failure
+
+- **WHEN** Claude plugin update returns `E404 No match found for version X`
+- **THEN** run `npm view @christang/keel version` under the host-query limit. If it returns a version older than X, report pending with X, the registry version and a retry after a few minutes. Pending does not fail the command. If the registry serves X or the query fails or is empty, report failed.
+
 ### Requirement: Both READMEs state the CLI and carry the same sections
 `README.md` MUST name every subcommand and flag that `keel --help` lists, every standing-authorization name the code accepts, and every exit code the CLI returns, and MUST NOT restate a limit the protocol removed. `README.zh-CN.md` MUST meet the same command and name checks and carry the same number of `##` and `###` sections as `README.md`.
 
@@ -371,7 +411,8 @@ The publish job MUST, after `npm publish` and before it tags and creates a relea
 - **AND THEN** one line names the sessions started before the update and that `keel --update --adopt` restarts the idle ones
 
 ### Requirement: A skill's plugin copy carries every file of its source
-For every Keel skill, the plugin copy under `plugins/keel/skills/<skill>/` MUST hold the same set of files as `src/skills/<skill>/`, and each file in the copy MUST have the same bytes as its source, except that a copy's `SKILL.md` MAY add host-specific additive frontmatter fields (`user-invocable`, `argument-hint`, and `disable-model-invocation`), which the portable source MUST NOT carry; with those lines removed, its bytes MUST equal the source's. `native-plugin-manifests` and `skill-portability-policy` MUST fail and name the file when one is missing from the copy or differs from its source by anything else.
+
+Every `plugins/keel/skills/<skill>/` MUST match the file list and bytes of `src/skills/<skill>/`. Only the copy's SKILL.md may add `user-invocable`, `argument-hint`, and `disable-model-invocation` frontmatter. With those lines removed, the file must match the portable source. The `native-plugin-manifests` and `skill-portability-policy` checks MUST fail and identify each missing or mismatched file.
 
 #### Scenario: A split-out file missing from the plugin copy is caught
 - **WHEN** `src/skills/review-checklist/conditional-checks.md` exists and the plugin copy lacks it
@@ -398,7 +439,7 @@ The criteria that apply only under those conditions MUST live in `conditional-ch
 
 ### Requirement: The slash menu offers what a person runs
 
-The plugin MUST ship the four core discipline skills `align-expectations`, `debug-failure`, `review-checklist`, and `tdd-or-test-first` plus the four workflow skills `context`, `start`, `done`, and `feedback`, with no `keel-` prefix on their names, and MUST NOT ship a `handoff` skill. Each skill MUST keep its canonical portable source under `src/skills/<name>/SKILL.md` and its plugin projection under `plugins/keel/skills/<name>/SKILL.md`. `debug-failure`, `review-checklist`, and `tdd-or-test-first` MUST declare Claude-only additive `user-invocable: false` in their plugin copies so only the model invokes them. The four workflow skills (`context`, `start`, `done`, `feedback`) MUST declare both `user-invocable: false` and `disable-model-invocation: true` in their plugin copies so Claude Code's `/` menu offers only the four `/keel:*` commands and `/keel:align-expectations` without duplicates, no host model auto-invokes stateful workflow skills, and AGY users can still invoke each workflow explicitly as `/keel:<name>` without colliding with AGY built-in commands like `/context` or `/feedback`. Each workflow skill MUST name the exact `keel` CLI command its sibling `plugins/keel/commands/<name>.md` names and MUST NOT contain raw `$ARGUMENTS` syntax. `align-expectations` MUST stay user-invocable and declare an `argument-hint`. The Claude plugin MUST continue shipping the commands `context`, `start`, `done`, and `feedback`, and each command MUST name the `keel` CLI command it runs (`keel context`, `keel gate task-start`, `keel gate task-complete`, and `keel feedback`). The plugin MUST NOT ship a Markdown-to-Word skill. `keel docx` MUST print that it was retired and exit nonzero. `docs/commands.md` and `docs/commands.zh-CN.md` MUST list every Claude command and skill a person can invoke and document the four explicit workflow skills available on AGY.
+The plugin MUST ship the discipline skills align-expectations, debug-failure, review-checklist, tdd-or-test-first and workflow skills context, start, done, feedback. Keep canonical SKILL.md files under `src/skills` and plugin copies under `plugins/keel/skills` without a keel- prefix. Omit handoff and Markdown-to-Word skills. Document all human Claude invocations and the four explicit AGY workflows in both command guides.
 
 #### Scenario: The plugin ships the renamed skills and the new commands
 - **WHEN** the packaged plugin's skills and commands are read
@@ -407,6 +448,16 @@ The plugin MUST ship the four core discipline skills `align-expectations`, `debu
 #### Scenario: The retired export says so
 - **WHEN** `keel docx setup` or `keel docx convert a.md` runs
 - **THEN** it prints that `keel docx` was retired and exits nonzero, and installs or converts nothing
+
+#### Scenario: Claude exposes discipline and workflow entries on their intended surfaces
+
+- **WHEN** the plugin manifests and skills load
+- **THEN** align-expectations remains user-invocable with an argument-hint. Debug-failure, review-checklist and tdd-or-test-first carry Claude-only user-invocable: false. Workflow copies carry user-invocable: false and disable-model-invocation: true. The Claude menu offers four /keel:* workflow commands and /keel:align-expectations without duplicates and AGY users can explicitly run each /keel:<name> without colliding with built-ins.
+
+#### Scenario: Workflow skills use the same CLI action as Claude commands
+
+- **WHEN** the four workflow entries are invoked
+- **THEN** match each skill and sibling plugin command to its exact CLI, respectively `keel context`, `keel gate task-start`, `keel gate task-complete`, and `keel feedback`. Skill text omits raw $ARGUMENTS. `keel docx` reports retirement and exits nonzero.
 
 ### Requirement: Keel packages an AGY native plugin manifest and root hooks alongside Claude and Codex
 

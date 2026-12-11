@@ -5,43 +5,7 @@ Define how a repository declares which work may start without asking, how that d
 
 ### Requirement: A repository declares which work may start without asking
 
-Keel MUST read an optional `triage:` declaration from `keel/config.yaml` naming what admits an issue
-into the pipeline without asking the owner. An absent, empty, or undeclared block MUST admit nothing.
-
-The declaration MUST accept two independent sources, and MUST treat either as sufficient on its own:
-
-- **Labels** the issue carries, and
-- **Issue numbers** listed in the repository's own file.
-
-The issue-number source exists because the label source records the owner's decision on the issue,
-where the person who reported it can see it and is implicitly asked to reason about it. A repository
-that accepts issues from outside has a classification vocabulary there already, and an operational
-switch is not part of it. The unit does not change: an issue number is applied by hand to one issue,
-exactly as a label is, so the policy still admits a class curated one issue at a time rather than a
-guess about which issues look easy. Keel MUST NOT infer admission from any property of an issue.
-
-Both sources MUST be declarable in one block:
-
-```yaml
-triage:
-  labels:
-    - auto
-  issues:
-    - 62
-```
-
-A bare list written directly under `triage:` MUST continue to mean labels, unchanged, so that a
-declaration written before the second source existed keeps its exact meaning. No entry that was
-readable before MUST change what it admits.
-
-`keel triage` MUST accept the issue's labels and the issue's number as supplied inputs, and MUST
-require at least one of them rather than requiring labels specifically. Keel MUST NOT fetch either.
-
-A repository's own admission list is a declaration the owner writes; Keel MUST NOT add to it, and an
-unattended run MUST NOT widen it. A surface other than `keel/config.yaml` and the unattended-run
-protocol itself — such as the `align-expectations` skill — MAY point to the protocol's
-statement of the two sources instead of repeating it, provided the protocol itself still states
-both in full.
+`keel triage` MUST admit only matches to owner-declared labels or issue numbers under `triage:` in `keel/config.yaml`. Either is sufficient and both can coexist. A legacy bare list means labels. No declaration or an empty one admits nothing. The CLI MUST use at least one supplied label or issue number and never fetch them. Keel and unattended runs MUST NOT widen admission. The protocol MUST state both sources. Secondary guidance MAY link to it.
 
 #### Scenario: A declared label admits an issue
 - **WHEN** `keel/config.yaml` declares `triage:` accepting the label `auto` and an issue carrying
@@ -88,13 +52,7 @@ both in full.
 
 ### Requirement: A triage declaration Keel cannot fully read admits nothing
 
-A `triage:` block containing anything Keel does not recognize MUST admit nothing at all, and the
-refusal MUST name the entries it could not read. Admitting the readable half would grant the entries
-beside a typo while their author believes they granted the typo too — the same reason an
-unrecognized `authorize:` action and an unrecognized `delegation:` tier already authorize nothing.
-
-An `issues:` entry MUST be a bare positive integer. Any other spelling of a number, including one
-written with a leading `#`, MUST be reported by name with the accepted form rather than guessed at.
+An unrecognized `triage:` entry MUST invalidate the whole declaration and be named in the refusal. Each `issues:` entry MUST be a bare positive integer. An invalid spelling, including a leading `#`, MUST be named with the accepted form.
 
 #### Scenario: An unreadable entry refuses the whole policy
 - **WHEN** `triage:` declares an `issues:` entry that is not a bare number, or a sub-key that is

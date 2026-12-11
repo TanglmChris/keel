@@ -8,7 +8,7 @@ Declares how a session hands work to an external model CLI: the fact-only catalo
 
 ### Requirement: The external agent catalog records facts and is read on demand
 
-Keel MUST bundle a catalog entry for each external model CLI it knows (`agy`, `codex`, and `dsh`) and MUST merge entries from a machine-local `agents.json` under the Keel home directory, where each field a machine entry declares replaces that field of the bundled entry with the same name and a name the bundle lacks adds an entry. An entry MUST carry a command template, the sandbox it offers per mode or none, optionally a description of a sandbox its CLI applies by itself whatever the mode, which `keel agents <name>` MUST print on its Sandbox line, where it sends data, and pitfalls each stamped with a date and a source, and MUST NOT carry a statement of which work the agent suits. `keel agents` MUST list every entry with its source, whether its executable resolves, and whether the current project allows it. `keel context` and session-start output MUST NOT include the catalog.
+Keel MUST bundle known CLIs (`agy`, `codex`, `dsh`). Keel-home `agents.json` adds names and overrides only declared fields in matching entries. Capture template, per-mode sandbox or none, optional CLI sandbox, data destination and dated sourced pitfalls. Exclude work recommendations. `keel agents <name>` MUST show CLI sandbox on its Sandbox line. `keel agents` lists each entry's source, executable resolution and project allowance. Context and SessionStart MUST omit the catalog.
 
 #### Scenario: Bundled entries list with their resolution
 - **WHEN** `keel agents` runs with no machine file
@@ -62,7 +62,7 @@ Keel MUST read an optional `external_agents:` block in `keel/config.yaml` with a
 
 ### Requirement: The external agent brief is compiled from the task capsule, checked for egress
 
-`keel agents brief <name> --mode helper|implementation --dir <path> --out <file>` MUST compile its brief from the selected task's freshly compiled capsule and MUST refuse when that task is not ready, missing, or already complete. An implementation brief MUST be refused unless the write-guard manifest is active and names the same change, task, fingerprint, and Touch, because the host's guard never sees an external process. It MUST refuse when any Read or Touch path matches an `egress_deny` pattern, naming the path, the pattern, and the reason. On success it MUST write the brief, with the task, Read, Touch, checks, and prohibitions against commit, push, branch switch, issue changes, OpenSpec and Keel state, and writes outside `--dir`, to `--out`, MUST print the command line filled from the catalog template, where a template's `{tmp}` is filled with a `tmp` directory beside `--out` that the brief creates and names as the place for temporary files, run in a subshell whose exit status is written to a file beside the result and named in the output, and MUST state that Keel cannot observe what the agent reads beyond the brief. Keel MUST NOT launch the agent.
+`keel agents brief <name> --mode helper|implementation --dir <path> --out <file>` MUST compile the selected task's fresh capsule. Refuse missing, unready or complete tasks. Implementation MUST require the active guard to match change, task, fingerprint and Touch. Refuse Read or Touch matching `egress_deny`, naming path, pattern and reason. Write the brief to `--out`, print the catalog command and state that extra reads are unobservable. Keel MUST NOT launch the agent.
 
 #### Scenario: A clean helper brief is written and its command printed
 - **WHEN** a helper brief for an allowed `codex` names no denied path
@@ -87,9 +87,20 @@ Keel MUST read an optional `external_agents:` block in `keel/config.yaml` with a
 - **WHEN** an implementation brief is asked for with no active guard for the task
 - **THEN** it is refused, naming the missing or mismatched guard
 
+#### Scenario: A brief carries its write and egress boundary
+
+- **WHEN** a brief is written for an authorized task
+- **THEN** it includes the task, Read, Touch, checks, and prohibitions against commit, push, branch switch, issue changes, OpenSpec and Keel state changes, and writes outside `--dir`
+
+#### Scenario: The generated command preserves its outputs
+
+- **WHEN** Keel fills the catalog command template
+- **THEN** it fills any `{tmp}` with a temporary-files directory it creates and names beside `--out`
+- **AND THEN** the printed command uses a subshell that writes its exit status to a named file beside the result
+
 ### Requirement: The checkout is an external agent's write boundary
 
-An implementation brief MUST require `--dir` to be a worktree of the same repository other than the current checkout. A helper brief MUST require the same when the catalog entry offers no read-only sandbox. The current checkout is the one `--repo` names, or else the one containing the current directory. A directory is a separate worktree of the same repository when its top level differs from the current checkout's and its git common directory is the same, wherever it lies, including under the repository's `.claude/worktrees/`. A refusal because `--dir` is the current checkout MUST name that checkout and whether it came from `--repo` or the current directory, and MUST say to run from the session's own checkout or pass `--repo`.
+Implementation briefs and helper briefs without a read-only sandbox MUST require `--dir` in a different worktree of the same Git common directory, including worktrees under `.claude/worktrees/`. Current checkout is the worktree selected by `--repo` or by the working directory. A current-checkout refusal MUST name that checkout and selection source, and say to run from the session's own checkout or pass `--repo`.
 
 #### Scenario: Implementation in the session's own checkout is refused
 - **WHEN** an implementation brief names the current checkout as `--dir`

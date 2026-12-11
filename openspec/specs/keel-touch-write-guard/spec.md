@@ -4,7 +4,8 @@
 Define the write guard that holds file edits to a task's declared Touch: deterministic denial outside it, fail-closed behavior on any manifest fault, a lifecycle bounded by one fingerprinted task that a passing task-start begins by default, an ignorable local manifest, and capability reported only from observed evidence.
 ## Requirements
 ### Requirement: Guarded write tools outside Touch are denied deterministically
-While a valid guard manifest is active on the Claude target, Keel MUST deny `Edit`, `Write`, and `NotebookEdit` tool calls whose resolved target path lies inside the repository and falls outside the manifest's normalized Touch list, and MUST allow calls inside the list without modifying their inputs. A target outside the repository is out of the guard's scope and is governed by the repository-scope requirement instead. The guarded change's own `openspec/changes/<change>/` directory MUST additionally be writable without being declared in Touch, because it holds the records the task produces rather than the product it changes, and because the completion gate already refuses to attribute it as an outside-Touch failure. The guard and the completion gate MUST agree on that boundary.
+
+With a valid Claude manifest, resolve each Edit, Write and NotebookEdit target. Deny repository paths outside normalized Touch and the task's own `openspec/changes/<change>/` record directory. Allow in-scope writes with inputs intact. Apply the repository-scope rule to paths outside the repository. The completion gate MUST use the same record-directory exemption.
 
 #### Scenario: Out-of-Touch edit is denied
 - **WHEN** a guarded session attempts a file-edit tool call targeting an in-repository path outside the normalized Touch list
@@ -27,7 +28,8 @@ While a valid guard manifest is active on the Claude target, Keel MUST deny `Edi
 - **AND THEN** indirect write paths remain governed by resident-protocol discipline
 
 ### Requirement: Guard failure modes fail closed
-A present guard manifest that cannot be trusted MUST deny guarded write tools instead of silently allowing them, and the denial MUST name a recovery path. Recorded content hashes MUST NOT be applied to the guarded change's own directory, because the capsule fingerprint excludes the checkbox and Evidence values and therefore already distinguishes a record write from a contract change. Denial after the guarded task is checked complete MUST be enforced directly on the task's checkbox rather than inferred from that directory's bytes.
+
+An untrusted manifest MUST deny guarded repository writes and name recovery. Skip content hashes in the selected change directory. Its fingerprint covers contract drift while excluding checkbox and Evidence values. Deny writes after completion using the task checkbox itself.
 
 #### Scenario: Invalid manifest denies
 - **WHEN** the manifest exists but is unreadable, schema-invalid, or missing required fields
@@ -149,7 +151,8 @@ On the Claude target, a passing `keel gate task-start` MUST write the `keel-writ
 - **AND THEN** the manifest contributes at most an informational warning
 
 ### Requirement: The guard's scope is the repository it was started in
-A resolved target path that falls outside the repository root MUST pass through the write guard, and that decision MUST precede every manifest-derived decision — including the invalid-manifest denial, the authority-drift denial, and the completed-task denial. The boundary is computed from the event's working directory and target path alone and MUST NOT depend on reading, parsing, or validating the manifest, because a path outside the repository is not a product write the manifest has any authority over.
+
+Determine repository scope from the event cwd and target path before reading or validating the manifest. A resolved path outside the repository MUST pass before any manifest-derived decision, including invalid manifest, authority drift or completion.
 
 #### Scenario: An out-of-repository path passes while the manifest is invalid
 - **WHEN** a guarded session edits a path outside the repository root and the manifest is unreadable or schema-invalid
@@ -206,13 +209,7 @@ The write guard MUST decide whether a target is inside the guarded repository by
 
 ### Requirement: A manifest whose change is gone is refused as stale
 
-Keel MUST distinguish a manifest pointing at a change directory that no longer exists from one whose task it merely cannot match inside a live `tasks.md`. The second is a parse miss Keel MUST continue to refuse to guess about; the first is a fact, and Keel MUST state it.
-
-This distinction MUST hold on every surface that reports the manifest's state — the write guard hook that refuses a write, and `keel guard status` that describes the manifest — and both MUST decide it by testing the same objects, the change directory and its archived copy, so that one surface cannot come to disagree with the other about a state a reader is looking at from both. A surface reporting the vanished change MUST carry a distinct problem code, so the two states are separable without matching on message text.
-
-When the change directory is gone but `openspec/changes/archive/<date>-<change>/tasks.md` shows the guarded task checked, the task finished and its change was archived: the write guard MUST NOT decide the write, and `keel guard status` MUST report the status `archived` with the problem code `task-archived`, name the archived directory and `keel guard clear`, and exit 0. Otherwise Keel MUST keep denying the write. Failing closed is what stops archiving an unfinished task from silently disabling the guard, so the outcome does not change — only what the refusal says. The message MUST name the action that resolves the state it is refusing, and MUST NOT direct the reader to reauthorize a task that no longer exists.
-
-A change directory that exists while its `tasks.md` does not MUST keep the parse-miss treatment. That is a live change mid-authoring, and reauthorizing it is genuinely its way out.
+The hook and guard status MUST test the same live and archived change paths and distinguish a vanished change from a task or tasks.md parse miss under a live directory. Attach a distinct code and actionable remedy for a vanished change. Keep denying unless the matching archived tasks.md shows the guarded task checked complete.
 
 #### Scenario: An archived change's manifest denies by naming the clear
 - **WHEN** a manifest is active and its change directory has been archived with the guarded task unchecked
@@ -239,15 +236,19 @@ A change directory that exists while its `tasks.md` does not MUST keep the parse
 - **THEN** it reports the same status, the same problem code, and the same message it reported before this requirement covered it
 - **AND THEN** the two states no longer produce identical output
 
+#### Scenario: A completed archived task clears guard applicability
+
+- **WHEN** the live change is gone and the archived tasks.md has the selected task checked
+- **THEN** the hook leaves the write undecided. Guard status exits zero with archived and task-archived and names the archived directory and keel guard clear.
+
+#### Scenario: A live parse miss and a vanished unfinished change have distinct recovery
+
+- **WHEN** a manifest target cannot be matched
+- **THEN** a live directory with missing or unmatched tasks.md retains parse-miss refusal and the reauthorization remedy. A vanished change with no matching completed archive remains denied and gives its own recovery without asking to reauthorize a nonexistent task.
+
 ### Requirement: The manifest records what was dirty when the task started
 
-The guard manifest MUST record the repository's dirty-path set at the moment `keel gate task-start` authorizes a task, alongside the fingerprint and Touch it already records. That record is what lets the completion gate attribute a later write to the task without a caller-supplied comparison base, and the moment it is taken is what makes it meaningful: any other moment answers a different question.
-
-The recorded set MUST be produced by the same worktree reading the completion gate uses, so the two cannot disagree about which paths are dirty or how a rename is represented. It MUST be taken before the manifest itself is written, so the manifest never appears as a path the task authored.
-
-Each recorded path MUST carry a content signature taken at that same moment — a hash of the path's content, or an explicit absent marker for a path with nothing to read. The signature is what lets the completion gate tell a path still holding the content it held at task start from one the task went on to change again; a bare path name cannot make that distinction, and MUST NOT be recorded alone.
-
-The manifest remains disposable local state. A manifest carrying no such record MUST NOT be treated as recording an empty one, and the completion gate MUST fall back to unattributed reporting instead, because a missing record and a clean start are different facts and only one of them can be proved.
+At authorized task-start, capture the dirty paths, rename representation and content hashes or explicit absence using the same worktree reader as completion. Capture before writing the manifest alongside Touch and fingerprint. The manifest remains disposable. A manifest missing the snapshot MUST use unattributed completion reporting, distinct from a clean recorded start.
 
 #### Scenario: The set is recorded when the task is authorized
 - **WHEN** `keel gate task-start` writes the guard manifest for a task
@@ -276,7 +277,7 @@ Enforcement binds the host's file-writing tools, so a write issued by a shell co
 
 ### Requirement: A push outside the declared branches is refused
 
-While `keel/config.yaml` declares at least one `push:<glob>` entry, the Claude write guard MUST examine every `Bash` call for `git push` invocations, whether or not a task manifest is active and whether or not the rest of the `authorize:` declaration is valid, and MUST deny the call when any push's target branch matches no declared glob, naming the branch and the globs. It MUST determine a target from an explicit refspec — the destination of `src:dst`, `src` alone, `HEAD` as the current branch, `:dst` as a delete — or, with no refspec, from the branch's configured push destination. When it cannot determine a target — `--all`, `--branches`, `--mirror`, `--tags`, an option it does not know, shell expansion in the push, a tag refspec, or no configured push destination — it MUST deny the call and name `git push origin <branch>` as the form to use. When a `cd` or `pushd` precedes the push in the same call, whatever its refspec, it MUST deny the call, say that the directory changes before the push, and name `git -C <directory> push` as the form to use. A `Bash` call with no `git push`, and any call while no `push:<glob>` is declared, MUST pass this check unchanged; the branch-lock check is separate. Codex keeps its `manual` guard capability.
+When any `push:<glob>` is declared, Claude MUST inspect every Bash git push even with no active manifest or other invalid authorization. Deny branches outside the globs and name the target and globs. Pass calls without git push or push globs through this check. Branch locks stay separate. Codex's guard remains manual.
 
 #### Scenario: A push to a declared branch passes
 - **WHEN** `push:claude/*` is declared and a `Bash` call runs `git add -A && git push -u origin claude/fix`
@@ -302,9 +303,19 @@ While `keel/config.yaml` declares at least one `push:<glob>` entry, the Claude w
 - **WHEN** `authorize:` declares a bare `push`, or no `push` at all, and a `Bash` call runs `git push origin HEAD:main`
 - **THEN** the guard does not intercept it
 
+#### Scenario: Push destinations must be determinable
+
+- **WHEN** Claude checks a branch-restricted Bash git push
+- **THEN** resolve src:dst to dst, src alone to src, HEAD to the current branch, :dst to the deleted branch, and omitted refspec to the configured push destination. Refuse undetermined targets including --all, --branches, --mirror, --tags, unknown options, shell expansion, tag refspecs and absent configured destination, naming git push origin <branch> as the remedy.
+
+#### Scenario: Preceding directory changes prevent a push decision
+
+- **WHEN** cd or pushd precedes git push in the same Bash call
+- **THEN** deny even an explicit refspec, name the preceding directory change and suggest git -C <directory> push.
+
 ### Requirement: A push to a protected branch is asked, not refused
 
-When `keel/config.yaml` declares `push-protected:` entries, the Claude write guard MUST check `git push` as it does for `push:`, whether or not `push:` is declared. A target matching a `push:` glob MUST pass, unless the push carries tags (see "A push that carries tags is a tag push"); otherwise a target matching a `push-protected:` glob MUST return `permissionDecision: "ask"` with a reason naming the branch, so the host asks the user to confirm that one call; any other target MUST be denied. Keel MUST NOT store an approval. When the matching entry names a role and the session is not bound to it, the push MUST be denied naming the role. When the event's `permission_mode` is `bypassPermissions` or `dontAsk`, a protected push MUST be denied naming the mode, because the host cannot be relied on to ask there.
+When push-protected is declared, Claude MUST inspect git push even without push globs. Pass a matching ordinary push glob unless it carries tags. Otherwise ask once for a matching protected glob, naming the branch and storing no approval. Deny other targets. Deny and name a mismatched declared role or bypassPermissions or dontAsk mode.
 
 #### Scenario: The coordinator is asked, once per push
 - **WHEN** `push-protected:main@iecc-pm` is declared, the session is bound to `iecc-pm` in `default` mode, and runs `git push origin HEAD:main` twice
@@ -324,7 +335,7 @@ When `keel/config.yaml` declares `push-protected:` entries, the Claude write gua
 
 ### Requirement: A push that carries tags is a tag push
 
-While `push:` or `push-protected:` entries are declared, the Claude write guard MUST treat a `git push` that carries annotated tags as a tag push. A push carries tags when the last of `--follow-tags` and `--no-follow-tags` in its arguments is `--follow-tags`, or, with neither, when `push.followTags` resolves to true for that command, counting the repository's config and every `git -c` the command passes. Such a push MUST NOT pass on a `push:` glob alone: when every target matches a `push-protected:` entry, it MUST take that entry's path — role limit, refusal in a mode that cannot ask, and `ask` — with a reason saying it also pushes annotated tags; otherwise it MUST be denied, naming the tag carriage and `--no-follow-tags`. A `git` command preceded by a `GIT_CONFIG*` environment assignment MUST be denied as a push whose target the guard cannot determine, naming the variable.
+With push or push-protected declarations, Claude MUST treat annotated tag carriage as a tag push. Follow the last --follow-tags or --no-follow-tags, otherwise resolve push.followTags including git -c. A plain branch grant is insufficient. Route through protected role and permission checks only when all targets match protected entries. Otherwise deny naming tag carriage and --no-follow-tags.
 
 #### Scenario: A granted branch pushed with --follow-tags is refused
 - **WHEN** `push:flow-*` is declared and a `Bash` call runs `git push --follow-tags origin flow-release`
@@ -345,6 +356,11 @@ While `push:` or `push-protected:` entries are declared, the Claude write guard 
 #### Scenario: Environment config is not read past
 - **WHEN** `push:flow-*` is declared and a call runs `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.followTags GIT_CONFIG_VALUE_0=true git push origin flow-release`
 - **THEN** the call is denied naming `GIT_CONFIG_COUNT`
+
+#### Scenario: Tag pushes disclose their scope and uncertain Git config
+
+- **WHEN** a guarded command pushes tags or starts git with a GIT_CONFIG* assignment
+- **THEN** name annotated tags in the protected ask reason. Deny pushes preceded by a GIT_CONFIG* assignment as indeterminate and name the variable.
 
 ### Requirement: A redirection is never read as a push target
 

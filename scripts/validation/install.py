@@ -987,6 +987,22 @@ def validate_openspec_skills_only_scenario() -> int:
         before = config.read_bytes()
         env = dict(os.environ)
         env["XDG_CONFIG_HOME"] = str(tmp / "xdg")
+        env["OPENSPEC_SKILLS_SCOPE"] = "global"
+        scope_log = tmp / "openspec-scopes.jsonl"
+        observer = tmp / "observe-openspec-scope.js"
+        write_text(observer, r"""const fs = require("node:fs");
+const operation = process.argv[2];
+if (["init", "update", "config"].includes(operation)) {
+  const scope = process.env.OPENSPEC_SKILLS_SCOPE;
+  fs.appendFileSync(process.env.KEEL_FIXTURE_SCOPE_LOG, JSON.stringify({operation, scope}) + "\n");
+  if (operation !== "config" && scope !== "project") {
+    process.stderr.write("generation did not use project scope\n");
+    process.exit(63);
+  }
+}
+""")
+        env["KEEL_FIXTURE_SCOPE_LOG"] = str(scope_log)
+        env["NODE_OPTIONS"] = f'--require "{observer}"'
         stray = ".claude/commands/opsx/apply.md"
         upstream = "---\nname: OPSX: Apply\n---\n\nImplement tasks.\n"
 
@@ -1094,6 +1110,17 @@ def validate_openspec_skills_only_scenario() -> int:
         listed = keel(passthrough, "openspec", "config", "list")
         if "delivery: both" not in listed.stdout:
             report(f"{label} keel openspec config list no longer reports the user's own delivery: {listed.stdout!r}")
+            return 1
+
+        calls = [json.loads(line) for line in scope_log.read_text().splitlines()] if scope_log.exists() else []
+        generation = [item for item in calls if item["operation"] in ("init", "update")]
+        if {item["operation"] for item in generation} != {"init", "update"} or any(
+            item.get("scope") != "project" for item in generation
+        ):
+            report(f"{label} generation did not use project scope: {generation!r}")
+            return 1
+        if not any(item == {"operation": "config", "scope": "global"} for item in calls):
+            report(f"{label} ordinary configuration inspection did not retain the supplied scope: {calls!r}")
             return 1
 
     if "openspec-skills-only" not in {name for name, _ in registry.SCENARIOS}:
@@ -2920,12 +2947,48 @@ def _downgrade_m4(tmp: Path) -> str | None:
     return None
 
 
+
+def _downgrade_unversioned_shared(tmp: Path) -> str | None:
+    env = dict(os.environ)
+    env["OPENSPEC_SKILLS_SCOPE"] = "project"
+    for author in ("openspec", "project"):
+        repo = tmp / f"unstamped-{author}"
+        root = repo / ".agents/skills"
+        write_text(root / ".openspec-target", "codex\n")
+        skill = root / "openspec-propose/SKILL.md"
+        write_text(skill, f"---\nname: openspec-propose\nmetadata:\n  author: {author}\n"
+                         f'  version: "1.0"\n---\n\n{DOWNGRADE_SENTINEL}\n')
+        running = run_keel(repo, "openspec", "--version", env=env).stdout.strip()
+        legacy = bool(re.match(r"^(?:[01]\.|2\.0\.)", running))
+        init = run_keel(repo, "--init", "--target", "codex", env=env)
+        if init.returncode:
+            return f"init failed for {author} fixture: {init.stderr or init.stdout}"
+        content = skill.read_text(encoding="utf-8")
+        if author == "openspec" and legacy:
+            if DOWNGRADE_SENTINEL not in content:
+                return "keel --init rewrote the unversioned OpenSpec skill"
+            if OPENSPEC_SURFACE_OVERLAY_START not in content:
+                return "keel --init did not refresh the retained skill's overlay"
+            if not has_managed_block(repo / "AGENTS.md"):
+                return "keel --init did not refresh the project protocol"
+            if "unversioned OpenSpec project skills" not in init.stdout or "skipped" not in init.stdout:
+                return f"keel --init did not explain the guarded format: {init.stdout}"
+            doctor = run_keel(repo, "--doctor", "--target", "codex", env=env)
+            surface_line = next((line for line in doctor.stdout.splitlines()
+                                 if line.startswith("OpenSpec surfaces: warning")), "")
+            if "unversioned OpenSpec project skills" not in surface_line or running not in surface_line:
+                return f"doctor did not report the unversioned layout and CLI: {surface_line}"
+        elif DOWNGRADE_SENTINEL in content or "unversioned OpenSpec project skills" in init.stdout:
+            return f"keel --init did not refresh the ordinary unmarked {author} fixture"
+    return None
+
+
 def validate_init_never_downgrades_openspec_scenario() -> int:
     with tempfile.TemporaryDirectory(
         prefix="keel-downgrade-", ignore_cleanup_errors=True
     ) as raw:
         tmp = Path(raw)
-        for check in (_downgrade_m1, _downgrade_m2, _downgrade_m3, _downgrade_m4):
+        for check in (_downgrade_unversioned_shared, _downgrade_m1, _downgrade_m2, _downgrade_m3, _downgrade_m4):
             problem = check(tmp)
             if problem:
                 report(f"{DOWNGRADE_LABEL} {problem}")

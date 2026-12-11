@@ -19,7 +19,7 @@ Keel MUST bind new managed delivery claims to the recorded thread before submitt
 
 ### Requirement: Observe the original managed Codex turn and terminal inventory
 
-With an explicitly requested native observation, the managed receipt query SHALL read the original native thread, verify its worktree and use the exact acknowledged turn identity. It SHALL distinguish usage exhaustion evidenced by the typed turn error from other failures and report the native background-terminal inventory separately. Missing identity, host evidence or partial inventory SHALL remain unknown where applicable. The query SHALL issue only read requests and SHALL NOT infer old-writer release or verified task completion.
+An explicitly requested receipt observation SHALL read the original thread and exact acknowledged turn, verifying its worktree. Report typed usage exhaustion separately from other failures, and report background terminal inventory independently. Missing identity, host evidence or partial inventory stays unknown where applicable. Issue only read requests. The evidence does not establish writer release or verified task completion.
 
 #### Scenario: The original thread recorded a usage failure and still has tools
 - **WHEN** the role has handed over and the old acknowledged turn reports a typed usage-limit failure with a background terminal present
@@ -105,7 +105,7 @@ A caller SHALL request a workflow result with `keel codex deliver --record <atte
 
 ### Requirement: Qualify a Codex workflow attempt for single-host execution
 
-A caller opting into the versioned single-host contract MUST select the supported contract and registered existing native thread, and provide an approved registration ID and request digest. Keel MUST verify the version it observes at actual first submission and pin the caller digest and exact text digest in the original delivery claim before native acceptance. A retained matching claim in the same role registration and Git common store MUST provide the original receipt or preserve explicit uncertainty. A conflicting request, unsupported version or old claim without a comparable contract MUST NOT start a native turn.
+Qualified Codex attempts MUST specify the supported contract, existing registered thread, approved registration ID and request digest. Verify the actual host version on first submission and pin request and exact text digests before native acceptance. A matching claim in the same role registration and Git common store returns the original receipt or explicit uncertainty. Conflicts, unsupported versions and non-comparable old claims MUST NOT start turns.
 
 #### Scenario: A qualified attempt is accepted once
 - **WHEN** a supported authenticated deployment submits a new request and repeats it exactly
@@ -141,9 +141,7 @@ A qualified E1 result read MUST inspect the original completed turn using bounde
 
 ### Requirement: Explicit managed AGY workflow attempts can report their original result
 
-`keel agy deliver --role <role> --record <attempt-id> --expect-result --text <text>` MUST record its opt-in with the original delivery before the ACP prompt. The owned session's normally ended prompt can contribute one valid final JSON object containing the exact `attemptId` and a non-empty string `result`. Keel MUST preserve the delivery identity and deduplication. A missing or wrong-ID result, a permission denial, or unconfirmed delivery MUST NOT be treated as a result.
-
-`keel agy result --role <role> --record <attempt-id> --json` MUST return the saved original receipt and a `resultObservation` without opening ACP, repeating the prompt or mutating the receipt. It MUST distinguish an available matching saved result, an unavailable result, and an unknown delivery or registration.
+`keel agy deliver --expect-result` MUST enroll the original attempt before ACP. Accept one final JSON object with the exact `attemptId` and nonblank string `result` from a normally ended owned prompt. Keep identity and deduplication. Missing or wrong-ID text, denial and unconfirmed delivery yield no result. `keel agy result --role <role> --record <attempt-id> --json` MUST return the original receipt and available, unavailable or unknown `resultObservation` offline without replay or writes.
 
 #### Scenario: A workflow attempt returns a result offline without a chat todo
 - **WHEN** an owned managed AGY role receives an explicit result-enabled attempt and its session ends normally with a matching envelope

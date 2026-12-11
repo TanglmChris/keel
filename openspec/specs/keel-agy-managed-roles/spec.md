@@ -7,7 +7,8 @@ Define Keel's daemonless managed Google Antigravity (AGY) role lifecycle (`keel 
 ## Requirements
 
 ### Requirement: Managed AGY roles have explicit ownership and offline inspection
-Keel MUST manage AGY roles under `<chat-root>/agy-roles/<role>.json` with an explicitly recorded `sessionId`, canonical `worktree`, `mode`, and `sandbox: true`. `keel agy list` MUST inspect local managed AGY role registrations offline without spawning `agy acp`, and `keel agy status --role <role> --record <id>` MUST read durable delivery receipts offline. Starting a managed AGY role MUST require a unique pre-existing worktree binding in `roles.json`, MUST refuse when a registration or pending creation already exists, and MUST persist a `starting` reservation before invoking `session/new`.
+
+An AGY role MUST record `sessionId`, canonical `worktree`, `mode` and `sandbox: true` at `<chat-root>/agy-roles/<role>.json`. `agy list` and `agy status --role <role> --record <id>` MUST read registrations and receipts offline without starting ACP. Start MUST require a unique existing binding in `roles.json`, refuse an existing or pending registration, and record `starting` before `session/new`.
 
 #### Scenario: Managed AGY role starts and persists ownership
 - **WHEN** `keel agy start --repo <worktree> --role <role> --json` runs for a uniquely bound role with no existing registration
@@ -23,7 +24,7 @@ Keel MUST manage AGY roles under `<chat-root>/agy-roles/<role>.json` with an exp
 
 ### Requirement: Managed AGY delivery enforces client-side worktree ownership and serializes via per-role locks
 
-Keel MUST serialize `deliver` and `handover` per AGY role using a per-role lock without running a resident daemon. Lock acquisition MUST publish owner identity atomically. Recovery MUST preserve another contender's lock and MUST wait when ownership cannot be established. Before calling `session/resume` or `session/prompt`, Keel MUST verify the role's unique `roles.json` worktree binding and query `session/list`. Whenever the session is listed, Keel MUST verify `entry.cwd === recorded.worktree` and refuse delivery on mismatch. Blank sessions MAY proceed to `session/resume` and MUST fail cleanly if missing.
+AGY `deliver` and `handover` MUST serialize by an atomically owned role lock without a resident daemon. Recovery MUST preserve competing locks and wait on uncertain ownership. Before `session/resume` or `session/prompt`, verify the unique `roles.json` worktree binding and run `session/list`. Reject a listed session whose cwd differs from the recorded worktree. A blank session MAY continue to resume, with a clean failure if missing.
 
 #### Scenario: Active per-role lock causes caller to wait without starting parallel ACP work
 - **WHEN** `keel agy deliver` or `keel agy handover` finds a live owner or a legacy lock whose ownership is unknown
@@ -42,7 +43,8 @@ Keel MUST serialize `deliver` and `handover` per AGY role using a per-role lock 
 - **THEN** `keel agy deliver` resumes that exact `sessionId` via `session/resume`, executes `session/prompt`, and records the delivery without creating a replacement session
 
 ### Requirement: Managed AGY roles enforce conservative permissions and block unapproved tool requests
-Keel MUST default managed AGY roles to native mode `default` with `--sandbox`, MUST accept only explicit `--mode default|accept-edits|auto|plan` at `start`, MUST persist that mode and reapply it via `session/set_config_option` on every `deliver` and `handover`, and MUST NEVER pass `--dangerously-skip-permissions`. During non-interactive delivery, if the ACP server sends `session/request_permission`, Keel MUST cancel/deny the request, MUST record the delivery claim as `state: "permission-blocked"`, and MUST exit nonzero without auto-approving.
+
+Start MUST default to AGY `default` with `--sandbox`. Only start accepts explicit `--mode default|accept-edits|auto|plan`. Persist the mode and reapply it through `session/set_config_option` on deliver and handover. Keel MUST NEVER pass `--dangerously-skip-permissions`. During non-interactive delivery, cancel or deny `session/request_permission`, persist `permission-blocked`, and exit nonzero without auto-approval.
 
 #### Scenario: Explicit mode is validated and persisted across deliveries and handover
 - **WHEN** a role starts with `--mode auto` (or another valid mode) and later runs `deliver` and `handover`

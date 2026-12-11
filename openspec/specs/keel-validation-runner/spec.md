@@ -5,7 +5,7 @@ Define how Keel validates itself: one scenario registry behind every entry point
 ## Requirements
 ### Requirement: One scenario registry drives all validation entry points
 
-The validation runner — `scripts/validate_plugin.py` and the modules under `scripts/validation/` — MUST own a single ordered scenario registry, kept in `scripts/validation/registry.py` and consumed by the `--scenario <name>` dispatch, the `--group <name>` runner, and the `--all` runner. Scenario functions live in modules grouped by responsibility, and each module MUST import the shared helpers it uses by name. `package.json`'s test script MUST invoke the runner once and MUST NOT enumerate scenarios. A scenario that proves its own registration MUST assert registry membership, not `package.json` content.
+The runner MUST keep one ordered registry in scripts/validation/registry.py for scenario, group and all validation. Scenario modules are grouped by responsibility and import shared helpers by name. package.json runs the test runner once without listing scenarios. A registration test asserts membership in the registry.
 
 #### Scenario: Adding a scenario registers once
 
@@ -30,11 +30,7 @@ The validation runner — `scripts/validate_plugin.py` and the modules under `sc
 
 ### Requirement: The full run is parallel, deterministic, and fail-loud
 
-`--all` MUST run the baseline validation and every registered scenario, MAY execute scenarios concurrently in isolated processes with bounded parallelism, MUST buffer per-scenario output and report results deterministically in registry order, and MUST complete the whole set before summarizing. Any failure MUST name the failing scenarios and exit non-zero. A scenario MAY report itself skipped, with exit code `3`, only because an external runtime it probes is absent; `--all` MUST count skips separately from passes, name each one with its reason, and MUST NOT treat a skip as a failure.
-
-A tool this package declares as its own dependency is not an external runtime. The suite MUST resolve such a tool from the package's own installed dependencies before consulting `PATH`, because that is the version the repository is tested against and a different version that happens to be on `PATH` is answering for it. A checkout that has installed its dependencies MUST therefore run every scenario that probes one, rather than failing or skipping it.
-
-A probe that cannot find the tool it needs MUST NOT report that as a failure of the subject it was probing. The two outcomes MUST carry their own messages: a tool that could not be resolved names the locations searched, and a tool that ran and refused reports what it said. One condition covering both names the wrong cause whenever the other one fires, and sends the reader to a subject that has nothing wrong with it.
+The runner MUST run baseline and every registered scenario with bounded parallelism and isolation allowed. Buffer output, report in registry order and summarize after all finish. Name failures and exit nonzero. Exit 3 is a skip only for an absent probed external runtime. Report each skip and reason separately from passes and failures.
 
 #### Scenario: Parallel output never interleaves
 
@@ -78,6 +74,11 @@ A probe that cannot find the tool it needs MUST NOT report that as a failure of 
 - **THEN** it reports that the tool was not found and names the locations it searched
 - **AND THEN** the message is distinct from the one a resolved tool's refusal produces, so the reader is not sent to a subject that has nothing wrong with it
 
+#### Scenario: Dependency and rejection diagnostics identify different causes
+
+- **WHEN** a scenario resolves a tool or diagnoses a failed probe
+- **THEN** try the package's own declared dependency before PATH and run any scenario probing an installed dependency. Name locations searched when resolution fails. Report the tool's own response when it ran and refused. Never count a declared package dependency as an external-runtime skip.
+
 ### Requirement: The full gate runs on a clean CI runner
 
 The validation suite MUST be runnable on a clean runner that has Node, Python, and the repository — and nothing else. Assertions MUST NOT depend on the host's path-separator spelling, and a scenario that cannot run because an external runtime is absent MUST report a skip rather than fail. Keel's own repository MUST run its full gate in continuous integration on every push and pull request, which is the CI half of the verification-layering split Keel already defines.
@@ -118,19 +119,7 @@ The resident-block check MUST distinguish a required entry that names a command,
 
 ### Requirement: A derived assertion set that collapses to empty fails instead of passing
 
-Some scenarios assert over a set the validator derives at run time — the files a
-packaged asset root contains, for example — rather than over a literal list. When
-the derivation stops matching the repository layout, the set becomes empty, every
-loop over it executes zero comparisons, and the scenario reports success. Nothing
-about that outcome is distinguishable from real verification, and no reader is
-prompted to look, because a check whose failure mode is silence never asks for
-attention.
-
-A helper that resolves a packaged asset root MUST fail, naming the path it
-expected, when that root is absent; it MUST NOT return an empty set. A scenario
-whose assertions are driven by such a derived set MUST fail when the set is
-empty. The failure MUST identify the derivation, not merely report that an
-assertion count was zero.
+Assert that each derived assertion set is nonempty and identify the derivation on failure. A missing packaged asset root MUST fail, naming the expected path instead of returning an empty set.
 
 #### Scenario: A missing packaged asset root fails loudly
 
@@ -158,19 +147,7 @@ assertion count was zero.
 
 ### Requirement: The suite does not write to the repository it validates
 
-A validation run MUST leave the repository byte-identical. A scenario that
-mutates the tree it is checking corrupts two things at once: it dirties an
-author's working copy with changes unrelated to their work, and — the worse
-half — it can satisfy the very condition another check is asserting. A check
-whose input is produced by its own test run cannot fail, and is therefore not
-verification, however green it reports.
-
-Scenarios MAY invoke Keel against the repository root for read-only purposes.
-A scenario MUST NOT invoke a mutating Keel command against the repository root;
-where the behavior under test needs a repository of a particular shape, the
-scenario MUST build a fixture with that shape. A scenario that runs an install
-MUST assert what the install did **not** write, not only the one effect it came
-to check.
+Validation MUST leave repository bytes unchanged. Use the source checkout only for read-only calls. Build fixtures of the required shape for mutating calls. Install tests MUST verify both the intended writes and paths the install must leave untouched.
 
 #### Scenario: A run leaves the tree unchanged
 
@@ -228,11 +205,7 @@ A shipped tasks template MUST show a worked example of each Evidence shape its p
 
 ### Requirement: The one-message-many-failures assertion shape is counted
 
-The validation suite MUST report how many assertion sites in `scripts/validate_plugin.py` and the modules under `scripts/validation/` guard several distinct failures behind one failure message, and MUST compare that number against a recorded count. The counted shape is an `if` whose body is one or more `report(...)` calls followed by exactly one `return`, whose test is an `or`, where at least one operand is a membership test and at least one operand is not.
-
-The comparison MUST fail when the count rises, naming the sites that are not in the recorded set so the author sees which assertion they just wrote. It MUST also fail when the count falls without the recorded number being lowered, because a number that only rises-checks becomes false the first time a site is fixed.
-
-Keel MUST NOT present the count as a defect count. The shape is a signal that one message covers more than one failure; whether a given message misleads is a semantic judgment that stays with `review-checklist`.
+The runner MUST count sites in scripts/validate_plugin.py and scripts/validation where an if test is an or with at least one membership operand and one operand that is not a membership test, and its body consists of one or more report calls followed by exactly one return. Compare against the recorded count. Fail on increases naming new sites, and on decreases until the count is lowered. Review decides whether specific messages mislead.
 
 #### Scenario: A newly added site fails the suite and is named
 - **WHEN** an assertion of the counted shape is added to any validation module
@@ -250,11 +223,7 @@ Keel MUST NOT present the count as a defect count. The shape is a signal that on
 
 ### Requirement: The published spec store is validated by the tool Keel ships
 
-Validation MUST run the OpenSpec validator over the repository's own published spec store in strict mode and MUST fail naming each spec that did not pass, because the store is the artifact Keel asks every consumer to trust and no other check reads it. Validating a change validates the change; it says nothing about the specs the change was promoted into.
-
-The assertion MUST be that no published spec fails. A tolerated failure count MUST NOT be recorded in place of it, since a recorded tolerance is a budget and a budget for failures is where the next one hides.
-
-The check MUST state the validator version it exercised, so a result is attributable to the program that produced it, and MUST report a skip rather than a pass when no validator resolves.
+The validation runner MUST run the shipped OpenSpec validator in strict mode across the repository's published spec store. Require zero failing published specs, naming every failure and the validator version exercised. If no validator resolves, report a skip.
 
 #### Scenario: A published spec that fails strict validation fails the suite
 - **WHEN** validation runs and a spec in the published store does not pass strict validation
@@ -276,13 +245,7 @@ The check MUST state the validator version it exercised, so a result is attribut
 
 ### Requirement: A scenario name written into an active task contract is checked against the registry
 
-A task's `Verify` block names the scenarios its checks will run, and a name the registry does not hold makes that check unrunnable while the contract still reads as covered. Validation MUST read the `tasks.md` of every active change and MUST fail when a scenario reference names a scenario that is not registered, reporting the file, the 1-indexed line, and the name.
-
-Two reference forms MUST be recognized: a name following `--scenario`, and a backticked lowercase token inside a `Verify` or `Commands` `M<n>` check whose text asserts that something stays green. Both forms carry no false positive against every task contract this repository has written, and that is the reason they are the recognized ones. Validation MUST NOT read every backticked token in a check as a scenario reference: gate stages, diagnostic codes, skill names, capability names, and hook events share the same spelling, and a check that reports them would be wrong more often than right.
-
-Archived changes MUST NOT be scanned. An archived task records what was true when it ran, and a scenario renamed afterwards is not a defect in the record.
-
-The check MUST be able to fail when the active set is empty. A run whose assertions all came from a set that resolved to nothing is indistinguishable from a run that verified something, so the recognized forms MUST be asserted against content the scenario controls, and not only against whatever the working tree happens to contain.
+The validation runner MUST scan every active change's tasks.md, excluding archives. Recognize scenario names after --scenario and backticked lowercase tokens in Verify or Commands M<n> checks asserting that something stays green. Report unregistered names with file and 1-indexed line. Prove both reference forms on controlled input even when no active task exists.
 
 #### Scenario: An unregistered name in a regression check fails the suite
 - **WHEN** an active change's `Verify` block declares a check asserting that a backticked name stays green, and no scenario by that name is registered
@@ -309,14 +272,7 @@ The check MUST be able to fail when the active set is empty. A run whose asserti
 
 ### Requirement: A scenario that constructs an environment removes only what it named
 
-A scenario that builds a modified environment in order to assert a behavior MUST remove
-only the thing it named. Removing a container because it holds the named thing also
-removes that container's other contents, and on a host where those contents include the
-runtime the scenario needs, the scenario fails for a reason that has nothing to do with
-its subject — while its diagnostic still names the subject. Such a scenario MUST also
-verify the precondition its assertion depends on before asserting the behavior, and report
-a precondition it cannot satisfy as a skip naming the missing runtime, never as a failure
-attributed to the tool under test.
+When modifying an environment for a scenario, the fixture MUST remove only the named item and verify the test precondition before assertions. If a required external runtime is unavailable, report it as a skip rather than a failure of the behavior under test.
 
 #### Scenario: A named tool is removed from PATH without removing its neighbours
 
@@ -338,16 +294,7 @@ attributed to the tool under test.
 
 ### Requirement: An assertion about a set is derived from that set
 
-Where the suite asserts that a document describes a set the code defines, it MUST read that set from
-the code rather than restate it as a literal, and its failure MUST name the member that is missing
-rather than a disagreement between two counts. A literal restatement has to be hand-edited whenever
-the set changes, and the edit is discovered by a scenario whose name has nothing to do with what was
-changed; a count is additionally lossy, because it tells an author that two numbers differ rather
-than which line to write.
-
-A prose count in the document MAY remain unasserted. Checking it would reintroduce the literal, and a
-document that names every member while miscounting them misleads no reader about what the set
-contains.
+When asserting documentation describes a code-owned set, the suite MUST derive its members from the code and name any missing member in the failure. The prose count may remain unasserted.
 
 #### Scenario: A document missing a member fails, naming it
 - **WHEN** the code defines a set member the document does not name
@@ -461,7 +408,8 @@ The checks that read the validation runner's own source MUST read `scripts/valid
 - **THEN** the baseline fails naming the module and the import
 
 ### Requirement: The suite states what kind of evidence ran
-The runner MUST classify every registered scenario as either deterministic or run against a stand-in host. It MUST derive the stand-in markers from Keel's own sources. A scenario counts as run against a stand-in host only where its code sets a marker; naming a marker in order to remove or read it does not count. When `--all` or `--group` passes, it MUST print an `evidence:` line that gives both counts, says `none on a real host`, and names `docs/host-contract.md`. The two counts MUST add up to the verified count.
+
+The runner MUST classify every scenario as deterministic or stand-in host using markers derived from Keel sources. Only setting a marker counts. Successful all and group runs report both counts, `none on a real host` and docs/host-contract.md on the evidence line. The counts must sum to the verified total.
 
 #### Scenario: A scenario that reaches a stand-in through a helper, a hook payload or a script is counted as one
 - **WHEN** `validate_plugin.py --evidence` runs against the registry

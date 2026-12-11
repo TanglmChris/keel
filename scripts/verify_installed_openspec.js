@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const {spawnSync} = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const treeArgs = ['ls', '--all', '--omit=dev', '--json'];
 const expected = JSON.parse(fs.readFileSync(path.join(root, 'npm-shrinkwrap.json'), 'utf8'))
   .packages['node_modules/@fission-ai/openspec'].version;
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-installed-openspec-'));
@@ -26,7 +27,21 @@ function run(command, args, env = process.env, cwd = root, allowFailure = false)
   return result;
 }
 
+// Read the dependency edges used by OpenSpec. An unrelated copy hoisted
+// elsewhere in the install does not establish what a consumer runs (#589).
+function openSpecDependencyVersions(keelTree) {
+  const openspec = keelTree.dependencies['@fission-ai/openspec'];
+  const skills = openspec.dependencies?.skills;
+  return {
+    'cross-spawn': openspec.dependencies?.['cross-spawn']?.version ?? null,
+    skills: skills?.version ?? null,
+    'skills/tar': skills?.dependencies?.tar?.version ?? null,
+  };
+}
+
 try {
+  const lockTree = JSON.parse(run(npm, [...treeArgs, '--package-lock-only']).stdout);
+  const lockedDependencies = openSpecDependencyVersions(lockTree);
   const project = path.join(temp, 'project');
   fs.mkdirSync(path.join(project, 'openspec'), {recursive: true});
   fs.cpSync(path.join(root, 'openspec', 'specs'), path.join(project, 'openspec', 'specs'), {recursive: true});
@@ -49,10 +64,13 @@ try {
     const globalRoot = run(npm, ['root', '-g'], env).stdout.trim();
     const cli = path.join(globalRoot, '@christang', 'keel', 'bin', 'keel.js');
     const version = run(process.execPath, [cli, 'openspec', '--version'], env, project).stdout.trim();
+    const installedTree = JSON.parse(run(npm, [...treeArgs, '--global'], env).stdout);
+    const dependencies = openSpecDependencyVersions(installedTree.dependencies['@christang/keel']);
     const strict = run(process.execPath, [cli, 'openspec', 'validate', '--specs', '--strict'], env, project, true);
-    console.log(JSON.stringify({case: kind, version, expected, strictExit: strict.status,
+    console.log(JSON.stringify({case: kind, version, expected, dependencies, lockedDependencies, strictExit: strict.status,
       totals: (strict.stdout + strict.stderr).split('\n').filter(line => line.includes('Totals:'))}));
     assert.equal(version, expected, `installed OpenSpec ${version} differs from locked ${expected}`);
+    assert.deepEqual(dependencies, lockedDependencies, `${kind}: installed OpenSpec dependency versions differ from the shrinkwrap`);
     assert.equal(strict.status, 0, `installed strict validation failed: ${(strict.stdout + strict.stderr).slice(-1200)}`);
   }
   console.log('installed-openspec: clean tarball and updater acceptance passed');

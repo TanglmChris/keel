@@ -28,7 +28,7 @@ Keel MUST start Codex team roles on the managed service with a recorded thread i
 
 ### Requirement: Delivery and hand-over do not duplicate active work
 
-Keel MUST deliver addressed work only to the recorded managed role. It MUST persist delivery claims, retain failed work as pending and wait rather than duplicate an active turn. After verifying thread identity it MUST return an already-delivered claim before load-state checks and MUST refuse an unknown claim without resuming. For a new record only, an explicitly owned thread reported notLoaded MUST be resumed as the same thread on the same connection, then have its id, worktree and state revalidated before turn/start. Failure, identity mismatch or any unverified state MUST start no new work and MUST NOT create a replacement thread or change permissions. Hand-over MUST retain the note and require the old role to finish before starting its successor; it gains no implicit unload recovery.
+Keel MUST target only the owned role. Persist claims, keep failures pending and wait on active turns. After verifying thread identity, return delivered claims before load checks and refuse unknown without resume. Only new records resume a `notLoaded` original on the same connection. Recheck ID, cwd and state before `turn/start`. Failures and unknowns start no work, replacement or policy change. Handover preserves its note, waits for the old role to finish and gains no implicit unload recovery.
 
 #### Scenario: Delivery is repeated
 - **WHEN** the same addressed record is processed twice, including after the managed thread unloads
@@ -112,7 +112,7 @@ Keel SHALL preserve the original thread id, persistent history, delivery claims,
 
 ### Requirement: Onboarding is explicit and preserves native policy
 
-Keel MUST inspect an exact authorized original role/thread/worktree/endpoint tuple into a versioned plan before applying registration or migration. Registration SHALL require a unique pre-existing canonical worktree binding and no conflicting current, historical or pending thread ownership. It MUST atomically create registration without changing native settings, history or worktree bindings. Subsequent managed delivery and recovery SHALL preserve the observed native policy, including read-only review; registered frontend handover MUST refuse replacement creation.
+Before registration or migration, inspect the exact authorized role/thread/worktree/endpoint into a versioned plan. Registration MUST require one pre-existing canonical binding and no conflicting current, historical or pending thread owner. Write registration atomically while preserving native settings, history and worktree bindings. Delivery and recovery MUST preserve observed policy, including read-only review. Registered frontend handover MUST refuse replacement.
 
 #### Scenario: Active same-runtime frontend is registered
 - **WHEN** an explicitly authorized original thread is active on the selected runtime and its identity and policy can be inspected by id-only rejoin
@@ -128,7 +128,7 @@ Keel MUST inspect an exact authorized original role/thread/worktree/endpoint tup
 
 ### Requirement: Endpoint migration has a verified native handoff
 
-Keel MUST migrate only an idle original source without pending input, tools or Goal; it MUST preserve source native writer protection and require target original persistent history and effective policy. Inspection and apply SHALL verify target identity and complete persistent history with non-subscribing reads before writing transition intent. Before native handoff it SHALL persist that intent. After source unsubscribe it SHALL observe the original source as unloaded within a bounded wait before attempting target acquisition. Only after target verification and registry comparison SHALL it atomically change the endpoint and append audit; prior history, role fields and delivery claims MUST remain unchanged. Unknown outcomes MUST remain inspectable and MUST NOT trigger blind retry, rollback claims or replacement creation.
+Migrate only the idle original with no pending input, tools or Goal. Inspect/apply MUST verify target identity, full history and policy without subscribing and persist intent before handoff. Preserve source writer protection. After unsubscribe, observe unload within a bound before acquisition. After target and registry checks, atomically update the endpoint and append audit, preserving role, history and claims. Unknown stays inspectable without blind retry, rollback or replacement.
 
 #### Scenario: Target cold history cannot verify the plan
 - **WHEN** the native target reports a different identity, worktree or full history during inspection or before apply intent
