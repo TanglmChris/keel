@@ -9,7 +9,7 @@ rule where replies are written, so an agent that works and reads in another lang
 
 ### Requirement: A declared owner language is restated where replies are written
 
-`keel/config.yaml` MAY declare `owner_language:` with a language tag. When it does, `keel context` MUST carry the tag, the session-start projection MUST state that every message to the owner is in that language, and the chat UserPromptSubmit hook MUST restate it on every prompt in every worktree of the repository, with or without a chat role, except in a host-run session. A malformed value MUST be reported and ignored. The protocol MUST make the declared language binding for every message to the owner, including the question and options of a structured-choice prompt.
+A valid `owner_language:` tag in `keel/config.yaml` MUST appear in `keel context`. SessionStart MUST say all owner messages use it. The chat UserPromptSubmit hook MUST restate it on every prompt in every worktree, with or without a chat role, except in host-run sessions. The protocol MUST bind all owner messages to it, including structured questions and options. A malformed value MUST be reported and ignored.
 
 #### Scenario: Every prompt restates the owner's language
 - **WHEN** `keel/config.yaml` declares `owner_language: zh` and a prompt is submitted in a worktree with no chat role

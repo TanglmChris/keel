@@ -8,13 +8,7 @@ Define what the published Keel package contains and what determines it.
 
 ### Requirement: The published package is determined by the repository, not by the machine
 
-What the published package contains MUST be a function of the repository's tracked contents. Two people packing the same commit MUST produce the same set of files, and a file that exists only because someone ran a tool on their machine MUST NOT ship.
-
-`package.json`'s `files` array names the directories that ship. Declaring it means the repository's ignore file no longer filters inside those directories, and build residue is not on the packer's default exclusion list — so the repository MUST carry its own packaging exclusions.
-
-Those exclusions MUST be written where the packer reads them. A packaging ignore file at the repository root is not consulted for a directory named by `files`, so an exclusion placed there looks correct and does nothing; one placed inside a directory guards only that directory. Excluding through the `files` declaration itself keeps the exclusion beside the inventory it qualifies and covers every included directory at once.
-
-A verification check MUST assert that every file in the packed set is tracked by Git. This states the requirement directly and cannot be satisfied by a machine's leftovers; a recomputed list of expected files would have to reimplement the packer's inclusion rules and would drift from them.
+The npm pack list MUST depend only on tracked files at the commit, yielding the same set on every machine. A check MUST verify every packed path against Git. The `package.json` `files` array names shipped directories. Keel MUST exclude build residue using rules the packer reads for every listed directory. Root ignore rules do not apply inside them.
 
 #### Scenario: Build residue does not ship
 

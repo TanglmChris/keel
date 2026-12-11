@@ -8,7 +8,7 @@ A read-only overview of every worktree of a repository for a coordinator: Git st
 
 ### Requirement: One read-only command lists every worktree's state
 
-`keel worktrees` MUST list every worktree of the repository with its path, its branch or that its head is detached, its short head, its upstream with ahead and behind counts as of the last fetch, its last commit's subject and time, its number of uncommitted paths, its bound chat role with that role's presence, and the issue numbers referenced as `#<n>` by commits on its head that the default branch does not contain. It MUST say that ahead and behind are as of the last fetch and name the default branch it compared against. A worktree whose directory is missing MUST be listed as missing. `--json` MUST print the same as data. The command MUST NOT fetch, and MUST NOT write to the repository or the chat store.
+`keel worktrees` MUST list every worktree's path, branch/detached state, short HEAD, upstream and ahead/behind, last commit subject/time, uncommitted path count, chat role/presence, and `#<n>` references in commits absent from the default branch. It MUST name that branch, label ahead/behind as of last fetch, and list missing directories as missing. `--json` MUST carry the same data. It MUST NOT fetch or write to the repository or chat store.
 
 #### Scenario: Two worktrees are listed with their state
 - **WHEN** a repository has worktrees `a` with role `pm` on branch `feature` one commit ahead of its upstream with a commit mentioning `#12`, and `b` on a detached head with one uncommitted file and no role
