@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker } = require("../plugins/keel/scripts/release-version");
 const {
   renderContext,
   resolveContext,
@@ -1166,6 +1167,8 @@ function updateClaudePlugin(options, npm) {
 }
 
 function compareVersions(a, b) {
+  const order = compareReleaseVersions(a, b);
+  if (order !== null) return order;
   const parts = (value) => value.split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : part));
   const left = parts(a);
   const right = parts(b);
@@ -1804,19 +1807,8 @@ function declaredProtocolVersion(repo) {
   if (!fs.existsSync(agentsPath)) return null;
   const match = fs
     .readFileSync(agentsPath, "utf8")
-    .match(/<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/);
+    .match(protocolMarker);
   return match ? match[1] : null;
-}
-
-// Numeric, not lexical: "5.9.0" precedes "5.10.0" and string order says
-// otherwise. Returns a negative number when `a` is behind `b`.
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] !== right[i]) return left[i] - right[i];
-  }
-  return 0;
 }
 
 // Printed on every run, agreeing or not. A check that is silent when it passes

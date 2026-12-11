@@ -155,7 +155,12 @@ jobs:
         if: steps.plan.outputs.skip != 'true'
         run: |
           set -uo pipefail
-          if out="$(npm publish --access public 2>&1)"; then
+          args=(--access public)
+          if [ "$GITHUB_EVENT_NAME" = release ]; then
+            tag="$(node -p "require('./package.json').publishConfig?.tag || ''")"
+            if [ -n "$tag" ]; then args+=(--tag "$tag"); fi
+          fi
+          if out="$(npm publish "${args[@]}" 2>&1)"; then
             echo "$out"
             exit 0
           fi

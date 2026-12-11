@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker } = require("../../plugins/keel/scripts/release-version");
 const {
   ACCEPTED_REVIEW_STATUSES,
   compileTaskContract,
@@ -974,7 +975,7 @@ function stampedProtocol(repo) {
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     try {
       const text = fs.readFileSync(path.join(repo, name), "utf8");
-      const match = text.match(/<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/);
+      const match = text.match(protocolMarker);
       if (match) return { version: match[1], file: name };
     } catch {
       // Absent is not older.
@@ -1001,22 +1002,10 @@ function installedTarget(repo) {
   return "codex";
 }
 
-// Numeric X.Y.Z order. Only a strictly older stamp is a refresh: a newer one
-// means the CLI is the stale side, which the SessionStart drift line reports.
-function olderThan(stamped, running) {
-  const a = stamped.split(".").map(Number);
-  const b = String(running).split(".").map(Number);
-  if (b.length !== 3 || b.some(Number.isNaN)) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] !== b[i]) return a[i] < b[i];
-  }
-  return false;
-}
-
 function protocolRefresh(repo, running, authorization) {
   if (isKeelSourceRepo(repo)) return null;
   const stamped = stampedProtocol(repo);
-  if (!stamped || !olderThan(stamped.version, running)) return null;
+  if (!stamped || !(compareReleaseVersions(stamped.version, running) < 0)) return null;
   return {
     stamped: stamped.version,
     keel: running,

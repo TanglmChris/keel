@@ -35,10 +35,10 @@ os.environ["KEEL_UPDATE_CLAUDE"] = str(Path(tempfile.gettempdir()) / "keel-suite
 os.environ["KEEL_UPDATE_CODEX"] = str(Path(tempfile.gettempdir()) / "keel-suite-has-no-codex")
 
 
-PACKAGE_VERSION = "5.235.0"
+PACKAGE_VERSION = "6.0.0-rc.1"
 
 
-PROTOCOL_VERSION = "5.235.0"
+PROTOCOL_VERSION = "6.0.0-rc.1"
 
 
 LEGACY_MANAGED_START = "<!-- keel:start version=2.1 -->"

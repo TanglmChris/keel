@@ -1,5 +1,13 @@
 # Keel Changelog
 
+## 6.0.0-rc.1 - Retire chat, shifts, and local resource coordination
+
+- Remove Keel chat and mailbox commands, chat-driven dispatch, and session shift scheduling (#606).
+- Remove advisory resource leases, disk checks, and weekly quota checks. Existing coordination records stay on disk, and branch locks remain available (#606).
+- Keep explicit native workflow delivery and result lookup, registered role identity, and original attempt receipts (#544, #606).
+- The npm package is opt-in through the `retirement` distribution tag. Select the exact version with `npm pack @christang/keel@6.0.0-rc.1`. Keep existing consumer pins until the consumer's cutover is ready.
+- Require Node.js 22.20.0 or newer. OpenSpec remains pinned at 1.14.0 while the upgrade is tracked in #589.
+
 ## 5.235.0 - Bounded session startup and portable workflow execution
 
 - Keep SessionStart focused on task continuity. Defer the repository-wide local-only inventory, reserve time within the host deadline, and distinguish timeout, nonzero exit and empty output (#600).

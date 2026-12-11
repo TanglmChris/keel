@@ -241,7 +241,7 @@ def validate_version_alignment_scenario() -> int:
     # still somewhere in the file — which is exactly how 5.8.0 was written with
     # every manifest left at 5.7.1. The newest entry is the claim that matters.
     changelog = (ROOT / "keel/CHANGELOG.md").read_text(encoding="utf-8")
-    headings = re.findall(r"^## (\d+\.\d+\.\d+)\b", changelog, re.M)
+    headings = re.findall(r"^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)", changelog, re.M)
     if not headings:
         report("version-alignment scenario found no versioned changelog entry.")
         return 1
@@ -1726,6 +1726,7 @@ def plant_session_start_plugin(
             encoding="utf-8"
         ),
     )
+    shutil.copy2(ROOT / PLUGIN_ROOT / "scripts/release-version.js", dest / "scripts/release-version.js")
     if version is not None:
         write_text(
             dest / manifest / "plugin.json",

@@ -14,6 +14,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker, versionLine } = require("./release-version");
 
 // A newer installed copy of this script runs in its place when the host has
 // installed one (forward.js, #204). A copy of this script without forward.js
@@ -236,9 +237,7 @@ function protocolVersion(cwd) {
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     try {
       const text = fs.readFileSync(path.join(cwd, name), "utf8");
-      const match = text.match(
-        /<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/
-      );
+      const match = text.match(protocolMarker);
       if (match) return match[1];
     } catch {
       // Same as above: absent is not mismatched.
@@ -247,16 +246,8 @@ function protocolVersion(cwd) {
   return null;
 }
 
-// Numeric X.Y.Z order; a string that is not one sorts as equal, so it never
-// decides which side lags.
 function olderVersion(a, b) {
-  const x = String(a).split(".").map(Number);
-  const y = String(b).split(".").map(Number);
-  if (x.length !== 3 || y.length !== 3 || [...x, ...y].some(Number.isNaN)) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (x[i] !== y[i]) return x[i] < y[i];
-  }
-  return false;
+  return compareReleaseVersions(a, b) < 0;
 }
 
 // The target `keel context` names in its protocol refresh (src/core/context.js
@@ -432,8 +423,8 @@ function adoptionReport() {
 function pathCliVersion(cwd, deadline) {
   const probe = runKeel(cwd, ["--version"], "keel", deadline);
   if (probe.error || probe.status !== 0) return null;
-  const match = String(probe.stdout || "").match(/\d+\.\d+\.\d+/);
-  return match ? match[0] : null;
+  const match = String(probe.stdout || "").trim().match(versionLine);
+  return match ? match[1] : null;
 }
 
 // The Keel mark. A keel is the carina, the ridge on a bird's sternum, so the
@@ -596,12 +587,12 @@ function main() {
     fallback(`\`keel --version\` timed out (startup budget ${STARTUP_BUDGET_MS} ms).`);
     return 0;
   }
-  const versionMatch = String(version.stdout || "").match(/(\d+)\.\d+\.\d+/);
+  const versionMatch = String(version.stdout || "").trim().match(versionLine);
   if (
     version.error
     || version.status !== 0
     || !versionMatch
-    || Number(versionMatch[1]) < 3
+    || Number.parseInt(versionMatch[1], 10) < 3
   ) {
     fallback(
       "the keel CLI is missing or incompatible with this plugin; install "
@@ -704,7 +695,7 @@ function main() {
   }
   const drift = versionReport(
     cwd,
-    versionMatch[0],
+    versionMatch[1],
     cli.packaged ? pathCliVersion(cwd, deadline) : null
   );
   const adoption = adoptionReport();

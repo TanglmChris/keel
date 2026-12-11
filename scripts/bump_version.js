@@ -23,7 +23,7 @@ const PKG_PATH = path.join(ROOT, "package.json");
 const LOCK_PATH = path.join(ROOT, "npm-shrinkwrap.json");
 const CHANGELOG_PATH = path.join(ROOT, "keel", "CHANGELOG.md");
 const CHANGELOG_HEADER = "# Keel Changelog\n\n";
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function fail(message) {
   process.stderr.write(`bump-version: ${message}\n`);
@@ -38,7 +38,7 @@ function resolveNewVersion(current, target) {
     return `${major}.${minor}.${patch + 1}`;
   }
   if (!SEMVER_RE.test(target)) {
-    fail(`not a patch|minor|major keyword or an X.Y.Z version: ${target}`);
+    fail(`not a patch|minor|major keyword or an explicit release version: ${target}`);
   }
   return target;
 }
@@ -172,7 +172,7 @@ function main() {
 
   const oldVersion = JSON.parse(fs.readFileSync(PKG_PATH, "utf8")).version;
   if (!SEMVER_RE.test(oldVersion)) {
-    fail(`current package.json version is not X.Y.Z: ${oldVersion}`);
+    fail(`current package.json version is invalid: ${oldVersion}`);
   }
   const newVersion = resolveNewVersion(oldVersion, target);
   process.stdout.write(`Bumping ${oldVersion} -> ${newVersion}\n`);
