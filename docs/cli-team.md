@@ -137,6 +137,26 @@ bindings to removed worktrees in this repository.
 Codex Desktop's Worktree mode and Handoff manage their own checkouts under
 `$CODEX_HOME/worktrees`. The command above creates a Git checkout for the CLI workflow.
 
+## Read a workflow attempt result
+
+Use the same query for an opted-in Codex or AGY attempt. Pass the role worktree, role name,
+and original attempt ID.
+
+```sh
+keel workflow result --repo /path/to/role-worktree --role worker --record package-42.a1 --json
+```
+
+- `delivery.state` reports `acknowledged`, `unobserved`, or `unknown`.
+- `execution.state` reports `running`, `completed`, `failed`, `blocked`, or `unknown` based on
+  available evidence. A typed Codex quota failure or AGY permission block includes a reason.
+- `result.state` reports `available`, `pending`, `unavailable`, or `unknown`. Only `available`
+  includes `text`.
+
+Completed execution can have no result. A saved AGY result can be read offline. An unreachable
+Codex endpoint leaves unproved observations unknown and preserves the recorded acknowledgement.
+Competing registrations leave the result unknown. The query starts no turns and writes no
+receipts. The workflow still verifies and accepts its own deliverables.
+
 ## Managed Codex roles
 
 From 5.231.12, `keel codex list --repo <path> --json` reads local registrations from any worktree. `roles` contains one row per registration in role order. Each row gives `role`, `worktree`, `thread`, `socket`, effective `parked` and `state` (`managed` or `invalid`). Invalid rows carry an `error` code and null for unavailable identity fields. A successful listing can contain invalid rows. An empty registry returns `{"roles":[]}`. This offline view makes no host calls and leaves unread records and receipts intact. Use `status` separately for live observations.

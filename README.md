@@ -23,6 +23,8 @@ original ID, open/closed chat state and any closure record. The sibling
 `unknown` for an ambiguous submission or `unobserved` when no local evidence
 is available. An acknowledgement confirms delivery to the execution host.
 Work, completion and acceptance each require their own evidence.
+For an explicit workflow attempt, run `keel workflow result --role <role> --record <attempt-id> --json`.
+The same command reports delivery, execution, and the original result for Codex or AGY.
 See the [team runbook](docs/cli-team.md).
 
 ### When a host receives work
@@ -42,8 +44,7 @@ switching harnesses and models at tick boundaries and recovering automatically
 from usage exhaustion within configured permissions and budgets. It also calls
 for lightweight ordinary work, stronger checks for higher risk, and OpenSpec
 as one selectable workflow. The task query above has shipped.
-Automatic cross-harness continuation and risk-based workflow selection remain
-in implementation under [#544](https://github.com/TanglmChris/keel/issues/544).
+Automatic cross-harness continuation remains in implementation under [#544](https://github.com/TanglmChris/keel/issues/544).
 Active tasks follow their existing contracts.
 
 ### OpenSpec execution today

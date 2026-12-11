@@ -128,6 +128,24 @@ codex -C /path/to/project-worktrees/review
 Codex Desktop 的 Worktree 模式和 Handoff 在 `$CODEX_HOME/worktrees` 管理其工作树。
 这里创建的 Git 工作树用于 CLI 流程。
 
+## 读取工作流原执行结果
+
+已启用结果回执的 Codex 或 AGY 执行使用同一条命令。传角色的工作树、角色名和原执行编号。
+
+```sh
+keel workflow result --repo /path/to/role-worktree --role worker --record package-42.a1 --json
+```
+
+- `delivery.state` 表示投递回执，取值为 `acknowledged`、`unobserved` 或 `unknown`。
+- `execution.state` 按已有证据报告 `running`、`completed`、`failed`、`blocked` 或 `unknown`。
+  对明确的 Codex 额度耗尽或 AGY 权限阻塞，同时返回原因。
+- `result.state` 取值为 `available`、`pending`、`unavailable` 或 `unknown`。
+  只有 `available` 携带 `text`。
+
+执行完成后可能没有有效结果。AGY 已保存的结果可以离线读取。Codex 端点不可达时，保留已确认的投递回执，
+未证实的状态显示为未知。遇到登记冲突时，结果也显示未知。查询不会启动回合或写入回执。交付物仍由上层工作流
+自行验证和验收。
+
 ## Keel 托管的 Codex 角色
 
 从 5.231.12 起，在同一仓库的任一工作树运行 `keel codex list --repo <path> --json` 即可读取本机登记。`roles` 按角色名排列，每项包含 `role`、`worktree`、`thread`、`socket`、当前有效的 `parked` 和登记 `state`（`managed` 或 `invalid`）。异常项附 `error` 代码，缺失的身份字段为 null。命令成功时也可能列出异常项；空登记返回 `{"roles":[]}`。查询全程离线，保全未读消息和回执。需要核对宿主实时状态时另用 `status`。

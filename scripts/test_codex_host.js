@@ -8,7 +8,7 @@ const path=require('node:path');
 const fs=require('node:fs');
 const {spawn}=require('node:child_process');
 const cli=path.resolve(__dirname,'../bin/keel.js');
-function run(args,action="status"){return new Promise(resolve=>{const p=spawn(process.execPath,['chat','tick'].includes(action)?[cli,action,...args]:[cli,'codex',action,...args]);let out='',err='';p.stdout.on('data',b=>out+=b);p.stderr.on('data',b=>err+=b);p.on('close',code=>resolve({code,out,err}));});}
+function run(args,action="status"){return new Promise(resolve=>{const p=spawn(process.execPath,['chat','tick','workflow'].includes(action)?[cli,action,...args]:[cli,'codex',action,...args]);let out='',err='';p.stdout.on('data',b=>out+=b);p.stderr.on('data',b=>err+=b);p.on('close',code=>resolve({code,out,err}));});}
 test('list managed roles offline without draining or changing the shared mailbox', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-role-list-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
@@ -607,6 +607,100 @@ test('workflow result read distinguishes native evidence from delivery', async t
   assert.deepEqual(pendingReceipt.resultObservation, {state: 'unknown', reason: 'submission-unknown'});
   fs.unlinkSync(host.sock);
   await observation('unknown', 'observation-unavailable');
+});
+
+test('portable workflow result presents the same evidence on either adapter', async t => {
+  const {host, native, registry, deliver} = await workflowResultFixture(t);
+  const id = 'portable.a1';
+  const sent = await deliver(id, '--expect-result');
+  assert.equal(sent.code, 0, sent.err);
+  const turn = JSON.parse(sent.out).turn;
+  const role = 'reviewer-worker';
+  const before = fs.readFileSync(registry);
+  const requestIndex = host.requests.length;
+  const read = async (repo = host.dir, record = id) => {
+    const result = await run(['result', '--repo', repo, '--role', role,
+      '--record', record, '--json'], 'workflow');
+    assert.equal(result.code, 0, 'portable workflow result command: ' + result.err);
+    const observed = JSON.parse(result.out);
+    assert.equal(observed.record, record);
+    assert.equal(observed.role, role);
+    return observed;
+  };
+  const available = {record: id, role, delivery: {state: 'acknowledged'},
+    execution: {state: 'completed'}, result: {state: 'available', text: 'Verified fixture'}};
+
+  native.turns = [{id: turn, status: 'inProgress'}];
+  assert.equal((await read()).execution.state, 'running');
+  native.turns = [{id: turn, status: 'completed'}];
+  native.items = [];
+  const empty = await read();
+  assert.equal(empty.execution.state, 'completed');
+  assert.deepEqual(empty.result, {state: 'unavailable', reason: 'no-valid-final-result'});
+  native.items = [{turnId: turn, item: {type: 'agentMessage', phase: 'final_answer',
+    text: JSON.stringify({attemptId: id, result: 'Verified fixture'})}}];
+  assert.deepEqual(await read(), available);
+  assert.deepEqual(await read(), available);
+  native.turns = [{id: turn, status: 'failed', error: {codexErrorInfo: 'usageLimitExceeded'}}];
+  const limited = await read();
+  assert.deepEqual(limited.delivery, {state: 'acknowledged'});
+  assert.deepEqual(limited.execution, {state: 'blocked', reason: 'resource-exhausted'});
+  assert.equal(limited.result.state, 'unavailable');
+
+  const conflicting = path.join(path.dirname(path.dirname(registry)), 'agy-roles', role + '.json');
+  fs.mkdirSync(path.dirname(conflicting));
+  fs.writeFileSync(conflicting, '{}');
+  const beforeConflict = host.requests.length;
+  const conflict = await read();
+  assert.deepEqual(conflict.result, {state: 'unknown', reason: 'ownership-conflict'});
+  assert.equal(host.requests.length, beforeConflict);
+  assert.equal(fs.readFileSync(conflicting, 'utf8'), '{}');
+  fs.unlinkSync(conflicting);
+
+  const absent = await read(host.dir, 'portable.absent');
+  assert.deepEqual(absent.delivery, {state: 'unobserved'});
+  assert.equal(absent.result.state, 'unavailable');
+  assert.equal(host.requests.length, beforeConflict);
+  fs.unlinkSync(host.sock);
+  const offline = await read();
+  assert.deepEqual(offline.delivery, {state: 'acknowledged'});
+  assert.deepEqual(offline.execution, {state: 'unknown'});
+  assert.equal(offline.result.state, 'unknown');
+  assert.deepEqual(fs.readFileSync(registry), before);
+  assert.ok(host.requests.slice(requestIndex).every(({method}) =>
+    ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method)));
+
+  const agy = fs.mkdtempSync(path.join(os.tmpdir(), 'keel-portable-agy-'));
+  t.after(() => fs.rmSync(agy, {recursive: true, force: true}));
+  require('node:child_process').execFileSync('git', ['init', '-q', agy]);
+  const where = require('../src/core/chat/store').requireLocation(agy);
+  const saved = path.join(where.root, 'agy-roles', role + '.json');
+  fs.mkdirSync(path.dirname(saved), {recursive: true});
+  fs.writeFileSync(path.join(where.root, 'roles.json'), JSON.stringify({[where.worktree]: role}));
+  const claim = {record: id, sessionId: 'original-igy-session', expectResult: true};
+  const save = state => {
+    const contents = JSON.stringify({state: 'managed', role, worktree: where.worktree,
+      sessionId: 'current-agy-session', deliveries: {[id]: {...claim, ...state}}});
+    fs.writeFileSync(saved, contents);
+    return contents;
+  };
+  const agyBefore = save({state: 'delivered', result: 'Verified fixture'});
+  assert.deepEqual(await read(agy), available);
+  assert.deepEqual(await read(agy), available);
+  assert.equal(fs.readFileSync(saved, 'utf8'), agyBefore);
+  save({state: 'delivered'});
+  assert.deepEqual(await read(agy), empty);
+  save({state: 'permission-blocked', permissionRequests: [{toolCall: 'fixture'}]});
+  const denied = await read(agy);
+  assert.deepEqual(denied.delivery, {state: 'acknowledged'});
+  assert.deepEqual(denied.execution, {state: 'blocked', reason: 'permission-blocked'});
+  assert.deepEqual(denied.result, {state: 'unavailable', reason: 'permission-blocked'});
+  const pending = save({state: 'pending'});
+  const uncertain = await read(agy);
+  assert.deepEqual(uncertain.delivery, {state: 'unknown'});
+  assert.deepEqual(uncertain.execution, {state: 'unknown'});
+  assert.deepEqual(uncertain.result, {state: 'unknown', reason: 'submission-unknown'});
+  assert.equal(fs.readFileSync(saved, 'utf8'), pending);
 });
 
 test('workflow result ownership remains verified until text is returned', {timeout: 12000}, async t => {
