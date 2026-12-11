@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 6.0.0-rc.2 - Native approval observation and OpenSpec compatibility
+
+- The portable result query exposes read-only native Codex approval waits when callers opt in with `--observe` (#544).
+- Keep OpenSpec skill generation project-local and preserve newer project skills when an older OpenSpec runner initializes the repository. The real release checks verify the installed dependency graph during clean install and upgrade (#589).
+- This prerelease remains available through the `retirement` npm alias. Existing stable installations can keep their current version.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.2; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 6.0.0-rc.1 - Retire chat, shifts, and local resource coordination
 
 - Remove Keel chat and mailbox commands, chat-driven dispatch, and session shift scheduling (#606).
