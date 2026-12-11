@@ -38,6 +38,10 @@ async function readFinalResult(client, receipt, identity = "taskId") {
   const item = entry?.item;
   if (page.data.length !== 1 || entry?.turnId !== receipt.turn || item?.type !== "agentMessage" ||
       item.phase !== "final_answer" || typeof item.text !== "string") throw new InvalidFinalResult("no designated final answer");
+  return parseFinalEnvelope(item, receipt, identity);
+}
+
+function parseFinalEnvelope(item, receipt, identity) {
   let envelope;
   try { envelope = JSON.parse(item.text); } catch { throw new InvalidFinalResult("no task result envelope"); }
   if (envelope?.[identity] !== receipt.record || typeof envelope.result !== "string" || !envelope.result.trim()) {
@@ -46,4 +50,35 @@ async function readFinalResult(client, receipt, identity = "taskId") {
   return {text: envelope.result, role: receipt.role, thread: receipt.thread, turn: receipt.turn};
 }
 
-module.exports = {currentTodo, migrationPending, readFinalResult, InvalidFinalResult};
+async function readE1FinalResult(client, receipt, timeout) {
+  const deadline = performance.now() + timeout;
+  const seen = new Set();
+  let cursor;
+  let answer;
+  do {
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) throw Error("native result observation timed out");
+    const page = await client.call("thread/items/list", {
+      threadId: receipt.thread, turnId: receipt.turn, sortDirection: "desc",
+      limit: 50, ...(cursor ? {cursor} : {}),
+    }, remaining);
+    if (!Array.isArray(page?.data)) throw Error("native item page unavailable");
+    for (const entry of page.data) {
+      if (entry?.turnId !== receipt.turn) throw new InvalidFinalResult("native item turn mismatch");
+      const item = entry.item;
+      if (typeof item?.type !== "string" || !item.type) throw Error("native item type unavailable");
+      if (item.type !== "agentMessage" || item.phase !== "final_answer") continue;
+      if (answer) throw new InvalidFinalResult("multiple native final answers");
+      answer = item;
+    }
+    cursor = page.nextCursor;
+    if (cursor == null) break;
+    if (typeof cursor !== "string" || !cursor || seen.has(cursor)) throw Error("native item cursor did not advance");
+    seen.add(cursor);
+  } while (true);
+
+  if (typeof answer?.text !== "string") throw new InvalidFinalResult("no designated final answer");
+  return parseFinalEnvelope(answer, receipt, "attemptId");
+}
+
+module.exports = {currentTodo, migrationPending, readFinalResult, readE1FinalResult, InvalidFinalResult};
