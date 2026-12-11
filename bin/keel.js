@@ -3552,6 +3552,12 @@ function runAction(options) {
 }
 
 function main() {
+  const minimumNode = PACKAGE_JSON.engines.node.slice(2);
+  if (compareVersions(process.versions.node, minimumNode) < 0) {
+    process.stderr.write(`keel: requires Node.js ${minimumNode} or newer (running ${process.versions.node}).\n`);
+    return 1;
+  }
+
   if (process.argv[2] === "workflow") {
     require("../src/core/workflow").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;

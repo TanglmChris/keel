@@ -31,7 +31,7 @@
     "@fission-ai/openspec": "1.14.0"
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.20.0"
   },
   "allowScripts": {
     "@fission-ai/openspec@1.6.0": true

@@ -5,7 +5,7 @@
 > Execution and coordination for AI coding agents — Claude Code, Codex, OpenCode, DSH, and AGY.
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![Node](https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen.svg)
+![Node](https://img.shields.io/badge/node-%3E%3D22.20.0-brightgreen.svg)
 ![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH%20%C2%B7%20AGY-blue.svg)
 
 ## What Keel is for
@@ -78,7 +78,7 @@ OpenSpec schema, the overlay on OpenSpec's workflow skills, and on Claude the pl
 
 ## Requirements
 
-Node.js `>=20.19.0` (the bundled OpenSpec CLI needs it).
+Keel requires Node.js `>=22.20.0`. Upgrade an older Node installation before updating Keel.
 
 ## Install
 
