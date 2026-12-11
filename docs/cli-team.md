@@ -475,3 +475,21 @@ keel agy handover --repo /path/to/worktree --role worker --note "<handover note>
 - If `agy acp` sends `session/request_permission` during non-interactive delivery, Keel cancels the request, records `permission-blocked` for human review, and exits nonzero.
 - Structured `{"taskId":"<id>","result":"<report>"}` replies to active todos are persisted on the delivery claim and read offline with `keel chat show <todo-id> --json`.
 - Managed AGY roles are dedicated background sessions; do not share the same `sessionId` concurrently with an interactive foreground AGY terminal.
+
+### Read an explicit AGY workflow result
+
+Pass an attempt ID chosen by the workflow to an existing managed role. The
+optional result contract uses the same `attemptId` and `result` fields as the
+explicit Codex result request.
+
+```sh
+keel agy deliver --repo /path/to/worktree --role verify --record build-42 --expect-result --text "Read the approved build summary." --json
+keel agy result --repo /path/to/worktree --role verify --record build-42 --json
+```
+
+Keel captures a matching JSON answer from the original native session when
+its prompt ends normally. The result query reads that saved claim offline.
+A valid result is `available`. A completed attempt without a matching result
+or with a denied permission request is `unavailable`. An uncertain submission,
+invalid claim or unverified ownership is `unknown`. Repeated delivery retains
+the original claim. The workflow still owns product acceptance and recovery.

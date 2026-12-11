@@ -385,3 +385,18 @@ keel agy handover --repo /path/to/worktree --role worker --note "<交接说明>"
 - 后台无交互投递期间若收到 `session/request_permission`，Keel 一律回复取消、记录为 `permission-blocked` 交由人工介入并返回非零退出码。
 - 针对活跃 todo 返回的 `{"taskId":"<id>","result":"<report>"}` 结构化答复会随投递回执持久化，可通过 `keel chat show <todo-id> --json` 离线读取。
 - 托管 AGY 角色是专用后台会话，不建议与前台交互式终端并发共用同一个 `sessionId`。
+
+### 读取 AGY 显式工作流结果
+
+使用工作流选定的执行编号向已有托管角色投递。可选的结果契约沿用 Codex
+显式结果的 `attemptId` 和 `result` 字段。
+
+```sh
+keel agy deliver --repo /path/to/worktree --role verify --record build-42 --expect-result --text "阅读已批准的构建摘要。" --json
+keel agy result --repo /path/to/worktree --role verify --record build-42 --json
+```
+
+原生会话的提示正常结束后，Keel 将匹配的 JSON 答复保存在原执行回执中。
+结果命令离线读取该回执。有效结果为 `available`。没有匹配答复或工具权限被拒时为
+`unavailable`。提交不确定、声明损坏或执行归属未确认时为 `unknown`。
+同一编号再次投递会沿用原回执。业务验收和恢复仍由工作流负责。

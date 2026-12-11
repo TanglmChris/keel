@@ -593,6 +593,7 @@ SCENARIOS: tuple = (
     ("agy-pretooluse-guard", agy.validate_agy_pretooluse_guard_scenario),
     ("agy-capabilities-project", agy.validate_agy_capabilities_project_scenario),
     ("agy-init-doctor-update", agy.validate_agy_init_doctor_update_scenario),
+    ("agy-workflow-result", agy.validate_agy_workflow_result_scenario),
     ("agy-managed-host", agy.validate_agy_managed_host_scenario),
     ("agy-docs", agy.validate_agy_docs_scenario),
     ("change-close-skip-specs", skipspecs.validate_change_close_skip_specs_scenario),

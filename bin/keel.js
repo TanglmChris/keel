@@ -118,8 +118,9 @@ Usage:
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]
   keel agy list [--repo <path>] [--json]               (read local managed AGY role registrations offline)
-  keel agy status|start|deliver|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
+  keel agy status|start|deliver|result|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
   keel agy status [--repo <path>] --role <role> --record <id> [--json]   (read the durable AGY delivery receipt locally)
+  keel agy result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read a saved explicit AGY attempt result locally)
   keel tick [--repo <path>] [--json]                   (one model-free step for a host scheduler; keel tick task prints the job)
   keel openspec [args...]
   keel --init [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update]
