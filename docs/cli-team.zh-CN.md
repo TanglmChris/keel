@@ -55,6 +55,7 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
   `blocked`，原因为 `resource-exhausted`。AGY 权限阻塞返回 `permission-blocked`。
   显式 AGY 工作流的原生 `refusal`、`cancelled` 分别显示 `failed`，原因为
   `refused`、`interrupted`。已保存的终止事实可离线查询，部分输出不会作为结果返回。
+  原 Codex 回合明确返回 `modelNotFound` 时，执行显示 `failed`，原因为 `model-unavailable`。
 - `result.state` 取值为 `available`、`pending`、`unavailable` 或 `unknown`。
   只有 `available` 携带 `text`。
 

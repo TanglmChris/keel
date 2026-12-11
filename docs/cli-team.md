@@ -66,7 +66,8 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
   `blocked` with reason `resource-exhausted`. AGY permission blocks report `permission-blocked`.
   An explicit AGY workflow attempt with a native `refusal` or `cancelled` reply reports
   `failed` with reason `refused` or `interrupted`, respectively. Saved terminal outcomes remain
-  visible offline and withhold any partial output.
+  visible offline and withhold any partial output. A native Codex `modelNotFound` on the original
+  turn reports `failed` with reason `model-unavailable`.
 - `result.state` reports `available`, `pending`, `unavailable`, or `unknown`. Only `available`
   includes `text`.
 

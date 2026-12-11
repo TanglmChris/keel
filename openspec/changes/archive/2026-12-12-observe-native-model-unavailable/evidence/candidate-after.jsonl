@@ -1,0 +1,2 @@
+{"requestedOutcome":"model-not-found","nativeStatus":"failed","codexErrorInfo":"modelNotFound","recordedAcknowledgement":"acknowledged","execution":{"state":"failed","reason":"model-unavailable"},"result":"unavailable","providerCalls":1}
+{"requestedOutcome":"rate-limit","nativeStatus":"failed","codexErrorInfo":{"responseTooManyFailedAttempts":{"httpStatusCode":429}},"recordedAcknowledgement":"acknowledged","execution":{"state":"failed","reason":"failed"},"result":"unavailable","providerCalls":1}

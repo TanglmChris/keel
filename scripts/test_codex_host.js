@@ -592,6 +592,20 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(limited.execution, {state: 'blocked', reason: 'resource-exhausted'});
   assert.equal(limited.result.state, 'unavailable');
 
+  native.turns = [{id: turn, status: 'failed', error: {codexErrorInfo: 'modelNotFound'}}];
+  const unavailableModel = await read();
+  assert.deepEqual(unavailableModel.delivery, {state: 'acknowledged'});
+  assert.deepEqual(unavailableModel.execution, {state: 'failed', reason: 'model-unavailable'},
+    'native model unavailability');
+  assert.deepEqual(unavailableModel.result, {state: 'unavailable', reason: 'turn-failed'});
+  assert.deepEqual(await read(), unavailableModel);
+
+  native.turns = [{id: turn, status: 'failed', error: {message: 'Model not found'}}];
+  assert.deepEqual((await read()).execution, {state: 'failed', reason: 'failed'});
+  native.turns = [{id: turn, status: 'failed',
+    error: {codexErrorInfo: {responseTooManyFailedAttempts: {httpStatusCode: 429}}}}];
+  assert.deepEqual((await read()).execution, {state: 'failed', reason: 'failed'});
+
   const conflicting = path.join(path.dirname(path.dirname(registry)), 'agy-roles', role + '.json');
   fs.mkdirSync(path.dirname(conflicting));
   fs.writeFileSync(conflicting, '{}');
