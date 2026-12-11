@@ -1689,8 +1689,9 @@ function openspecGlobalConfigFile() {
 // `both`, put every workflow on Claude twice: a skill and an `/opsx:` command
 // (#406). The OpenSpec runs that generate surfaces get the user's own
 // configuration with `delivery` replaced by `skills`, through a temporary
-// XDG_CONFIG_HOME; the user's file is read and never written. Every other
-// field, the workflow selection among them, still applies.
+// XDG_CONFIG_HOME. OpenSpec 2.1 and newer also use a native skill scope.
+// Default to repository skills for Keel generation. An explicit --scope
+// passed through to OpenSpec still takes precedence.
 function withSkillsDelivery(run) {
   let config = {};
   try {
@@ -1706,7 +1707,7 @@ function withSkillsDelivery(run) {
       path.join(home, "openspec", "config.json"),
       `${JSON.stringify({ ...config, delivery: "skills" }, null, 2)}\n`
     );
-    return run({ ...process.env, XDG_CONFIG_HOME: home });
+    return run({ ...process.env, XDG_CONFIG_HOME: home, OPENSPEC_SKILLS_SCOPE: "project" });
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
