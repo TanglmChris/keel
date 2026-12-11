@@ -1894,7 +1894,10 @@ def validate_agy_workflow_result_scenario() -> int:
             return 1
         observed = run_keel(repo, "workflow", "result", "--role", "worker", "--record",
                             "portable-blocked", "--json", env=offline)
-        if observed.returncode or json.loads(observed.stdout)["execution"] != {
+        if observed.returncode:
+            report(f"{label} portable query failed: {observed.stderr}")
+            return 1
+        if json.loads(observed.stdout)["execution"] != {
             "state": "blocked", "reason": "permission-blocked",
         }:
             report(f"{label} portable query lost the original permission evidence: {observed.stdout}")
@@ -1907,8 +1910,11 @@ def validate_agy_workflow_result_scenario() -> int:
             return 1
         before = (state_file.read_bytes(), registry_file.read_bytes())
         direct = deliver("plain-attempt", env_for_call=offline)
-        if direct.returncode == 0 or "without a workflow result" not in direct.stderr:
+        if direct.returncode == 0:
             report(f"{label} result opt-in unexpectedly accepted an ordinary claim: {direct.stdout}")
+            return 1
+        if "without a workflow result" not in direct.stderr:
+            report(f"{label} result opt-in refusal did not name the ordinary claim: {direct.stderr}")
             return 1
         after = portable("plain-attempt", env_for_call=offline)
         if after.get("submission") != {"state": "unknown", "reason": "submission-unverified"}:
