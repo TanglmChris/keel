@@ -1538,43 +1538,49 @@ def validate_agy_workflow_result_scenario() -> int:
                 report(f"{label} native cleanup did not finish under the existing lock.")
                 return 1
 
-        for stop_reason in ("max_tokens", "max_turn_requests"):
-            limited_record = f"turn-limit-{stop_reason}"
-            next_reply(json.dumps({"attemptId": limited_record, "result": "partial text"}), stop_reason)
+        terminal_executions = {
+            "max_tokens": {"state": "blocked", "reason": "resource-exhausted"},
+            "max_turn_requests": {"state": "blocked", "reason": "resource-exhausted"},
+            "refusal": {"state": "failed", "reason": "refused"},
+            "cancelled": {"state": "failed", "reason": "interrupted"},
+        }
+        for stop_reason, execution in terminal_executions.items():
+            terminal_record = f"terminal-{stop_reason}"
+            next_reply(json.dumps({"attemptId": terminal_record, "result": "partial text"}), stop_reason)
             count_before = sum(call["method"] == "session/prompt" for call in json.loads(state_file.read_bytes())["calls"])
-            submitted = portable(limited_record)
-            acknowledged = {"role": "worker", "record": limited_record, "submission": {"state": "acknowledged"}}
+            submitted = portable(terminal_record)
+            acknowledged = {"role": "worker", "record": terminal_record, "submission": {"state": "acknowledged"}}
             if submitted != acknowledged:
-                report(f"{label} portable turn limit did not acknowledge: {stop_reason}: {submitted}")
+                report(f"{label} portable terminal disposition did not acknowledge: {stop_reason}: {submitted}")
                 return 1
             before = (state_file.read_bytes(), registry_file.read_bytes())
             calls = [call for call in json.loads(before[0])["calls"] if call["method"] == "session/prompt"]
-            observed = observe_portable(limited_record)
+            observed = observe_portable(terminal_record)
             if len(calls) != count_before + 1:
-                report(f"{label} a limited submission did not send one native prompt: {stop_reason}")
+                report(f"{label} a terminal submission did not send one native prompt: {stop_reason}")
                 return 1
             if calls[-1]["params"]["sessionId"] != original_session:
-                report(f"{label} a limited submission sent its prompt to another session: {stop_reason}")
+                report(f"{label} a terminal submission sent its prompt to another session: {stop_reason}")
                 return 1
-            if observe(limited_record)["sessionId"] != original_session:
-                report(f"{label} the limit receipt lost the original native session: {stop_reason}")
+            if observe(terminal_record)["sessionId"] != original_session:
+                report(f"{label} the terminal receipt lost the original native session: {stop_reason}")
                 return 1
             if observed != {
-                "role": "worker", "record": limited_record, "delivery": {"state": "acknowledged"},
-                "execution": {"state": "blocked", "reason": "resource-exhausted"},
+                "role": "worker", "record": terminal_record, "delivery": {"state": "acknowledged"},
+                "execution": execution,
                 "result": {"state": "unavailable", "reason": "turn-failed"},
             }:
-                report(f"{label} portable query lost the native limit or exposed partial text: {observed}")
+                report(f"{label} portable query lost the native terminal disposition or exposed partial text: {observed}")
                 return 1
             for delivery_env in (offline, env):
-                if portable(limited_record, env_for_call=delivery_env) != acknowledged:
-                    report(f"{label} the same limit record no longer acknowledged its original prompt.")
+                if portable(terminal_record, env_for_call=delivery_env) != acknowledged:
+                    report(f"{label} the same terminal record no longer acknowledged its original prompt.")
                     return 1
             if (state_file.read_bytes(), registry_file.read_bytes()) != before:
-                report(f"{label} a limit lookup or repeat changed the original claim or ACP trace.")
+                report(f"{label} a terminal lookup or repeat changed the original claim or ACP trace.")
                 return 1
 
-        for stop_reason in ("refusal", "unrecognized"):
+        for stop_reason in ("unrecognized", ""):
             unknown_record = f"other-stop-{stop_reason}"
             next_reply("Do not treat this as a limit", stop_reason)
             unknown = {"state": "unknown", "reason": "submission-unverified"}

@@ -248,7 +248,7 @@ Keel SHALL preserve the original explicit AGY attempt when its owned ACP prompt 
 
 #### Scenario: Other observations retain their earlier meaning
 
-- **WHEN** the prompt finishes normally, a permission request is blocked, or the reply does not prove a supported resource limit
+- **WHEN** the prompt finishes normally, a permission request is blocked, or the reply fails to prove a recognized terminal outcome
 - **THEN** the original success, permission, or uncertainty path applies
 - **AND THEN** an ordinary AGY delivery does not gain a workflow result or a new retry path
 
@@ -293,3 +293,13 @@ Keel SHALL preserve the original explicit AGY attempt when its owned ACP prompt 
 
 - **WHEN** a caller reads live approval evidence
 - **THEN** the query starts no turn, replies to no native request, modifies no claim, and grants no writer authority
+
+### Requirement: Observe native AGY refusal or cancellation for the original attempt
+
+Keel SHALL retain a confirmed `refusal` or `cancelled` outcome for the original explicit AGY workflow attempt. It SHALL report acknowledged delivery, a failed execution with reason `refused` or `interrupted` respectively, and an unavailable result. An unrecognized or absent native reply SHALL remain unknown.
+
+#### Scenario: The native host explicitly stops the attempt before completion
+
+- **WHEN** the original AGY prompt reports a refusal or cancellation
+- **THEN** the query can report the saved outcome offline without returning partial text or dispatching a second prompt
+- **AND THEN** repeating delivery with that record confirms the original acknowledgement
