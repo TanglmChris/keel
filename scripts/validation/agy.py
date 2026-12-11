@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -1205,7 +1206,17 @@ function handleMessage(msg) {
   }
 
   if (method === 'session/close') {
-    send({ jsonrpc: '2.0', id, result: {} });
+    const gate = process.env.FAKE_AGY_CLOSE_GATE;
+    if (gate) {
+      fs.writeFileSync(gate + '.ready', '');
+      const interval = setInterval(() => {
+        if (!fs.existsSync(gate)) return;
+        clearInterval(interval);
+        send({ jsonrpc: '2.0', id, result: {} });
+      }, 20);
+    } else {
+      send({ jsonrpc: '2.0', id, result: {} });
+    }
     return;
   }
 
@@ -1495,6 +1506,36 @@ def validate_agy_workflow_result_scenario() -> int:
                 return 1
             if observe_portable(rejected_record)["result"] != {"state": "available", "text": "original session recovered"}:
                 report(f"{label} the recovered result was unavailable.")
+                return 1
+
+        completed_record = "confirmed-before-close"
+        expected_result = {"state": "available", "text": "final result before native close"}
+        next_reply(json.dumps({"attemptId": completed_record, "result": expected_result["text"]}))
+        before_calls = len(json.loads(state_file.read_bytes())["calls"])
+        close_gate = base / "release-close"
+        close_ready = base / "release-close.ready"
+        role_lock = registry_file.with_suffix(".lock")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            delivery = pool.submit(portable, completed_record, env_for_call={**env, "FAKE_AGY_CLOSE_GATE": str(close_gate)})
+            try:
+                deadline = time.monotonic() + 8
+                while not close_ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                if not close_ready.exists() or not role_lock.exists():
+                    report(f"{label} confirmed result fixture did not reach native cleanup under the role lock.")
+                    return 1
+                during = observe_portable(completed_record)
+                if during["result"] != expected_result or during["execution"] != {"state": "completed"}:
+                    report(f"{label} confirmed result unavailable during cleanup: {during!r}")
+                    return 1
+                calls = json.loads(state_file.read_bytes())["calls"][before_calls:]
+                if [call["method"] for call in calls].count("session/prompt") != 1:
+                    report(f"{label} result lookup changed the native attempt count.")
+                    return 1
+            finally:
+                close_gate.touch()
+            if delivery.result(timeout=10)["submission"] != {"state": "acknowledged"} or role_lock.exists():
+                report(f"{label} native cleanup did not finish under the existing lock.")
                 return 1
 
         for stop_reason in ("max_tokens", "max_turn_requests"):

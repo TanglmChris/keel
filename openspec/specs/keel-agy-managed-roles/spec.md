@@ -56,7 +56,7 @@ Start MUST default to AGY `default` with `--sandbox`. Only start accepts explici
 
 ### Requirement: Delivery claims prevent duplicate turns
 
-After session preparation succeeds, Keel MUST persist a `pending` claim before `session/prompt`. A failed resume or configuration step MUST leave the original claim store intact. Repeated delivery of a `delivered` record MUST return the existing claim offline without spawning `agy acp`. Delivery of an existing `pending` or `permission-blocked` claim MUST refuse automatic replay. On `end_turn`, Keel MUST persist `state: "delivered"`.
+Keel MUST persist a `pending` claim after session preparation and before `session/prompt`. Failed preparation MUST preserve existing claims. Repeated delivery of a `delivered` record MUST return its claim offline. A `pending` or `permission-blocked` claim MUST refuse automatic replay. On `end_turn`, Keel MUST persist the delivered outcome and any verified result before waiting for session cleanup.
 
 #### Scenario: Duplicate delivery returns recorded claim without spawning ACP
 - **WHEN** `keel agy deliver` is invoked twice for the same record ID after the first delivery succeeded
@@ -73,6 +73,10 @@ After session preparation succeeds, Keel MUST persist a `pending` claim before `
 #### Scenario: Native session preparation fails before submission
 - **WHEN** AGY rejects resume or recorded configuration before `session/prompt`
 - **THEN** Keel leaves the claim store intact. A later submission of the same record may attempt its first prompt after preparation succeeds.
+
+#### Scenario: A verified prompt result arrives before session cleanup
+- **WHEN** the original prompt returns a confirmed final result and native session cleanup is still pending
+- **THEN** the result is already readable from the durable claim. The role lock remains held through cleanup.
 
 ### Requirement: Hand-over creates a verified successor
 
