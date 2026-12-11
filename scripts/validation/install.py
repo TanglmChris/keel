@@ -988,6 +988,7 @@ def validate_openspec_skills_only_scenario() -> int:
         env = dict(os.environ)
         env["XDG_CONFIG_HOME"] = str(tmp / "xdg")
         env["OPENSPEC_SKILLS_SCOPE"] = "global"
+        env.pop("OPENSPEC_NO_UPDATE_CHECK", None)
         scope_log = tmp / "openspec-scopes.jsonl"
         observer = tmp / "observe-openspec-scope.js"
         write_text(observer, r"""const fs = require("node:fs");
@@ -995,6 +996,12 @@ const operation = process.argv[2];
 if (["init", "update", "config"].includes(operation)) {
   const scope = process.env.OPENSPEC_SKILLS_SCOPE;
   fs.appendFileSync(process.env.KEEL_FIXTURE_SCOPE_LOG, JSON.stringify({operation, scope}) + "\n");
+  const updateCheckDisabled = process.env.OPENSPEC_NO_UPDATE_CHECK !== undefined;
+  const expectUpdateCheckDisabled = process.env.KEEL_FIXTURE_DISABLE_UPDATE_CHECK === "1";
+  if (operation === "update" && updateCheckDisabled !== expectUpdateCheckDisabled) {
+    process.stderr.write("embedded init registry check used the wrong scope\n");
+    process.exit(64);
+  }
   if (operation !== "config" && scope !== "project") {
     process.stderr.write("generation did not use project scope\n");
     process.exit(63);
@@ -1007,7 +1014,8 @@ if (["init", "update", "config"].includes(operation)) {
         upstream = "---\nname: OPSX: Apply\n---\n\nImplement tasks.\n"
 
         def keel(repo: Path, *args: str):
-            result = run_keel(repo, *args, env=env)
+            command_env = {**env, "KEEL_FIXTURE_DISABLE_UPDATE_CHECK": "1" if args[0] == "--init" else "0"}
+            result = run_keel(repo, *args, env=command_env)
             if result.returncode != 0:
                 report(f"{label} `keel {' '.join(args)}` failed: {(result.stderr or result.stdout).strip()}")
             return result

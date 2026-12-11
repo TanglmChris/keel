@@ -1732,8 +1732,8 @@ function withSkillsDelivery(run) {
 
 const OPENSPEC_GENERATING_COMMANDS = new Set(["init", "update"]);
 
-function runOpenSpec(args, repo, options) {
-  const command = options.dryRun ? "openspec" : findOpenSpecCommand();
+function runOpenSpec(resolvedCommand, args, repo, options) {
+  const command = options.dryRun ? "openspec" : resolvedCommand;
   if (!command) {
     process.stderr.write(
       "keel: OpenSpec CLI is provided by Keel's npm dependencies but was not found. Reinstall keel so npm installs its dependencies.\n"
@@ -1741,7 +1741,12 @@ function runOpenSpec(args, repo, options) {
     return 1;
   }
   if (options.dryRun) return runCommand(command, args, { cwd: repo, dryRun: true });
-  return withSkillsDelivery((env) => runCommand(command, args, { cwd: repo, env }));
+  // This is a project refresh using the already selected CLI. The explicit
+  // OpenSpec update path still honors the caller's native update preferences.
+  return withSkillsDelivery((env) => runCommand(command, args, {
+    cwd: repo,
+    env: { ...env, OPENSPEC_NO_UPDATE_CHECK: "1" },
+  }));
 }
 
 function runProjectInit(options) {
@@ -1771,6 +1776,7 @@ function runProjectInit(options) {
   const openspecTools = rewriteWarning ? null : openspecToolsForTarget(options.target);
   if (openspecTools) {
     const initStatus = runOpenSpec(
+      resolvedCommand,
       ["init", "--tools", openspecTools, "--force"],
       repo,
       options
@@ -1786,7 +1792,7 @@ function runProjectInit(options) {
   }
 
   if (openspecTools) {
-    const updateStatus = runOpenSpec(["update", "--force"], repo, options);
+    const updateStatus = runOpenSpec(resolvedCommand, ["update", "--force"], repo, options);
     if (updateStatus !== 0) {
       return updateStatus;
     }
