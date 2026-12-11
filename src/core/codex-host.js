@@ -384,18 +384,22 @@ function hasWorkflowAcknowledgement(where, roleName, record) {
   }
 }
 
-async function observeWorkflowResult(where, roleName, record, timeout, {view = false, observeBackground = false} = {}) {
+async function observeWorkflowResult(where, roleName, record, timeout, {view = false, observeNative = false} = {}) {
   const {readFinalResult, readE1FinalResult, InvalidFinalResult} = require("./managed-task-result");
   let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
   let recoveredTurn;
   const field = view ? "viewObservation" : "resultObservation";
   let execution = {state: "unknown"};
   let backgroundTerminals = "unknown";
+  let approval = "unknown";
   const report = (state, reason, text) => ({
     ...receipt,
     ...(recoveredTurn && reason !== "ownership-unverified" ? {state: "delivered", turn: recoveredTurn.id} : {}),
     execution: reason === "ownership-unverified" ? {state: "unknown"} : execution,
-    ...(observeBackground ? {backgroundTerminals: reason === "ownership-unverified" ? "unknown" : backgroundTerminals} : {}),
+    ...(observeNative ? {
+      backgroundTerminals: reason === "ownership-unverified" ? "unknown" : backgroundTerminals,
+      approval,
+    } : {}),
     [field]: {state, ...(reason ? {reason} : {text})},
   });
   let source, ownsAttempt, pending;
@@ -433,12 +437,15 @@ async function observeWorkflowResult(where, roleName, record, timeout, {view = f
     if (pending) recoveredTurn = turn;
     if (view) return Array.isArray(turn?.items) ? {...receipt, viewObservation: {state: "available", turn}}
       : report("unknown", "observation-unavailable");
-    if (observeBackground && turn) {
+    if (observeNative && turn) {
       backgroundTerminals = await readBackgroundTerminals(client, {threadId: receipt.thread, limit: 1});
       if (!ownsAttempt()) return report("unknown", "ownership-unverified");
     }
     const state = nativeTurnState(turn);
     if (state === "inProgress") {
+      if (observeNative && thread.status?.type === "active" && Array.isArray(thread.status.activeFlags)) {
+        approval = thread.status.activeFlags.includes("waitingOnApproval") ? "waiting" : "none-observed";
+      }
       execution = {state: "running"};
       return report("pending", "turn-in-progress");
     }
