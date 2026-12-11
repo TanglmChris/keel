@@ -747,21 +747,19 @@ def validate_runtime_versions_are_checked_scenario() -> int:
         report(f"{label} M3 `keel doctor` did not emit exactly one openspec line.")
         return 1
     line = lines[0]
-    if locked not in line:
-        report(
-            f"{label} M3 the openspec doctor line does not name the locked "
-            f"version {locked}, so a reader cannot tell which program answered."
-        )
+    versions = re.search(r"\((\d+\.\d+\.\d+), repo pins ([^)]+)\)(?: — .*)?$", line)
+    if not versions:
+        report(f"{label} M3 the openspec doctor line reports no answering and pinned version pair.")
         report(f"  {line}")
         return 1
-    resolved = re.search(r"\b(\d+\.\d+\.\d+)\b", line)
-    if not resolved:
-        report(f"{label} M3 the openspec doctor line reports no resolved version.")
+    resolved, pinned = versions.groups()
+    if pinned != locked:
+        report(f"{label} M3 the openspec doctor line pins {pinned}, but the lockfile resolves {locked}.")
         report(f"  {line}")
         return 1
-    if resolved.group(1) != locked and "warning" not in line:
+    if resolved != locked and not line.startswith("openspec: warning"):
         report(
-            f"{label} M3 the resolved OpenSpec is {resolved.group(1)} and the "
+            f"{label} M3 the resolved OpenSpec is {resolved} and the "
             f"lockfile resolves {locked}, but the doctor line does not state "
             "the disagreement."
         )
