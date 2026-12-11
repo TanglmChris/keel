@@ -250,29 +250,7 @@ completion or close hard-stop over a form the surface never described.
 
 ### Requirement: Task Authoring Gate covers statements the change invalidates
 
-A change that alters a behavior leaves standing every statement that described
-the old one. Before any task of a change is executable, tasks.md MUST declare
-the statements this change invalidates, in a section the Task Authoring Gate
-checks. Each declaration MUST carry a searchable symptom phrase — the wording a
-reader looking for the stale statement would actually search for — because the
-text that rots is the text the author was not already holding in mind, and a
-location list only ever names files the author already recalled. Each
-declaration MUST also close: updated by named tasks of this change, deferred to
-a durable owner, or discarded with a stated reason. A change that invalidates
-nothing MUST be able to say so in one line.
-
-The phrase MUST be read across the whole entry, not one line of it. An entry
-carries a quotation, a location, and a closure, and wraps as often as it needs
-to; requiring the quotation to fit on one line refuses an entry that named
-exactly what it was asked for and offers the author no repair but to reflow the
-text. The entry's bounds are the section parser's, so a quotation cannot reach
-past its own entry. `Findings` in the same file is already read as wrapping,
-and one authorship must not be spelled two ways depending on which check reads
-it.
-
-The check is structural, not semantic. Keel MUST NOT attempt to judge whether
-the declared phrase is the right one or whether the located text was correctly
-updated; that judgment belongs to the current agent's review.
+Before any task can run, its change MUST declare invalidations in tasks.md. Each entry names the stale statement with a searchable quotation, its location, and a closure: named tasks in this change, a durable owner, or a reason for discard. Entries may wrap; parse each as a whole without reading past its bounds. Allow a single-line declaration for no invalidations. Keel checks shape; semantic review judges the phrase and any update.
 
 #### Scenario: A change with no declaration cannot start its tasks
 - **WHEN** `keel gate task-start` runs for a change whose tasks.md has no invalidation section
@@ -311,43 +289,7 @@ updated; that judgment belongs to the current agent's review.
 
 ### Requirement: A durable owner may be any file the repository keeps, and a refusal names what it accepts
 
-The accepted durable-owner forms are shape checks. A gate runs without network
-and cannot confirm that a URL resolves or that an archive path is the right one,
-so a whitelist of prefixes verifies nothing beyond spelling. A repo-relative path
-is the one form a gate can actually check, and refusing it while accepting the
-unverifiable ones inverts the rigour.
-
-A `Durable owner:` MUST therefore be accepted when it names a repo-relative path
-that exists in the repository the gate is running against, in addition to the
-forms already accepted. A path that does not exist MUST be refused, which is a
-check the prefix whitelist could not make.
-
-Existence is necessary and not sufficient, and two paths that exist MUST still be
-refused. `keel/HANDOFF.md` is refused because the protocol defines it as a
-pointer override rather than an owner. A path inside the selected change's own
-directory is refused because archiving moves that directory: the check would be
-true when it ran and false immediately afterwards, and a pointer that must break
-leaves a Review reading as closed while the trail ends halfway. The refusal MUST
-say that the directory moves when the change is archived, so the author repairs
-the pointer rather than the spelling. The same rule MUST apply to a
-`Resolved here:` path, which names the same kind of file and moves with it.
-
-A path inside a *different* live change directory MUST stay accepted. A new
-OpenSpec change is a legitimate owner of deferred work, and the rule above is
-about the directory the workflow is about to move, not about change directories
-in general.
-
-Every refusal MUST state what the accepted forms are worth: a repo-relative path
-is checked for existence at the moment it is cited and is not re-checked
-afterwards, and a tracker reference is accepted on its shape because a gate that
-fetched it would stop being local and offline. An author MUST NOT be left to
-infer that a check ran which did not.
-
-The same vocabulary MUST apply wherever a durable owner closes an entry —
-Review `Findings`, `## Expectation Coverage`, and `## Invalidates` — so a form
-accepted in one place is never refused in another. Every refusal of an owner or
-a closure MUST state the forms it would accept, because an author who cannot
-see the boundary can only find it by trial.
+Review Findings, Expectation Coverage and Invalidates MUST share closure vocabulary. Accept a tracker reference by shape and an existing repo-relative path, including files in a different live change. Refuse missing paths, keel/HANDOFF.md, and references inside the selected change. Keel MUST explain each refusal and the accepted forms.
 
 #### Scenario: A repo ledger is a legitimate owner
 
@@ -391,22 +333,19 @@ see the boundary can only find it by trial.
 - **AND THEN** the diagnostic says a path is checked for existence when cited and not re-checked afterwards, and that a tracker reference is accepted on shape because gates never fetch it
 - **AND THEN** the author does not have to discover the boundary by trying candidates
 
+#### Scenario: Owner and resolution paths survive archive
+
+- **WHEN** a durable owner or Resolved here path is within the selected change
+- **THEN** refuse it and explain that archiving moves that directory
+
+#### Scenario: Refusals state the limits of each check
+
+- **WHEN** an owner or closure is refused
+- **THEN** explain that paths are checked for existence at citation, with no later recheck, and tracker references are checked locally by shape without network access
+
 ### Requirement: Shipped version markers agree with the package version
 
-A requirement that names the version being released is true for one release and
-false for every release after it, while reading as a standing rule. What the
-rule was reaching for is the invariant, not the number: **every version marker
-Keel ships MUST agree with the package version**, across npm metadata, both
-native plugin manifests, protocol and bootstrap markers, build/install/validation
-constants, and the OpenSpec overlay markers of every initialized target.
-
-The invariant MUST be enforced by a check rather than asserted, and that check
-MUST derive the markers it compares from what the repository actually ships
-rather than from a fixed list, because a fixed list is the next thing to fall
-behind. The release bump MUST refresh every initialized target's markers, not
-only those of the target it happens to touch: a marker that only a human
-remembers to update falls behind by one version per release, silently, because
-nothing fails when it does.
+A release MUST check that every shipped version marker agrees with the package, including npm metadata, native manifests, protocol, bootstrap, build, installer, validator, and OpenSpec overlays. Derive the checked markers from the shipped repository instead of a fixed list. Every release bump MUST refresh overlay markers across all initialized targets.
 
 #### Scenario: Every shipped marker matches the package version
 
@@ -460,21 +399,7 @@ is cited. A failure message MUST name the actual cause of the failure it reports
 
 ### Requirement: A coverage claim is compared against the capsule it names
 
-When an `## Expectation Coverage` entry closes with `Covered by:` and cites one or more critical-statement identifiers (`F<n>`, `D<n>`, `A<n>`, `Q<n>`), `keel gate change-close` MUST compare those identifiers against the `Covers:` of each task the entry names, and MUST refuse the entry when no named task covers a cited identifier.
-
-The refusal MUST name the entry, the identifier, and where that identifier is covered:
-the task of this change whose `Covers:` names it, or that no task of this change does.
-
-Keel MUST NOT require an entry to cite any identifier. An entry citing none MUST pass
-unchanged and MUST NOT be reported as deficient.
-
-`keel gate change-close` MUST report how many `Covered by:` entries cited an identifier
-and were compared, and how many cited none and were not, whenever the section declares
-any entry. Keel MUST NOT suppress that report when every entry was compared, because a
-line that appears only sometimes teaches a reader that its absence means full coverage.
-
-Keel MUST NOT judge whether the named task's checks prove the expectation. The comparison
-is between two declared identifier lists; sufficiency remains `review-checklist`'s.
+At change-close, compare every F, D, A, or Q identifier in a Covered by entry to the named tasks' Covers. Refuse uncovered identifiers, naming the entry, identifier, and where it is covered or that no task covers it. An entry without identifiers MUST pass unchanged. For any nonempty section report compared and unreferenced counts, including zero unreferenced. Review decides evidence sufficiency.
 
 #### Scenario: A coverage claim names a task that does not cover the identifier
 
@@ -503,21 +428,7 @@ is between two declared identifier lists; sufficiency remains `review-checklist`
 
 ### Requirement: A disposition marker is recognized only where it opens its clause
 
-A Review `Findings` disposition marker MUST be recognized only where it opens its clause — preceded
-by the start of the value, a line break, or sentence-ending punctuation, optionally followed by the
-bullet of a list item, so a disposition written as a sub-list item under `Findings` is read exactly as
-one on the label's own line. A marker preceded by a word
-MUST NOT be read as a disposition, because it is part of that sentence rather than the head of a
-clause, and the commonest such sentence states the opposite of what the marker means.
-
-The rule MUST apply both to the scan that captures a disposition's evidence and to the scan that
-detects that a disposition is present, so the two cannot disagree about what a marker is: a marker
-counted as present while supplying no evidence would accept a finding as disposed with nothing
-behind it.
-
-Narrowing MUST NOT be able to pass silently. Where a marker is no longer recognized, the finding
-carries no disposition and is refused by the rule that already requires one, and that refusal MUST
-name the opening requirement so an author whose marker sits mid-sentence is told why.
+A Findings marker MUST open its clause: start of value, line break or sentence-ending punctuation, optionally followed by a list bullet. Ignore mid-sentence markers. Detection and evidence capture MUST share this rule. Refuse a finding left without a disposition and explain the clause-opening requirement.
 
 #### Scenario: A negated mention is not a disposition
 - **WHEN** a `Findings` entry says a finding is *not* resolved here and closes with a durable owner

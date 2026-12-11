@@ -4,9 +4,7 @@ Define Keel's managed overlay for the OpenSpec-generated target surfaces of ever
 ## Requirements
 ### Requirement: Keel overlays every action in the managed set
 
-Keel MUST maintain a managed overlay on the OpenSpec-generated skills of every action in the managed set — `propose`, `apply`, `archive`, and `sync` — for each supported target, except where a target has no surface for an action, and on any OpenSpec command entry for those actions that a repository still holds. The overlay MUST state that Keel rules take precedence over conflicting generic OpenSpec instructions.
-
-The requirement MUST name the set rather than a subset of it. Each action's overlay content is stated by its own requirement below; this one states which actions have an overlay at all, and a statement that names two of four leaves the file disagreeing with itself.
+Keel MUST overlay generated OpenSpec skills and any remaining command entries for propose, apply, archive, and sync on every supported target with that surface. The overlay MUST state that Keel rules take precedence over conflicting generic OpenSpec instructions. Each action's separate requirement specifies its overlay content.
 
 #### Scenario: Claude surfaces receive the overlay for every managed action
 
@@ -190,18 +188,7 @@ archiving. The gate itself remains read-only and writes nothing.
 
 ### Requirement: The consumer bootstrap names the record-write exemption
 
-The bootstrap is the whole resident protocol a consumer repository receives, and
-it is the only place many consumers will ever read what Touch bounds. Saying
-Touch is the write boundary "for product files" is accurate but relies on the
-reader inferring what the qualifier excludes; the inference that actually gets
-made is that the task's own `tasks.md` must be declared in Touch, which is the
-misreading that produced a reported defect.
-
-The bootstrap MUST name the exemption outright: a task's own change directory is
-writable without being declared in Touch. Because the block is under a byte
-budget, the room MUST be found by dropping lower-value content rather than by
-raising the budget — the budget exists so resident context stays cheap, and
-raising it to fit each addition removes the pressure that keeps it short.
+The bootstrap MUST explicitly state that a task can write to its own change directory without declaring it in Touch. Maintain the existing resident byte budget by removing less useful content.
 
 #### Scenario: A consumer learns the exemption from the bootstrap alone
 
@@ -217,11 +204,7 @@ raising it to fit each addition removes the pressure that keeps it short.
 
 ### Requirement: The sync surface carries the overlay that governs it
 
-Keel MUST project its OpenSpec surface overlay onto the sync surface on every target that receives the overlay for propose, apply, and archive. A surface that performs a gated action MUST state the gate that governs it, because the agent performing the action reads that surface and may not be reading the protocol file at the same moment.
-
-The sync overlay MUST state that `keel gate change-close --action sync` and `review-checklist` run before it completes, and that OpenSpec is invoked through `keel openspec`. It MUST also state that sync promotes the change's spec delta, so an archive that follows one uses `--skip-specs`. It MUST NOT restrict what a subagent may do.
-
-Keel MUST NOT add `sync` to the standing-authorization vocabulary as part of covering this surface. Naming the gate that governs an action and deciding whether a repository may authorize it once are separate.
+Provide the sync overlay on every target that has propose, apply and archive overlays. It MUST require keel gate change-close --action sync and review-checklist before completion, invoke OpenSpec through keel openspec, and explain that sync promotes spec deltas so following archive uses --skip-specs. This overlay MUST NOT restrict subagents or add sync standing authorization.
 
 #### Scenario: Installing projects the overlay onto the sync surface
 - **WHEN** Keel installs its OpenSpec surface overlay into a repository
@@ -239,13 +222,7 @@ Keel MUST NOT add `sync` to the standing-authorization vocabulary as part of cov
 
 ### Requirement: Uninstalling removes the overlay it installed
 
-The overlay is written into files OpenSpec owns, and every line of it is about Keel — the gate to run, the checklist to run, how to invoke OpenSpec, where standing authorization is declared. Once Keel is removed those instructions name commands that no longer exist, in files that were never Keel's. `keel --uninstall` and `keel --clear` MUST therefore remove the overlay block from every surface that installing projects it onto, on every target, driven by the same surface list that writes it so that a surface added to one direction cannot be missed by the other.
-
-The removal MUST take the overlay block and the whitespace separating it from the content before it, and nothing else. The file MUST be preserved: the bytes that preceded the overlay MUST be unchanged, and a surface MUST NOT be deleted or emptied because its Keel block was removed. Removing the block is the whole obligation — restoring the file to its pristine upstream state is `openspec update`'s concern, not uninstall's.
-
-A `--dry-run` uninstall MUST report each surface it would clean and MUST write nothing, because a plan that reports nothing for a run that writes is the failure mode this surface has already produced once on the install side.
-
-A surface carrying no overlay, and a surface whose file does not exist, MUST be counted rather than treated as an error, so that uninstalling twice, or uninstalling a repository that never received the overlay, succeeds.
+Uninstall and clear MUST use the install surface list on every target and remove only the overlay plus its separating whitespace. Preserve preceding bytes and never delete or empty the surface to remove the block. Dry-run lists each affected path and writes nothing. Missing files or blocks are counted and succeed.
 
 #### Scenario: Uninstalling removes the overlay from every surface installing wrote it to
 - **WHEN** a repository is installed and then uninstalled on any target
@@ -268,15 +245,7 @@ A surface carrying no overlay, and a surface whose file does not exist, MUST be 
 
 ### Requirement: Every overlay summary names the managed action set
 
-Keel reports the overlay from more than one direction — refreshing it during `--init`, `--install`, and `--check`, removing it during `--uninstall` and `--clear`, and reporting its health from `--doctor`. Each of those lines names the actions it covers, and every one of those names MUST be derived from the managed action set rather than written beside it. A summary MUST NOT state its action list as a literal, because a literal is correct only until the set changes and then becomes wrong silently, while still reporting a healthy count.
-
-Two summaries produced by the same installed repository MUST name the same actions. They describe one surface list, and a reader comparing them is entitled to conclude that a difference between them means a difference in what was covered.
-
-The derived label MUST continue to exclude the authoring action, which governs authoring rather than a state-changing command, so that the actions named are the ones whose command surfaces are counted.
-
-This capability's own specification is a summary of the managed set in the same sense, and MUST be checked against it. The `## Purpose` line and the requirement that states which actions carry an overlay MUST each name every action in the managed set, and a verification check MUST fail and name the location when either stops doing so. The check MUST read the managed set from the code that owns it rather than restating it, and MUST assert those two named locations rather than scanning the file: three statements in the published specs name a proper subset of the set correctly — the doctor's command-surface label, the archive requirement's description of what the current agent owns, and a spelling of the full set that writes `propose` as authoring — and a check that refused them would cost more than the drift it catches.
-
-A capability's `## Purpose` MUST be maintained by direct edit to the published spec. OpenSpec's delta operations are Requirement-scoped, so no change can carry a Purpose edit, and the line is written once when the capability is created. This is why a drifted Purpose survives a sweep of the requirements around it, and why the check above covers it explicitly.
+Init, install, check, uninstall, clear and doctor summaries MUST derive their overlay labels from the same managed set. Identical installations name the same actions. Omit the authoring action from the command-surface label. Check the published Purpose and this capability's overlay coverage requirement against the code-owned action set.
 
 #### Scenario: The refresh summary names the derived set
 
@@ -308,6 +277,16 @@ A capability's `## Purpose` MUST be maintained by direct edit to the published s
 - **THEN** a verification check fails and names that requirement
 - **AND THEN** the check fails rather than passing silently when it cannot find that requirement at all
 
+#### Scenario: Coverage verification targets the two authoritative statements
+
+- **WHEN** either the published Purpose or the managed-set Requirement omits an action
+- **THEN** fail and name that location, reading the set from its owning code rather than restating it or scanning unrelated prose
+
+#### Scenario: Purpose edits use the published file
+
+- **WHEN** the capability's Purpose changes
+- **THEN** edit the published spec directly because OpenSpec deltas are requirement-scoped
+
 
 ### Requirement: The overlay states the invocation that resolves
 
@@ -331,7 +310,7 @@ file the overlay is appended to.
 
 ### Requirement: Project init never downgrades OpenSpec surfaces
 
-`keel --init` MUST read the highest `generatedBy` version among the repository's OpenSpec skill surfaces before its OpenSpec rewrite. When that version is strictly newer than the OpenSpec Keel would run, it MUST skip `openspec init --force` and `openspec update --force` and MUST say which version wrote the surfaces and which it declined to run. It MUST still refresh the managed protocol and Keel's overlays. When the surfaces are the same version or older, or carry no stamp, init MUST behave as it did before.
+Before rewriting OpenSpec, keel --init MUST read the highest generatedBy version across skill surfaces. If newer than its selected OpenSpec, skip forced init and update and report both versions. Still refresh Keel protocol and overlays. Preserve normal behavior for equal, older or absent generatedBy stamps.
 
 #### Scenario: Newer surfaces are left alone
 - **WHEN** the repository's OpenSpec skills carry a `generatedBy` newer than Keel's OpenSpec and `keel --init` runs

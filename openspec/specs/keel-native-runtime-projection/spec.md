@@ -120,20 +120,7 @@ The SessionStart script MUST return deterministic, bounded diagnostics for missi
 
 ### Requirement: Projected session state is reported to the user
 
-SessionStart projection carries a model-facing payload that only the agent
-reads. The projection MUST therefore instruct the receiving agent to state the
-projected context — status, any selection, and the next action or fallback
-reason — to the user in its first response of the session, without waiting to
-be asked. The instruction MUST be present on every branch the projection can
-take, because the branches a user most needs to see are the degraded ones.
-
-This instruction is not the only path to the human, and MUST NOT be treated as
-one. It covers what the direct human channel cannot: it makes the agent act on
-the state it was given, and it reaches a user whose host renders no hook
-message. Reporting is a disclosure obligation only: it MUST NOT select an
-owner, record a fingerprint, start execution, or turn the projection into
-authority, and the projection MUST continue to state that it is disposable and
-that OpenSpec and Git remain the durable authority.
+Every SessionStart path MUST tell the agent to report projected status, selection and next action or fallback in its first reply, unasked. This supplements supported direct hook messaging. The projection MUST say it is disposable and OpenSpec and Git remain the authority. Reporting MUST NOT select an owner, record a fingerprint, or start execution.
 
 #### Scenario: Ready projection is disclosed before work begins
 - **WHEN** the SessionStart projection resolves a ready context with a selected change and task
@@ -162,21 +149,7 @@ that OpenSpec and Git remain the durable authority.
 
 ### Requirement: SessionStart projection reaches the human directly
 
-The SessionStart projection MUST emit a human-visible message on the host's
-supported hook-output channel, carrying the projected status, any selection,
-and the next command, in addition to the model-facing context payload. The
-human message MUST be produced on every branch the projection can take,
-including the degraded fallbacks, because a hook that fails silently is
-indistinguishable from a hook that never ran. The human message MUST NOT
-replace the model-facing payload or the instruction that the agent restate the
-projection: one channel tells the human what the state is, the other keeps the
-agent accountable for acting on it.
-
-Emitting the human message MUST NOT change the hook's existing discipline. The
-hook MUST still exit 0, MUST NOT block the session, MUST NOT write project
-state, and MUST NOT select an owner among ambiguous candidates. When the host
-does not support the channel, the projection MUST degrade to the model-facing
-payload alone rather than failing.
+Every SessionStart path MUST emit projected status, selection, and next command through the supported human channel, including degraded cases. Keep model context and the agent's obligation to restate it. Without a host channel, retain the model payload alone. The hook always exits zero and MUST NOT block, write state, or choose among ambiguous owners.
 
 #### Scenario: Ready projection is visible without a user message
 - **WHEN** the SessionStart projection resolves a ready context with a selected change and task
@@ -200,7 +173,7 @@ payload alone rather than failing.
 
 ### Requirement: The session projection reports runtime version alignment
 
-Keel MUST compare three versions: the version of the plugin executing the SessionStart hook, the version of the `keel` CLI it invokes, and the protocol version stamped in the repository's managed block. It MUST report a disagreement on both the human channel and the model payload. When the hook invokes the CLI its own package ships, Keel MUST also compare the `keel` on PATH, because that is the copy the agent's commands resolve first. The report MUST name the remedy of each version older than the newest one it read: the host's plugin update for the plugin or the CLI, and the protocol refresh `keel --install --target <target>`, with the target chosen as `keel context` chooses it, for the protocol; it MUST NOT name the plugin update when only the protocol is older. In Keel's own source repository — `package.json` named `@christang/keel` beside a `plugins/keel` directory — the protocol block is the checked-out branch's own version, so the report MUST say that an older one means the branch is behind its default branch, and MUST NOT name `keel --install` or a Protocol: line. Comparison MUST be exact string equality, MUST be local and offline, and MUST NOT consult any remote source for a newer release.
+SessionStart MUST compare the running plugin, its CLI and the stamped protocol by exact equality, locally and offline. When using a bundled CLI, include the CLI on PATH. Report disagreements in both channels. Name the remedy for each lagging version and use the same target selection as keel context.
 
 #### Scenario: A stale runtime is reported on both channels
 - **WHEN** the executing plugin, the CLI, and the repository's stamped protocol version are not all equal
@@ -235,6 +208,16 @@ Keel MUST compare three versions: the version of the plugin executing the Sessio
 - **WHEN** the plugin and the CLI report the same version, the repository's stamped protocol version is older, and the repository is Keel's source repository
 - **THEN** the drift report says the protocol block is the checked-out branch's version and that the branch is behind its default branch
 - **AND THEN** it names neither `keel --install` nor a Protocol: line
+
+#### Scenario: Drift remedy follows the component that lags
+
+- **WHEN** one or more components are older than the newest observed version
+- **THEN** name the native plugin update for the lagging plugin or CLI and keel --install --target <target> for the lagging protocol, omitting plugin update when only the protocol lags
+
+#### Scenario: Source branches explain older protocol without installing
+
+- **WHEN** the project is @christang/keel and contains plugins/keel
+- **THEN** explain an older protocol as the checked-out branch lagging the default branch and omit installation and Protocol: advice
 
 ### Requirement: An undiscoverable version is not reported as drift
 
@@ -287,7 +270,7 @@ When the host's local install record names another install of the executing plug
 
 ### Requirement: A Claude hook runs the newest installed compatible copy of itself
 
-Each Keel hook script in the Claude plugin MUST, before its own logic, read the host's local install record beside the plugin. When that record names this plugin at another install path that exists, whose plugin version is greater than the running one with the same major version, and which contains the same script, the script MUST run that copy with the same arguments, standard input, and environment, plus a marker naming the running version and the new plugin root, and MUST relay its standard output, standard error, and exit status unchanged. In every other case — no record, an unreadable record, the same or an older version, a different major version, a missing script, a spawn failure, a timeout, or a run that is already a hand-off — it MUST run its own logic exactly as without this requirement. Reading the record MUST be local and offline. On Codex, which resolves the plugin root per hook call, the hand-off MUST NOT occur.
+Before running its own logic, a Claude hook MUST inspect the local install record offline. Invoke another existing same-major, newer installation only if it contains this script. Preserve args, input, and environment, add handoff versions and root, and relay output, errors and status. Missing or unreadable record, ineligible versions, missing script, spawn failure, timeout or prior forwarding run the original logic. Codex MUST NOT forward.
 
 #### Scenario: An installed update runs in the existing session
 - **WHEN** a hook script loaded from version A runs while the install record names the same plugin at an existing version B greater than A with the same major
@@ -335,7 +318,7 @@ When the session projection runs as a hand-off, it MUST report versions as the c
 
 ### Requirement: The projection names the worktree role
 
-`keel context` MUST carry a `role` field naming the repository role bound to the current worktree, or null. When the current worktree has no role while the repository binds a role to another worktree, `keel context` MUST warn, naming `keel role --set <name>`, and the SessionStart and compaction projection MUST carry that reminder; when a role is bound, the projection MUST name it. A repository that binds no role MUST get neither the line nor the warning. Keel MUST NOT compare against the host's session title, which it cannot observe.
+keel context MUST report role as the current worktree's binding or null. Name a bound role in the projection. If only other worktrees have bindings, warn with keel role --set <name> in context, SessionStart and compaction. If the repo has no bindings, emit neither a role line nor a warning. Do not compare host session titles.
 
 #### Scenario: A bound role is named
 - **WHEN** the worktree is bound to `verify` and the SessionStart hook runs
