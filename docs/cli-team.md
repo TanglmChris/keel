@@ -149,7 +149,7 @@ keel workflow deliver --repo /path/to/role-worktree --role worker --record packa
 `submission.state` reports `acknowledged`, `waiting`, `blocked`, `unknown`, or `refused`.
 A receipt records the original submission. A repeated delivery can confirm its original receipt
 while the endpoint is offline if the recorded execution owner still verifies. Query the same attempt
-before recovery when the outcome is unknown. On Codex 0.175.0, the result command can find a newly
+before recovery when the outcome is unknown. On Codex 0.175.0 and 0.177.1, the result command can find a newly
 correlated submission in the original thread's recent history after the native reply was lost.
 Repeat delivery with the identical text to save the original turn for later offline confirmation.
 Missing or ambiguous evidence keeps the attempt unknown. These operations do not resend the input.

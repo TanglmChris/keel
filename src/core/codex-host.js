@@ -6,7 +6,7 @@ const os = require('node:os');
 const MAX_MESSAGE = 16 * 1024 * 1024;
 const WORKFLOW_CONTRACT = "keel-codex-workflow/v1";
 const WORKFLOW_HOST_VERSION = "0.173.0";
-const WORKFLOW_CORRELATION_VERSION = "0.175.0";
+const WORKFLOW_CORRELATION_VERSIONS = new Set(["0.175.0", "0.177.1"]);
 const WORKFLOW_RECENT_TURNS = 12;
 const SHA256 = /^[a-f0-9]{64}$/;
 const STOP_UNKNOWN = Object.freeze({state: "unknown", reason: "deployment-proof-required"});
@@ -409,7 +409,7 @@ async function confirmPendingWorkflowSubmission(where, roleName, record, text, t
   const client = await connect(role.socket, timeout);
   try {
     const host = await initializeClient(client, true);
-    if (codexHostVersion(host) !== WORKFLOW_CORRELATION_VERSION) return null;
+    if (!WORKFLOW_CORRELATION_VERSIONS.has(codexHostVersion(host))) return null;
     const {thread} = await client.call("thread/read", {threadId: receipt.thread, includeTurns: false});
     if (thread?.id !== receipt.thread || thread.cwd !== where.worktree) return null;
     const turn = await findPendingWorkflowTurn(client, thread.id, pending, timeout);
@@ -468,7 +468,7 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
     if (thread?.id !== receipt.thread || thread.cwd !== where.worktree) {
       return report("unknown", "ownership-unverified");
     }
-    if (pending && codexHostVersion(host) !== WORKFLOW_CORRELATION_VERSION) {
+    if (pending && !WORKFLOW_CORRELATION_VERSIONS.has(codexHostVersion(host))) {
       return report("unknown", "submission-unknown");
     }
     const turn = pending
@@ -846,7 +846,7 @@ async function run(args) {
               JSON.stringify({taskId: options.record, result: "<report>"});
           }
           const text = deliveryText(recorded, prompt);
-          const correlate = options.expectResult && !workflow && codexHostVersion(host) === WORKFLOW_CORRELATION_VERSION;
+          const correlate = options.expectResult && !workflow && WORKFLOW_CORRELATION_VERSIONS.has(codexHostVersion(host));
           const clientUserMessageId = correlate ? crypto.randomUUID() : null;
           if (clientUserMessageId) {
             claim.workflowResultSource.submission = {clientMessageId: clientUserMessageId, inputDigest: deliveryKey(text)};
