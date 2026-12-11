@@ -19,7 +19,8 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 同级字段 `delivery.state` 返回 `acknowledged`（本机已记录原生投递确认）、
 `unknown`（提交结果不明）或 `unobserved`（本机没有可用证据）。
 确认回执能证明执行端收到了投递。实际执行、完成和验收各自需要相应证据。
-参见[团队运行手册](docs/cli-team.zh-CN.md)。
+查询显式工作流的原执行时，运行 `keel workflow result --role <role> --record <attempt-id> --json`。
+同一条命令可查询 Codex 或 AGY 的投递、执行和原结果。参见[团队运行手册](docs/cli-team.zh-CN.md)。
 
 ### 宿主什么时候接收任务
 
@@ -35,7 +36,7 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 [#535](https://github.com/TanglmChris/keel/issues/535) 定下的目标是在 tick 边界切换宿主和模型，
 并在已配置的权限和预算内从 usage 耗尽等异常自动续接。普通任务默认轻量，高风险任务加强检查，
 OpenSpec 成为可选工作流之一。上面的任务查询已经发布。
-跨宿主自动接续和按风险选择流程仍由 [#544](https://github.com/TanglmChris/keel/issues/544) 实施。
+跨宿主自动接续仍由 [#544](https://github.com/TanglmChris/keel/issues/544) 实施。
 在途任务继续遵守原有契约。
 
 ### 当前的 OpenSpec 执行流程
