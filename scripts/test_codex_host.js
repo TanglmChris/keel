@@ -750,6 +750,28 @@ test('portable workflow delivery uses the managed Codex role and original claim'
   assert.deepEqual(await submit('conflicting.a1'), {state: 'refused', reason: 'ownership-conflict'});
   assert.equal(host.requests.length, calls);
   assert.deepEqual(fs.readFileSync(registry), reserved);
+  fs.unlinkSync(competing);
+  fs.unlinkSync(host.sock);
+
+  assert.deepEqual(await submit(), {state: 'acknowledged'}, 'offline workflow acknowledgement');
+  assert.deepEqual(await submit('uncertain.a1'), {state: 'unknown', reason: 'submission-unverified'});
+  assert.deepEqual(fs.readFileSync(registry), reserved);
+  const key = crypto.createHash('sha256').update(id).digest('hex');
+  const mutations = [
+    ['plain', role => delete role.deliveries[key].workflowResultSource],
+    ['qualified', role => { role.deliveries[key].workflow = {contract: 'keel-codex-workflow/v1'}; }],
+    ['stale endpoint', role => { role.endpointMigrations = [{}]; }],
+    ['malformed', role => { role.deliveries[key] = null; }],
+  ];
+  for (const [label, mutate] of mutations) {
+    const changed = JSON.parse(reserved);
+    mutate(changed);
+    fs.writeFileSync(registry, JSON.stringify(changed));
+    const before = fs.readFileSync(registry);
+    assert.deepEqual(await submit(), {state: 'unknown', reason: 'submission-unverified'}, label);
+    assert.deepEqual(fs.readFileSync(registry), before, label);
+  }
+  assert.equal(host.requests.length, calls);
 });
 
 test('workflow result ownership remains verified until text is returned', {timeout: 12000}, async t => {

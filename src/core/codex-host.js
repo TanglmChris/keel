@@ -319,42 +319,25 @@ async function observeDelivery(receipt, role, timeout) {
   return observation;
 }
 
-async function observeWorkflowResult(where, roleName, record, timeout, view = false) {
+function readWorkflowClaim(where, roleName, record) {
   const fs = require("node:fs");
   const store = require("./chat/store");
   const {assertNoCompetingRegistration} = require("./managed-role-owner");
-  const {migrationPending, readFinalResult, readE1FinalResult, InvalidFinalResult} = require("./managed-task-result");
+  const {migrationPending} = require("./managed-task-result");
   const file = path.join(where.root, "codex-roles", roleName + ".json");
-  let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
-  const field = view ? "viewObservation" : "resultObservation";
-  let execution = {state: "unknown"};
-  const report = (state, reason) => ({
-    ...receipt,
-    execution: reason === "ownership-unverified" ? {state: "unknown"} : execution,
-    [field]: {state, reason},
-  });
-  let role, snapshot;
-  try {
-    snapshot = fs.readFileSync(file, "utf8");
-    role = JSON.parse(snapshot);
-    if (role?.role !== roleName || role.state !== "managed") throw Error("managed role mismatch");
-    receipt = deliveryReceipt(role, record);
-  } catch (error) {
-    if (error.code === "ENOENT") return report("unavailable", "no-result-enabled-receipt");
-    receipt.state = "unknown";
-    return report("unknown", "ownership-unverified");
-  }
-  const source = role.deliveries?.[deliveryKey(record)]?.workflowResultSource;
-  if (view && receipt.workflow?.contract !== WORKFLOW_CONTRACT) return report("unknown", "no-qualified-receipt");
-  if (!source) return report("unavailable", "no-result-enabled-receipt");
-  if (receipt.state === "unknown") return report("unknown", "submission-unknown");
+  const snapshot = fs.readFileSync(file, "utf8");
+  const role = JSON.parse(snapshot);
+  if (role?.role !== roleName || role.state !== "managed") throw Error("managed role mismatch");
+  const receipt = deliveryReceipt(role, record);
+  const claim = role.deliveries?.[deliveryKey(record)];
+  const source = claim?.workflowResultSource;
 
   function ownsAttempt() {
     try {
       assertNoCompetingRegistration(where, roleName, "codex");
       const bound = Object.entries(store.readRoles(where.root)).filter(([, role]) => role === roleName);
       return receipt.thread && receipt.thread === role.thread && receipt.turn &&
-        role.worktree === where.worktree && source.worktree === where.worktree &&
+        role.worktree === where.worktree && source?.worktree === where.worktree &&
         bound.length === 1 && bound[0][0] === where.worktree &&
         store.canonicalRole(where.root, roleName) === roleName &&
         typeof role.socket === "string" && source.socket === role.socket &&
@@ -368,6 +351,40 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
       return false;
     }
   }
+  return {receipt, source, ownsAttempt, qualified: Object.hasOwn(claim ?? {}, "workflow")};
+}
+
+function hasWorkflowAcknowledgement(where, roleName, record) {
+  try {
+    const {receipt, ownsAttempt, qualified} = readWorkflowClaim(where, roleName, record);
+    return !qualified && receipt.state === "delivered" &&
+      !require("./chat/store").findRecord(where, record) && Boolean(ownsAttempt());
+  } catch {
+    return false;
+  }
+}
+
+async function observeWorkflowResult(where, roleName, record, timeout, view = false) {
+  const {readFinalResult, readE1FinalResult, InvalidFinalResult} = require("./managed-task-result");
+  let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
+  const field = view ? "viewObservation" : "resultObservation";
+  let execution = {state: "unknown"};
+  const report = (state, reason) => ({
+    ...receipt,
+    execution: reason === "ownership-unverified" ? {state: "unknown"} : execution,
+    [field]: {state, reason},
+  });
+  let source, ownsAttempt;
+  try {
+    ({receipt, source, ownsAttempt} = readWorkflowClaim(where, roleName, record));
+  } catch (error) {
+    if (error.code === "ENOENT") return report("unavailable", "no-result-enabled-receipt");
+    receipt.state = "unknown";
+    return report("unknown", "ownership-unverified");
+  }
+  if (view && receipt.workflow?.contract !== WORKFLOW_CONTRACT) return report("unknown", "no-qualified-receipt");
+  if (!source) return report("unavailable", "no-result-enabled-receipt");
+  if (receipt.state === "unknown") return report("unknown", "submission-unknown");
   if (!ownsAttempt()) return report("unknown", "ownership-unverified");
 
   let client;
@@ -845,4 +862,4 @@ async function wakeManaged(where, onlyRole = null) {
   }));
   return results.flat();
 }
-module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult, observeWorkflowResult, deliverRecord};
+module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement};
