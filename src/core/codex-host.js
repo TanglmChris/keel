@@ -6,6 +6,8 @@ const os = require('node:os');
 const MAX_MESSAGE = 16 * 1024 * 1024;
 const WORKFLOW_CONTRACT = "keel-codex-workflow/v1";
 const WORKFLOW_HOST_VERSION = "0.173.0";
+const WORKFLOW_CORRELATION_VERSION = "0.175.0";
+const WORKFLOW_RECENT_TURNS = 12;
 const SHA256 = /^[a-f0-9]{64}$/;
 const STOP_UNKNOWN = Object.freeze({state: "unknown", reason: "deployment-proof-required"});
 
@@ -129,6 +131,15 @@ function connect(socketPath, timeout = 5000) {
 
 function deliveryKey(record) {
   return crypto.createHash("sha256").update(record).digest("hex");
+}
+
+function workflowPrompt(record, text) {
+  return text + "\nTo report a workflow result, use this JSON object as your entire final answer, replacing the placeholder with your report: " +
+    JSON.stringify({attemptId: record, result: "<report>"});
+}
+
+function deliveryText(role, prompt) {
+  return (role.note ? `Handover note (context only):\n${role.note}\n\n` : "") + prompt;
 }
 
 function deliveryReceipt(role, record) {
@@ -331,12 +342,18 @@ function readWorkflowClaim(where, roleName, record) {
   const receipt = deliveryReceipt(role, record);
   const claim = role.deliveries?.[deliveryKey(record)];
   const source = claim?.workflowResultSource;
+  const qualified = Object.hasOwn(claim ?? {}, "workflow");
+  const submission = source?.submission;
+  const pending = !qualified && claim?.state === "pending" && !claim.turn &&
+    typeof submission?.clientMessageId === "string" && submission.clientMessageId &&
+    typeof submission.inputDigest === "string" && SHA256.test(submission.inputDigest)
+    ? submission : null;
 
   function ownsAttempt() {
     try {
       assertNoCompetingRegistration(where, roleName, "codex");
       const bound = Object.entries(store.readRoles(where.root)).filter(([, role]) => role === roleName);
-      return receipt.thread && receipt.thread === role.thread && receipt.turn &&
+      return receipt.thread && receipt.thread === role.thread && (receipt.turn || pending) &&
         role.worktree === where.worktree && source?.worktree === where.worktree &&
         bound.length === 1 && bound[0][0] === where.worktree &&
         store.canonicalRole(where.root, roleName) === roleName &&
@@ -344,6 +361,7 @@ function readWorkflowClaim(where, roleName, record) {
         (role.endpointMigrations === undefined || Array.isArray(role.endpointMigrations)) &&
         source.migrations === (role.endpointMigrations?.length || 0) &&
         !role.handover && !migrationPending(where, roleName) &&
+        (!pending || !store.findRecord(where, record)) &&
         (!receipt.workflow || (receipt.workflow.contract === WORKFLOW_CONTRACT &&
           receipt.workflow.registration === workflowRegistration(where, roleName, role))) &&
         fs.readFileSync(file, "utf8") === snapshot;
@@ -351,7 +369,57 @@ function readWorkflowClaim(where, roleName, record) {
       return false;
     }
   }
-  return {receipt, source, ownsAttempt, qualified: Object.hasOwn(claim ?? {}, "workflow")};
+  return {receipt, source, ownsAttempt, qualified, pending, claim, role, file};
+}
+
+// Missing evidence in the bounded history never authorizes another submission.
+async function findPendingWorkflowTurn(client, threadId, pending, timeout) {
+  const deadline = performance.now() + timeout;
+  const turns = await client.call("thread/turns/list", {
+    threadId, itemsView: "notLoaded", sortDirection: "desc", limit: WORKFLOW_RECENT_TURNS,
+  }, timeout);
+  if (!Array.isArray(turns?.data) || turns.data.length > WORKFLOW_RECENT_TURNS) return null;
+  let found;
+  for (const turn of turns.data) {
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0 || typeof turn?.id !== "string" || !turn.id) return null;
+    const page = await client.call("thread/items/list", {
+      threadId, turnId: turn.id, sortDirection: "asc", limit: 1,
+    }, remaining);
+    if (!Array.isArray(page?.data) || page.data.length > 1) return null;
+    const entry = page.data[0];
+    if (!entry && !page.nextCursor) continue;
+    if (entry?.turnId !== turn.id || !entry.item) return null;
+    const {type, clientId, content} = entry.item;
+    if (type !== "userMessage" || clientId !== pending.clientMessageId) continue;
+    if (!Array.isArray(content) || content.length !== 1) return null;
+    const [input] = content;
+    if (found || input?.type !== "text" || typeof input.text !== "string" ||
+        deliveryKey(input.text) !== pending.inputDigest) return null;
+    found = turn;
+  }
+  return found;
+}
+
+async function confirmPendingWorkflowSubmission(where, roleName, record, text, timeout) {
+  const store = require("./chat/store");
+  const {pending, receipt, role, claim, file, ownsAttempt} = readWorkflowClaim(where, roleName, record);
+  if (!pending || deliveryKey(deliveryText(role, workflowPrompt(record, text))) !== pending.inputDigest ||
+      !ownsAttempt()) return null;
+  const client = await connect(role.socket, timeout);
+  try {
+    const host = await initializeClient(client, true);
+    if (codexHostVersion(host) !== WORKFLOW_CORRELATION_VERSION) return null;
+    const {thread} = await client.call("thread/read", {threadId: receipt.thread, includeTurns: false});
+    if (thread?.id !== receipt.thread || thread.cwd !== where.worktree) return null;
+    const turn = await findPendingWorkflowTurn(client, thread.id, pending, timeout);
+    if (!turn || !ownsAttempt()) return null;
+    Object.assign(claim, {state: "delivered", turn: turn.id});
+    store.writeJsonAtomic(where, file, role);
+    return turn.id;
+  } finally {
+    client.close();
+  }
 }
 
 function hasWorkflowAcknowledgement(where, roleName, record) {
@@ -367,16 +435,18 @@ function hasWorkflowAcknowledgement(where, roleName, record) {
 async function observeWorkflowResult(where, roleName, record, timeout, view = false) {
   const {readFinalResult, readE1FinalResult, InvalidFinalResult} = require("./managed-task-result");
   let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
+  let recoveredTurn;
   const field = view ? "viewObservation" : "resultObservation";
   let execution = {state: "unknown"};
   const report = (state, reason) => ({
     ...receipt,
+    ...(recoveredTurn && reason !== "ownership-unverified" ? {state: "delivered", turn: recoveredTurn.id} : {}),
     execution: reason === "ownership-unverified" ? {state: "unknown"} : execution,
     [field]: {state, reason},
   });
-  let source, ownsAttempt;
+  let source, ownsAttempt, pending;
   try {
-    ({receipt, source, ownsAttempt} = readWorkflowClaim(where, roleName, record));
+    ({receipt, source, ownsAttempt, pending} = readWorkflowClaim(where, roleName, record));
   } catch (error) {
     if (error.code === "ENOENT") return report("unavailable", "no-result-enabled-receipt");
     receipt.state = "unknown";
@@ -384,7 +454,7 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
   }
   if (view && receipt.workflow?.contract !== WORKFLOW_CONTRACT) return report("unknown", "no-qualified-receipt");
   if (!source) return report("unavailable", "no-result-enabled-receipt");
-  if (receipt.state === "unknown") return report("unknown", "submission-unknown");
+  if (receipt.state === "unknown" && !pending) return report("unknown", "submission-unknown");
   if (!ownsAttempt()) return report("unknown", "ownership-unverified");
 
   let client;
@@ -398,8 +468,15 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
     if (thread?.id !== receipt.thread || thread.cwd !== where.worktree) {
       return report("unknown", "ownership-unverified");
     }
-    const turn = await findObservedTurn(client, receipt, timeout, view ? "full" : "notLoaded");
+    if (pending && codexHostVersion(host) !== WORKFLOW_CORRELATION_VERSION) {
+      return report("unknown", "submission-unknown");
+    }
+    const turn = pending
+      ? await findPendingWorkflowTurn(client, receipt.thread, pending, timeout)
+      : await findObservedTurn(client, receipt, timeout, view ? "full" : "notLoaded");
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
+    if (pending && !turn) return report("unknown", "submission-unknown");
+    if (pending) recoveredTurn = turn;
     if (view) return Array.isArray(turn?.items) ? {...receipt, viewObservation: {state: "available", turn}}
       : report("unknown", "observation-unavailable");
     const state = nativeTurnState(turn);
@@ -417,11 +494,12 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
     }
     if (state !== "completed") return report("unknown", "observation-unavailable");
     execution = {state: "completed"};
-    const {text} = receipt.workflow?.contract === WORKFLOW_CONTRACT
-      ? await readE1FinalResult(client, receipt, timeout)
-      : await readFinalResult(client, receipt, "attemptId");
+    const original = recoveredTurn ? {...receipt, state: "delivered", turn: recoveredTurn.id} : receipt;
+    const {text} = original.workflow?.contract === WORKFLOW_CONTRACT
+      ? await readE1FinalResult(client, original, timeout)
+      : await readFinalResult(client, original, "attemptId");
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
-    return {...receipt, execution, resultObservation: {state: "available", text}};
+    return {...original, execution, resultObservation: {state: "available", text}};
   } catch (error) {
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
     if (error instanceof InvalidFinalResult) return report("unavailable", "no-valid-final-result");
@@ -624,7 +702,13 @@ async function run(args) {
       if (action === "deliver") {
         if (!options.record || !options.text) throw Error("deliver needs --record and --text");
         priorReceipt = deliveryReceipt(recorded, options.record);
-        if (priorReceipt.state === "unknown") throw Error("delivery outcome unknown; claim retained, no retry started");
+        if (priorReceipt.state === "unknown") {
+          const turn = options.expectResult && !contract
+            && await confirmPendingWorkflowSubmission(where, options.role, options.record, options.text, ms);
+          if (!turn) throw Error("delivery outcome unknown; claim retained, no retry started");
+          process.stdout.write(JSON.stringify({state: "already-delivered", turn}) + "\n");
+          return 0;
+        }
         if (priorReceipt.workflow && !contract) throw Error("attempt requires its recorded workflow contract");
         if (contract) {
           if (registration !== workflowRegistration(where, options.role, recorded)) {
@@ -755,16 +839,26 @@ async function run(args) {
           if (workflow) claim.workflow = workflow;
           if (options.expectResult) {
             claim.workflowResultSource = {...resultSource, worktree: recorded.worktree};
-            prompt += "\nTo report a workflow result, use this JSON object as your entire final answer, replacing the placeholder with your report: " +
-              JSON.stringify({attemptId: options.record, result: "<report>"});
+            prompt = workflowPrompt(options.record, prompt);
           } else if (require("./managed-task-result").currentTodo(where, recorded, options.record)) {
             claim.resultSource = resultSource;
             prompt += "\nTo return a result without writing the mailbox, use this JSON object as your entire final answer, replacing the placeholder with your report: " +
               JSON.stringify({taskId: options.record, result: "<report>"});
           }
+          const text = deliveryText(recorded, prompt);
+          const correlate = options.expectResult && !workflow && codexHostVersion(host) === WORKFLOW_CORRELATION_VERSION;
+          const clientUserMessageId = correlate ? crypto.randomUUID() : null;
+          if (clientUserMessageId) {
+            claim.workflowResultSource.submission = {clientMessageId: clientUserMessageId, inputDigest: deliveryKey(text)};
+          }
           recorded.deliveries = claims;
           store.writeJsonAtomic(where, file, recorded);
-          const turn = (await client.call("turn/start", {threadId: recorded.thread, ...(!savedPolicy && recorded.approvalsReviewer ? {approvalsReviewer: recorded.approvalsReviewer} : {}), input: [{type: "text", text: (recorded.note ? `Handover note (context only):\n${recorded.note}\n\n` : "") + prompt}]})).turn;
+          const turn = (await client.call("turn/start", {
+            threadId: recorded.thread,
+            ...(!savedPolicy && recorded.approvalsReviewer ? {approvalsReviewer: recorded.approvalsReviewer} : {}),
+            ...(clientUserMessageId ? {clientUserMessageId} : {}),
+            input: [{type: "text", text}],
+          })).turn;
           if (!turn || !turn.id) throw Error("Codex returned no turn identity; claim retained");
           Object.assign(claim, {state: "delivered", turn: turn.id});
           store.writeJsonAtomic(where, file, recorded);

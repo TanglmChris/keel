@@ -774,6 +774,68 @@ test('portable workflow delivery uses the managed Codex role and original claim'
   assert.equal(host.requests.length, calls);
 });
 
+test('pending native acknowledgement recovery uses the unique starting message', async t => {
+  const items = new Map();
+  const {host, native, registry} = await workflowResultFixture(t, {
+    userAgent: () => 'keel/0.175.0 (isolated fixture)',
+    onTurnStart: send => send({turn: {}}),
+    onFinalItems: (send, {turnId, sortDirection}) => {
+      const history = items.get(turnId) ?? [];
+      send({data: (sortDirection === 'desc' ? history.toReversed() : history).slice(0, 1), nextCursor: null});
+    },
+  });
+  const attempt = 'receive-ack.a1';
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--record', attempt, '--json'];
+  const invoke = async (...command) => {
+    const result = await run([...command, ...args], 'workflow');
+    assert.equal(result.code, 0, result.err);
+    return JSON.parse(result.out);
+  };
+  const submit = (text = 'Inspect evidence') => invoke('deliver', '--text', text);
+  const read = () => invoke('result');
+  const unknown = {state: 'unknown', reason: 'submission-unverified'};
+  assert.deepEqual((await submit()).submission, unknown);
+  const pending = fs.readFileSync(registry);
+  const originalRequest = host.requests.find(({method}) => method === 'turn/start').params;
+  const original = {id: 'reviewer-turn-1', status: 'completed'};
+  const other = {id: 'later-turn', status: 'completed'};
+  native.turns = [other, original];
+  const userMessage = {type: 'userMessage', clientId: originalRequest.clientUserMessageId, content: originalRequest.input};
+  const answer = {type: 'agentMessage', phase: 'final_answer', text: JSON.stringify({attemptId: attempt, result: 'Original result'})};
+  const row = (turn, item) => ({turnId: turn.id, item});
+  items.set(original.id, [row(original, userMessage), row(original, answer)]);
+  items.set(other.id, [row(other, {...userMessage, clientId: 'another-message'})]);
+
+  assert.deepEqual((await read()).result, {state: 'available', text: 'Original result'},
+    'native acknowledgement could not be recovered');
+  assert.deepEqual(fs.readFileSync(registry), pending);
+  assert.deepEqual((await submit('Different text')).submission, unknown);
+  items.set(other.id, [row(other, userMessage)]);
+  assert.deepEqual((await read()).delivery, {state: 'unknown'});
+  assert.deepEqual((await submit()).submission, unknown);
+  items.set(other.id, [row(other, {...userMessage, clientId: 'another-message'})]);
+  items.set(original.id, [row(original, {...userMessage, content: [{type: 'text', text: 'Different input'}]})]);
+  assert.deepEqual((await read()).delivery, {state: 'unknown'});
+  assert.deepEqual((await submit()).submission, unknown);
+  assert.deepEqual(fs.readFileSync(registry), pending);
+
+  items.set(original.id, [row(original, {...userMessage, clientId: 'other-start'}), row(original, userMessage)]);
+  assert.deepEqual((await read()).delivery, {state: 'unknown'});
+  assert.deepEqual((await submit()).submission, unknown);
+  assert.deepEqual(fs.readFileSync(registry), pending);
+
+  items.set(original.id, [row(original, userMessage), row(original, answer)]);
+  const from = host.requests.length;
+  assert.deepEqual((await submit()).submission, {state: 'acknowledged'});
+  assert.ok(host.requests.slice(from).every(({method}) =>
+    ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list'].includes(method)));
+  assert.equal(host.requests.filter(({method}) => method === 'turn/start').length, 1);
+  const recovered = fs.readFileSync(registry);
+  fs.unlinkSync(host.sock);
+  assert.deepEqual((await submit()).submission, {state: 'acknowledged'});
+  assert.deepEqual(fs.readFileSync(registry), recovered);
+});
+
 test('workflow result ownership remains verified until text is returned', {timeout: 12000}, async t => {
   let holdFinal;
   const {host, native, thread, registry, deliver, read} = await workflowResultFixture(t, {
