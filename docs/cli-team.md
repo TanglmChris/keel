@@ -84,6 +84,12 @@ approval wait. Historical turns, unavailable evidence, and AGY report `unknown`.
 remain with the host. Establish actual writer exit or isolation through the deployment before
 granting a successor write access.
 
+On Codex 0.177.1, a new native client can attach with `thread/resume` to the original thread
+on the still-running App Server and receive its pending approval. A crash of that App Server
+produced an acknowledged original attempt with `execution.reason: interrupted` and
+`approval: unknown` after restart. Query the original receipt before deciding how to continue.
+The portable query only reads state; present the approval to the operator through the native client.
+
 ## Managed Codex roles
 
 From 5.231.12, `keel codex list --repo <path> --json` reads local registrations from any worktree. `roles` contains one row per registration in role order. Each row gives `role`, `worktree`, `thread`, `socket`, effective `parked` and `state` (`managed` or `invalid`). Invalid rows carry an `error` code and null for unavailable identity fields. A successful listing can contain invalid rows. An empty registry returns `{"roles":[]}`. This offline view makes no host calls and leaves unread records and receipts intact. Use `status` separately for live observations.
