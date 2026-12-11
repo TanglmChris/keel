@@ -7,11 +7,11 @@ Make Keel's Codex hooks recognizable in native review and preserve their respons
 
 ### Requirement: Codex reports distinct Keel hook purposes
 
-The Codex integration SHALL declare four distinct labels using a native supported field. Each label SHALL identify its Keel purpose and distinguish the startup mailbox notification from the prompt notification.
+The Codex integration SHALL declare two distinct labels using a native supported field. Each label SHALL identify its Keel purpose and distinguish session context from the task write guard.
 
 #### Scenario: Native hook discovery
 - **WHEN** Codex loads the plugin
-- **THEN** its hook metadata exposes all four labels with the original lifecycle events and commands
+- **THEN** its hook metadata exposes all two labels with the original lifecycle events and commands
 
 ### Requirement: Hook JSON survives output backpressure
 

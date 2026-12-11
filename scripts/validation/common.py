@@ -163,7 +163,7 @@ RESIDENT_BLOCKS = [
             # #416: what memory may hold and when it is rechecked, as topics so
             # the sentence can be reworded under the byte budget.
             re.compile(r"memory[^\n]*repository cannot answer", re.IGNORECASE),
-            re.compile(r"memory[^\n]*shift change", re.IGNORECASE),
+            re.compile(r"memory[^\n]*releases?", re.IGNORECASE),
             "native plugin",
             "keel --init",
             # Routing is the one durable rule with no gate behind it, so the
@@ -839,8 +839,7 @@ def chat_scratch_group(base: Path) -> tuple[Path, Path, dict[str, str]]:
     verify = chat_worktree(rtl, base / "verify")
     env = chat_environment()
     for cwd, role in ((rtl, "rtl"), (verify, "verify")):
-        run_keel(cwd, "chat", "role", "--set", role, env=env)
-    run_keel(rtl, "chat", "group", "create", "soc", "--member", "verify", env=env)
+        run_keel(cwd, "role", "--set", role, env=env)
     return rtl, verify, env
 
 
@@ -935,8 +934,8 @@ def chat_wake_scratch(base: Path) -> tuple[Path, Path, dict[str, str], Path]:
         KEEL_CHAT_LAUNCHCTL=str(launchctl),
         KEEL_CHAT_LAUNCH_AGENTS_DIR=str(base / "agents"),
     )
-    run_keel(rtl, "chat", "role", "--set", "rtl", env=env)
-    run_keel(cx, "chat", "role", "--set", "cx", env=env)
+    run_keel(rtl, "role", "--set", "rtl", env=env)
+    run_keel(cx, "role", "--set", "cx", env=env)
     run_keel(rtl, "chat", "group", "create", "lab", "--member", "cx", env=env)
     run_keel(rtl, "chat", "group", "create", "other", "--member", "cx", env=env)
     return rtl, cx, env, calls

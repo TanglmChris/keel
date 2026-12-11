@@ -500,16 +500,17 @@ When `keel context` reports `idle`, it MUST carry a `recent` field listing up to
 - **THEN** the result has no `recent` field and the projection no such line
 
 ### Requirement: The bootstrap states what memory may hold and when it is rechecked
+
 The installed bootstrap block MUST tell the session three things about memory:
 - write to memory only what the next session would get wrong without it and the repository cannot answer, and never a one-off slip;
 - keep one fact per entry;
-- recheck memory after a fix, at a release, and at a shift change.
+- recheck memory after fixes and at releases.
 
 The block MUST stay within its documented byte budget, and Keel MUST NOT read or write the host's memory.
 
 #### Scenario: A fresh install carries the memory rule
 - **WHEN** `keel --install` runs in an empty repository
-- **THEN** its `AGENTS.md` managed block says memory holds only what the repository cannot answer, and names a recheck at a shift change, within the bootstrap byte budget
+- **THEN** its `AGENTS.md` managed block says memory holds only what the repository cannot answer, and names a recheck at a release, within the bootstrap byte budget
 
 ### Requirement: The HANDOFF format is documented without a skill
 
@@ -538,27 +539,27 @@ By default, `keel context` MUST add one warning, read from local refs without to
 - **WHEN** the SessionStart projection requests context from a checkout with local-only work
 - **THEN** Core keeps the same task context and leaves the repository-wide count to the explicit commands
 
-### Requirement: Context sends the session to the lock before a task
+### Requirement: Context requires the branch lock before a task
 
-Where `sync: lock: true` is declared and `keel context` would report `task-start` or `task-complete` next while the branch's last fetched lock is not held live by this device, it MUST report `nextAction` `shift-resume` with `keel shift resume` when the lock is released or expired by this worktree's role, else `lock-acquire` with `keel lock acquire --branch <b>`, naming the holder in the reasons. It MUST keep `status` and the selection.
+Where `sync: lock: true` is declared and `keel context` would report `task-start` or `task-complete` next while the branch's last fetched lock is not held live by this device, it MUST report `nextAction` `lock-acquire` with `keel lock acquire --branch <b>`, naming the holder in the reasons. It MUST keep `status` and the selection.
 
 #### Scenario: A branch held elsewhere sends the session to acquire
 - **WHEN** context would be `ready` with `task-start`, and the fetched lock of the branch is held live by another device
 - **THEN** `nextAction.kind` is `lock-acquire` with `keel lock acquire --branch feat`, the reasons name the holder, and `status` and the selection are unchanged
 
-#### Scenario: A released lock of this role sends the session to resume
+#### Scenario: A released lock also sends the session to acquire
 - **WHEN** the lock was released by this worktree's role on another device
-- **THEN** `nextAction.kind` is `shift-resume` with `keel shift resume`
+- **THEN** `nextAction.kind` is `lock-acquire` with `keel lock acquire --branch <b>`
 
 #### Scenario: A device that holds the lock is not redirected
 - **WHEN** this device holds a live lock
 - **THEN** `nextAction` is what it is without the declaration
 
-### Requirement: Managed host bindings do not select continuity authority
+### Requirement: Explicit managed delivery does not select continuity authority
 
-Codex managed-role bindings in the chat store MUST describe only local endpoint, worktree, thread and delivery lifecycle state. They MUST NOT select an OpenSpec owner, grant task authority, or replace keel context. Starting a role MUST NOT adopt an unrelated desktop chat.
+Codex managed-role bindings in the repository's Git common directory MUST describe only local endpoint, worktree, thread and delivery lifecycle state. They MUST NOT select an OpenSpec owner, grant task authority, or replace keel context. Starting a role MUST NOT adopt an unrelated desktop chat.
 
-#### Scenario: An addressed record wakes a managed role
-- **WHEN** Keel drains a waking unread record for an owned Codex role
-- **THEN** the work input retains the chat data-only warning and requests repository authority inspection before acting
+#### Scenario: An explicit delivery reaches the managed role
+- **WHEN** `keel codex deliver` sends an explicit attempt to an owned role
+- **THEN** the work input is submitted through that role's registered endpoint
 - **AND THEN** the binding does not select or authorize an OpenSpec task

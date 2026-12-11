@@ -17,9 +17,7 @@
   "skills": [
     "./plugins/keel/skills/"
   ],
-  "commands": [
-    "./plugins/keel/commands/shift.md"
-  ],
+  "commands": [],
   "hooks": {
     "SessionStart": [
       {
@@ -31,19 +29,6 @@
               "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/session-start.js"
             ],
             "timeout": 15
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/mail-hook.js",
-              "session-start"
-            ],
-            "timeout": 10
           }
         ]
       }
@@ -70,67 +55,6 @@
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/pretooluse-guard.js"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/mail-hook.js",
-              "user-prompt-submit"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/mail-hook.js",
-              "post-tool-use"
-            ],
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "FileChanged": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/mail-hook.js",
-              "file-changed"
-            ],
-            "timeout": 10,
-            "asyncRewake": true
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/mail-hook.js",
-              "session-end"
             ],
             "timeout": 10
           }

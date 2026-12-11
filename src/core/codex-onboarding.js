@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {setTimeout: delay} = require('node:timers/promises');
-const store = require('./chat/store');
+const store = require('./role-state');
 const managedOwner = require('./managed-role-owner');
 const actions = ['inspect-registration', 'register', 'inspect-migration', 'migrate', 'migration-status'];
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;

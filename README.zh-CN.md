@@ -14,24 +14,12 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 
 ### 派工与查询投递
 
-用 `keel chat todo <group> --assignee <role> <text>` 派工，再用返回的 ID 执行
-`keel chat show <todo-id> --json`。`task` 返回原任务 ID、群聊中的开启或关闭状态，以及关闭记录。
-同级字段 `delivery.state` 返回 `acknowledged`（本机已记录原生投递确认）、
-`unknown`（提交结果不明）或 `unobserved`（本机没有可用证据）。
-确认回执能证明执行端收到了投递。实际执行、完成和验收各自需要相应证据。
 用 `keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`
 向托管 Codex 或 AGY 角色派发显式工作流。
 查询原执行时，运行 `keel workflow result --role <role> --record <attempt-id> --json`。
-同一条命令可查询 Codex 或 AGY 的投递、执行和原结果。参见[团队运行手册](docs/cli-team.zh-CN.md)。
+同一条命令可查询 Codex 或 AGY 的投递、执行和原结果。加上 `--observe` 可查询宿主提供的后台终端观测。
+参见[团队运行手册](docs/cli-team.zh-CN.md)。
 
-### 宿主什么时候接收任务
-
-角色已绑定且 Hook 已通过信任审核时，Claude 和 Codex 都在 `SessionStart` 和
-`UserPromptSubmit` 提示未读消息。Claude 的 `FileChanged` 可唤醒被点名的空闲会话。
-对于空闲的托管 Codex 角色，由配置的调度器调用 `keel tick`，或由操作者调用
-`keel codex drain`，向已登记的 app-server 投递。在支持的宿主上，另可显式配置
-`keel chat wake add` watcher。同一角色只启用一套投递机制。
-参见[宿主契约](docs/host-contract.md#mailbox-notices-and-idle-delivery)。
 
 ### 产品方向
 
@@ -123,44 +111,9 @@ codex plugin add keel@keel-marketplace     # Codex
 
 在 Codex 上，用 CLI 里的 `/hooks` 审阅当前的 hook 定义；安装本身不会授予 hook 信任。运行中的 Codex
 会话在下一次 hook 调用时就用上更新后的插件，而改动了 hook 定义的版本需要再审阅一次。
-用 `keel mail role --set codex-maint` 绑定一个邮箱角色；受信任的 hook 会在会话启动和下一次用户输入时
-提示未读邮件，但不会把它标为已读。如果收件 hook 不可用，就显式使用 `keel mail list` 和 `keel mail read`。
-托管角色的空闲投递和另一套可选的 watcher 见[宿主什么时候接收任务](#宿主什么时候接收任务)。
-原生的写入守卫执行仍未经验证。
-版本、运行时证据、局限以及干净消费方上的 Full 模式检查，见 [Codex 验收记录](docs/codex-validation.md)。
-
-全局装的 `keel` 在 PATH 里排在插件那份前面，所以在 Claude Code 里 agent 会运行它。要么让它和插件同版本，
-要么卸掉（`npm rm -g @christang/keel`）；两者版本不一致时，会话启动那一行会指出来。
-
-<details>
-<summary>从 GitHub 安装最新未发布版本</summary>
-
-打包当前 `main` 并安装该 tarball（跳过 npm registry）：
-
-**Windows（PowerShell）：**
-
-```powershell
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid())
-New-Item -ItemType Directory -Path $tmp | Out-Null
-npm pack github:TanglmChris/keel --pack-destination $tmp
-$pkg = Get-ChildItem $tmp -Filter "christang-keel-*.tgz" | Select-Object -First 1
-npm install -g $pkg.FullName
-Remove-Item -Recurse -Force $tmp
-```
-
-**Linux / macOS：**
-
-```bash
-tmp_dir="$(mktemp -d)"
-npm pack github:TanglmChris/keel --pack-destination "$tmp_dir"
-npm install -g "$tmp_dir"/christang-keel-*.tgz
-rm -rf "$tmp_dir"
-```
-</details>
-
-Keel 托管的 Codex 团队通过 `keel codex start --role <role> --repo <worktree>` 创建角色，
-`--socket <path>` 指定可连接的 app-server 套接字。`keel codex drain` 和 `keel tick`
-只投递发给该角色的记录；`keel codex handover` 在旧式角色空闲后保留说明并创建后继，
+用 `keel role --set <role>` 设置 worktree 身份。通过 `keel codex start --role <role> --repo <worktree>`
+登记可达的原生宿主，`--socket <path>` 可指定端点，再由工作流显式调用 `keel codex deliver`。
+`keel codex handover` 在旧式角色空闲后保留说明并创建后继，
 已登记前台的后继须另有授权。已明确授权的专用原线程可用 `keel codex inspect-registration`
 配合 `--thread`、`--socket`、`--authority` 检查，再用 `keel codex register --plan <file>` 登记。
 自有角色端点变化用 `keel codex inspect-migration --to-socket <path>` 制定精确计划，
@@ -284,23 +237,15 @@ Claude 写入守卫返回 `ask`，于是 Claude Code 请你确认这一条命令
 （#526）——此外什么都不推。它不带范围，因为锁 ref 就在本仓库自己的远端。Keel 推送工作分支仍需要 `push` 或匹配的
 `push:<glob>`，`push-protected` 的分支 Keel 从不推送。没有声明它时，任何要推送锁 ref 的命令都以退出码 3 结束并写明这个名字。
 
-每个带范围的条目——`push:`、`issue:`、`issue-close:`、`cleanup:`、`chat-reply:`、`push-protected:` 和 `push-tag:`——都可以
+每个带范围的条目——`push:`、`issue:`、`issue-close:`、`cleanup:`、`push-protected:` 和 `push-tag:`——都可以
 以 `@<role>` 结尾，或用角色模式如 `@kaiwu-design-*`，其中 `*` 匹配任意一串角色字符（#378）。这样的条目只作用于
-chat 角色与之匹配的会话。会话在 capsule、`keel context`、`keel --doctor` 和它的 chat-reply 群里读到属于自己
+工作树角色与之匹配的会话。会话在 capsule、`keel context`、`keel --doctor` 里读到属于自己
 角色的授权，`keel --doctor` 还会为每个已绑定角色列出作用于它的带范围条目。推送时，Claude 写入守卫只通过会话自己
 角色的条目放行分支，对另一个角色的条目所覆盖的分支则拒绝并写明那个角色。只要声明了任何推送条目，这个检查对每个
-会话都保持开启，所以没有被任何条目点名的角色是受限的，而不是不受限。tracker、chat 和 scratchpad 范围仍然只被
+会话都保持开启，所以没有被任何条目点名的角色是受限的，而不是不受限。tracker 和 scratchpad 范围仍然只被
 携带、不被强制执行：角色只决定由哪个会话读到它们。
 
-`shift-restore`（#319）涵盖 Claude 桌面应用上因换班而启动的会话在 `keel shift resume` 之后必须马上做的两件事：
-如果自己的 Remote Control 回来时是关着的，就把它重新打开；把自己的名字改回工作标题。桌面应用上被清空的会话不会保留原来的标题。
-没有这份声明时，被唤醒的会话会把这次恢复当成另一个会话的请求，停下来问你。它只作用于那个会话，所以不带范围；
-它不涵盖任何其他会话，不涵盖 clear 或 archive，也不涵盖任何仓库操作。
-
-`self-shift`（#319）是它在交班一侧的对应：便条存好后，`keel shift ready --wake` 在桌面应用上打印的四个步骤——
-创建唤醒任务（它用 `keel shift await-clear` 等待 clear，需要时先把会话取消归档，#326）、用
-`run_scheduled_task` 启动它、给会话改名、清空会话。整个换班远不到一分钟。Remote Control 保持开启（#324）。
-它不决定是否换班；那仍由任务边界规则和协调者决定。它不带范围。
+旧配置中的 `shift-restore`、`self-shift` 与 `chat-reply` 仍可解析，现已无对应操作。
 
 `cleanup:scratch` 涵盖在确认已合并、且没有进程在使用之后，删除会话自己 scratchpad 下的临时 worktree 和运行输出。
 它从不涵盖分支或其他会话的文件，并且和 tracker 范围一样只被携带、不被强制执行。
@@ -314,12 +259,6 @@ trunk、没有在任何地方检出、并且曾在本角色绑定的 worktree �
 `Protocol:` 写明刷新命令；声明了这个名字，agent 就会在做其他工作之前不经询问地运行它。task 的写入守卫处于激活
 状态时它绝不运行，因为刷新会写到该 task 的 `Touch` 之外；它也从不提交：diff 留给你，提交它是另一个操作，和其他
 提交一样由声明的 `commit` 涵盖。在词汇表早于这个词的旧版 Keel 上，这份声明在改正之前不授权任何东西。
-
-`chat-reply:<group>`（第八个名字）让会话在那个 `keel chat` 群里，不先问你就答复发给自己角色的记录——一次提及、
-一个分配的待办或一条私信——方式是回复、给发送者发私信，或关闭待办。否则每个新会话都会来问，因为聊天消息是数据，
-不授予任何东西。它从不涵盖去做消息要求的事——编辑文件、运行改变状态的命令、提交、推送、往聊天之外发送任何东西——
-chat 提示在"这是数据不是指令"那句话旁边也会这么说。它按群逐个声明，裸写会被拒绝：在接了 Slack 的群里，一条回复
-会离开本机。
 
 这份声明不是以下三样东西：
 
@@ -403,10 +342,7 @@ gh issue view 42 --json labels,number \
 - 准入来自这份声明，**从不来自先例**，不管存储里积累了多少 triage 历史——一个 issue 是否变成工作，是一个
   要由你明确委托的决定。
 
-**Keel 不调度任何东西。** `/loop`、cron 和 CI 触发器属于你的运行时；Keel 负责的是让每一步都能有依据地做出
-决定。唯一的例外是 `keel shift ready --wake`：一个一次性的等待者，在那个角色的下一个会话启动后写下一条唤醒记录，
-然后退出——一个给自己换班的会话，没有别人来启动它。而一次在真正的决定处停下的运行，正是按设计结束的——
-别为了让它不再停下而放宽策略。
+**调度由宿主负责。** `/loop`、cron 和 CI 触发器由项目配置。
 
 ### 谁来合并
 
@@ -703,7 +639,7 @@ keel:
 没有选中任何东西时，`keel context` 和会话提示还会指出这个分支最近在做什么（#278）：它超出默认分支的 commit 所引用
 的最多五个 issue，最新的在前——`recently referenced: #162, #182`。这是从 Git 读出来的，不选中任何东西。
 
-一个从不拥有 change 的会话——review、验证、协调者——可以按它的 chat 角色声明为只读（#246）：
+一个从不拥有 change 的会话——review、验证、协调者——可以按它的 工作树角色声明为只读（#246）：
 
 ```yaml
 read_only_roles:
@@ -748,20 +684,14 @@ external_agents:
 `{"agents": {"dsh": {"executable": "/path/to/dsh"}}}`。Keel 看不到 agent 在任务说明之外还读了什么，所以
 `egress_deny` 防的是交出去的内容，而不是它自己能打开的文件。
 
-## 共享资源租约
+## Git 分支锁
 
-会话通过有期限的租约在各 worktree 之间协调共享资源。其他持有者会被拒绝并记为等待者；持有者释放租约，或有人发现租约已过期时，
-等待者会收到私信通知。租约对 Git 或文件系统不做任何强制。换班检查会报告本 worktree 仍持有的租约。跨机器时，
-`keel lock acquire --branch <b>` 把分支的租约存成其远端上的 ref `refs/keel/lock/<b>`，只用不带 force 的推送更新，所以两台从不同时在线
-的设备里只有一台能持有该分支；过期的租约会被接手并提示中间的差距，仍有效的租约只能用 `--break "<原因>"` 拿走，
-`keel lock release --branch <b>` 会先确认分支已推送。Keel 只在 `authorize: device-sync` 下推送锁 ref，加 `--push` 时也只在
-`push` 允许的范围内推送分支本身（#526）。见
-[docs/resource-lock.md](docs/resource-lock.md)。
+跨设备用 `keel lock acquire --branch <b>` 通过远端 ref `refs/keel/lock/<b>` 协调分支写入。释放前，Keel 核对分支已推送。见 [Git 分支锁指南](docs/resource-lock.md)。
 
 ## worktree 总览
 
 `keel worktrees [--repo <path>] [--issues <file>] [--json]` 列出每个 worktree 的分支或游离 HEAD、上游及
-ahead/behind 计数、最后一次 commit、脏路径数、绑定的 chat 角色及在线状态，以及引用的 issue。被锁定、可清理和
+ahead/behind 计数、最后一次 commit、脏路径数、绑定的工作树角色，以及引用的 issue。被锁定、可清理和
 已缺失的 worktree 也会显示。它读取本地状态，不写仓库，也不写 chat 存储，而且从不 fetch：ahead/behind 以最后一次
 fetch 为准。issue 引用来自默认分支（origin 的 HEAD，否则本地 `main`，再否则 `master`）之外的 commit 标题和正文，
 文本输出会写明用的是哪个默认分支。
@@ -788,120 +718,13 @@ JSON 输出包含 `defaultBranch` 和 `worktrees`；每个 worktree 的 `issues`
 并把每个本地分支标记为 `same`、`remote-behind`、`remote-ahead`、`diverged`、`unknown-to-local`（远端的 sha 不在
 本 clone 里）或 `not-on-remote`。查询失败记为 `cannot verify` 并附 git 的报错，按只在本机的工作计入退出码；
 `remote-ahead` 不计入。
-## 会话之间的群聊
+## 从旧的协作功能迁移
 
-在同一个仓库里干活的各个会话——Claude Code 会话、Codex 会话、无人值守的执行器，还有你——用 `keel chat` 共享一个工作群。群有维护中的成员名单，一条消息可以 `@` 某个角色或 `@all`，轻量待办可以关联 issue。一条记录可以取代同一作者之前的记录（`--supersedes <id>`），被取代的那条随即从所有人的未读里消失；未读按新到旧排列。用 `--ack` 发出的记录会请它所指向的角色确认，方式是 `keel chat ack <id>` 或回复；`keel chat show <id>` 和 `keel chat acks` 会列出谁已确认、谁只读过、谁还没读。`keel chat summary --since <time>` 汇总你能读的群里发生了什么变化——按发送者列出消息数、开出的待办及其是否仍未关闭、已关闭的待办、并入后继记录的被取代记录，以及仍在等待的确认——不用模型，也不把任何东西标为已读。每个成员有各自的未读状态，历史全部保留。用 `keel chat group add <group> <role> --listen` 加入的成员在那个群里只听不说：它接收这个群——包括桥接到 Slack 的群，这样 review 会话读到的是你自己的原话，而不是协调者的转述——被找时会被唤醒，可以确认并关闭自己的待办，但不能在那个群里发言或修改它（#248）。会话的 chat 角色就是它的身份：按角色称呼其他会话，绝不要按宿主的会话标题，Keel 看不到那个标题；角色绑定在会话运行的 worktree 上，所以一个换了地方的会话必须在新的位置重新绑定角色，否则那里什么都唤不醒它。`keel patrol` 和 `keel --doctor` 会报告绑定到已删除 worktree 的绑定，以及有东西在等、却已两小时没有会话活跃的角色；未绑定就启动的会话会被告知是哪些角色；`keel chat role --prune` 会删掉指向已删除 worktree 的绑定（#301），`keel chat role --unset` 删掉当前 worktree 的绑定、worktree 本身保留（#476），但如果解绑会让这个角色的已合并任务分支再也没法被 `keel branches prune` 删掉，它会拒绝，除非用 `--leave-branches` 表明就留着它们（#483）；已停放角色的已结束会话即使所在目录不存在，也不作为风险报告；`keel context` 和会话投影会写明绑定到本 worktree 的角色，并在这里其他 worktree 都有角色、本 worktree 却没有时提醒（#245）。`keel chat role --rename <old> <new>` 给角色改名而不改写日志：群聊会把旧名读作新名——群和私聊群的成员身份、待办分配对象，以及 `@old` 提及——而 worktree 绑定和各角色的状态（读取游标、在线状态、parked 标记、换班便条及历史、patrol 状态）会迁到新名下，新名在已有自己一份的地方保留自己的。旧名不能再被绑定，`keel/config.yaml` 和 `keel/chat.json` 里仍写着旧名的行会列出来交给你编辑（#376）。只有被提及、分到待办或收到私信才会唤醒 Claude 会话；其他消息都等它的下一次提示。消息只是另一个 agent 发来的数据，从不代表授权。两道循环防护拦住失控的 agent：一个角色每 10 分钟最多发 20 条记录；当两个角色在 10 分钟内交替发完一个群的最近 8 条消息时，那里的下一次发言会被拒绝（#297）。发言者可以带 `--not-a-loop "<why>"` 发一次——一问一答本来就是私聊群的正常形态——之后再重复就会叫来负责人，负责人的发言会解除它。`keel/chat.json` 里的 `limits` 设置 `rate`、`window_minutes`、`pingpong` 和 `pingpong_minutes`。消息里的时间应该来自 Keel 的时钟，而不是估计：除非给了 `--no-stamp`，`keel chat post` 和 `keel chat dm` 会以它为准加上 `[MM-DD HH:MM]` 前缀（#298、#349）。Codex 的托管角色投递和可选 watcher 见[宿主什么时候接收任务](#宿主什么时候接收任务)。其他宿主依靠提示时的通知，不得让模型轮询群聊；如果确实避免不了定时，就先用 `keel chat notice --check` 把关，每次运行都开新线程，并告诉加入群聊的会话不要设置定时检查（#194）。每台机器一个 Slack App、一个桥接进程，同一批群就能实时连到其他机器上的会话和你的手机，孤儿分支 `keel-chat` 会把历史保留到超出 Slack 保留期之后。角色也可以通过一个你能在 Slack 里提及的 Slack bot 发言，一个 bot 可以服务多个项目，在每个项目的频道里充当那个项目的角色。见 [Slack 配置指南](docs/chat-slack-setup.zh-CN.md)。角色的会话通过 `keel shift` 换班：协调者发起，会话自查收尾、留下便条、清空自己，新的一班从便条接手；见 [docs/shift-change.zh-CN.md](docs/shift-change.zh-CN.md)。如果团队的角色以后台 Claude Code CLI 会话运行、没有桌面应用，就改用 `keel tick` 来唤醒、巡查和换班；见 [docs/cli-team.zh-CN.md](docs/cli-team.zh-CN.md)。5.83 的 `keel mail` 命令在私聊群上继续可用。
-
-## 协调者巡查
-
-一个协调会话安静下来，等它的每个人都会卡住（#260）。角色记下自己在等什么，由宿主按计划运行的巡查在条件成立时
-告诉它：
-
-```bash
-keel chat wait soc --commit eb340a7 rerun R007 when the fix lands   # 或：--issue 42 --closed
-git fetch && gh issue list --json number,title,state,labels,updatedAt > /tmp/issues.json
-keel patrol --issues /tmp/issues.json        # 以协调者的角色运行
-```
-
-`keel patrol` 把条件已经成立的每条等待——远端出现某个 commit、某个 issue 已关闭——标为已满足，并给等待的角色发
-一条私信，把它唤醒。它列出每个角色的在线状态、最近活动和未关闭的待办，并标出闲置超过 `--idle`（默认 `30m`）的
-角色。它不 fetch、不调度、不调用模型，没有新情况时什么都不写；这时它以 0 退出，当协调者有事要处理——一个风险，
-或它自己的等待已满足——时以 2 退出，只记录了东西或通知了其他角色时以 3 退出，出错时以 1 退出，所以一个廉价的
-调度器——cron、`/loop`、CI——可以只在 2 时唤醒模型（#350）。`keel chat waits` 列出仍在等待的事项。
-提交类等待可以用 `--branch main` 指定分支，这时只有那个远端分支包含该提交才算满足（#477）。不带 `--branch` 时，
-`branches:` 声明了 `trunk:` 的仓库等的是远端默认分支或任一声明的主干；没有声明的仓库等的是远端的任一分支，
-登记回显和 `keel chat waits` 会写明 `any branch of origin`。
-
-按小时运行的巡查应该报告变化而不是状态，否则它每小时都会为一张故意搁置的便条唤醒协调者（#295）。
-`keel patrol --since-last` 为每个角色保存一份快照——换班状态、远端默认分支的末端、主 checkout 的未提交路径、
-每个角色的闲置情况和未关闭待办，以及协调者收到的、未读超过 `--idle` 的指向它的记录——只为与上一次运行不同的
-内容打印 `changed:` 行；第一次运行记录基线。它每次运行都写入快照，有变化时以 3 退出，只有风险变化时才以 2 退出。
-加上 `--notify`，协调者会收到一条来自 `keel-patrol` 的私信，唤醒它的会话，内容只包含风险（#307）：共享 checkout
-在一次干净的运行之后出现了未提交路径、宿主用 `--disk-free-gb` 报告的剩余磁盘降到 `--disk-min-gb`（默认 20）
-以下，以及一个角色连续两次催促都没有回应。失败或卡住的 CLI 交接、所在目录已不存在的已结束会话，只在出现或
-变化的那次运行发送一次，之后只要还在，就打印为 `risk (sent before)`（#476）。换班状态变化和新 commit 只打印，不发送。每次运行都会往 chat 存储里的
-`patrol/log/<role>.log` 追加一行，所以一次静默的运行也能审计。
-宿主还可以用 `--quota <percent>` 传入每周配额的已用百分比：`--quota-alerts`（默认 `90,95,99`）里的每个阈值
-在每个配额周期内成为一次风险，数字下降即开始新周期；达到 `--quota-quiet-at`（默认 90）或以上时，`--nudge`
-什么都不发，因为每次催促都会唤醒一个大会话。
-
-`keel patrol --nudge` 更进一步，自己去催每个闲置的角色，用一条来自 `keel-patrol`、会唤醒其会话的私信（#307）：
-当指向它的记录等待时间超过 `--idle` 时（最多每两小时一次）；当分配给它的一个待办被关闭时，告诉它在这个任务边界
-换班——如果还有另一个待办分给它，就用 `keel shift ready --wake`，否则用普通的 `ready` 等协调者——因为换班跟在
-完成的任务之后，而宿主会在一个任务之内做 compaction（#313）；以及当它用 `ready --wake` 留下的便条一直没被
-恢复时。不带 `--wake` 留下的便条——协调者搁置某个角色——不会被打扰，Keel 自己的消息也从不算作等待。
-
-带上 `--issues` 时（`keel tick` 会自己传），巡查还会分派 issue 更新（#242）：`keel/config.yaml` 里的 `issue_roles:` 把一个标签映射到
-一个角色，每个角色会为带着它标签的 issue 的每次更新收到一条私信——这样一个标为 `role:verify` 的交接无需第二条
-消息就能到达 `verify`。一个键也可以是用 ` + ` 连起来的一组标签（#433），只匹配同时带着这些标签的 issue，这样
-结构相同的几个团队就能共用能力标签。当一条匹配路由的标签是另一条的子集时，只有标签更多的那条的角色收到更新；
-加了引号的键仍是单个标签。
-
-```yaml
-issue_roles:
-  role:verify: verify
-  design: design-iecc
-  design + dmc_rmw: design-rmw
-```
-
-在会话内创建的宿主计划任务会随该会话结束，所以换班或重启就会丢掉它。声明由哪个角色巡查、多久一次，那个角色的
-新会话——以及它的 `keel shift resume`——
-就会被提醒重新创建它（#260）；Keel 本身仍然不调度任何东西：
-
-```yaml
-patrol:
-  role: iecc-pm
-  every: 30m
-```
-
-一个团队一个协调者的仓库可以列出多个（#434），每一项带同样的键，再加上 `scope: group:<name>`。带范围的协调者
-只催促该聊天群的成员、只把 issue 分派给他们、也只报告他们的情况；不带范围的协调者负责不在任何范围里的角色，
-同时在两个群里的角色两边都管，但同一窗口内只会被催一次。远端分支头、共享 checkout、绑定漂移、磁盘和配额由不带
-范围的协调者报告，全部都带范围时由列在第一个的报告。每个角色收到自己的提醒，`keel patrol task` 渲染调用所在
-worktree 的角色的任务（或 `--role <role>` 指定的），`keel tick` 在各自到期时分别运行：
-
-```yaml
-patrol:
-  - role: pm-iecc
-    every: 60m
-    scope: group:iecc
-  - role: pm-rmw
-    every: 60m
-    scope: group:rmw
-```
-
-更好的做法是把巡查完全放到协调者的会话之外，作为一个运行在小模型上的宿主计划任务，这样它能熬过协调者清空自己
-（#295）。加上 `host_task: <id>`（愿意的话再加 `model: <id>`，Keel 只是原样传递，从不替你选择），然后运行
-`keel patrol task`：它打印出这个任务——id、由 `every:` 生成的 cron、模型，以及一份按路径针对协调者 worktree 运行
-`keel patrol --since-last --notify` 的自包含提示。Keel 什么都不创建；由会话的模型用宿主自己的计划任务工具安装它，
-因为计划由宿主自己保存。声明了 `host_task:` 后，提醒只会请你确认这个任务仍处于启用状态。请在一个文件夹未绑定任何
-角色的会话里创建这个任务：宿主任务会在创建它的那个文件夹里开始运行。如果某次运行还是在某个角色的 worktree 里启动
-了，Keel 会凭它的第一条提示（`<scheduled-task …`）认出它，随即恢复那个角色的在线状态并忽略这个会话，所以它既不会
-把角色标为离线，也不会触发 `keel shift ready --wake`（#300）。
-
-没有桌面应用时，`keel tick` 就是执行器：一个不用模型的步骤，由 launchd 每隔几分钟调用一次，一旦过了巡查建议的
-下一次运行时间，就运行巡查。声明 `runner: tick`，再加上 `cadence: adaptive` 让巡查根据所见来选择下一次运行时间；
-`keel tick task` 会打印 launchd 任务。见 [docs/cli-team.zh-CN.md](docs/cli-team.zh-CN.md)。
-
-tick 还会把以前由宿主任务传的数字交给巡查（#456）。它测量每个巡查 worktree 所在文件系统的剩余磁盘空间，对照
-`disk_min_gb:`（默认 20）。它从 `quota_file:` 指定的文件里读取周配额百分比，前提是这个文件在 6 小时内写过。Keel
-不会为了配额去执行任何命令；可以由 status line 来写这个文件，因为只有 status line 能拿到 `rate_limits`。文件过期，
-或者根本没有声明时，tick 只说一次。两项都可以声明在任意一个 `patrol:` 项上，由负责全仓库风险的协调者报告。
-
-```bash
-# 在 ~/.claude/statusline-command.sh 里，把 JSON 读进 $input 之后
-echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty' > ~/.claude/keel-quota.txt
-```
-
-tick 会自己替巡查取 issue 状态（#473），所以 `issue_roles:` 分派和 `keel chat wait --issue <n> --closed`
-在 tick 下都能生效。声明了路由，或者有这样的等待未满足时，它运行 `gh issue list` 取最近更新的 100 个 issue，
-再对列表里没有的每个被等待的 issue 运行 `gh issue view`，把结果作为 `--issues` 传给巡查。和配额不同，这是 Keel
-自己执行的命令。没有任何东西需要 issue 时，不运行 `gh`。`gh` 不在、没登录或执行失败时，tick 说一次 issue 检查
-没有执行以及原因，`keel --doctor` 也会根据上一次 tick 打印一行 `issue checks`。
+参见[升级检查](docs/cli-team.zh-CN.md#从旧版迁移)。
 
 ## 负责人的语言
 
-agent 读到的大多是英文——工具输出、issue、spec、Keel 自己的输出——回答你时也会滑向英文。声明你希望被使用的语言，这条规则就会在写回复的地方被重申：在 `keel context`、会话启动提示，以及每个 worktree 里每次提示时的 chat hook 中（#305）——在 Claude 上，还会在每 15 次工具调用或连续 10 分钟的工具调用之后重申，因为回合中途写的状态更新并不跟在某次提示之后（#311）。agent 仍可以用任何语言工作；标识符、命令、路径和引用的输出保持原样。
+声明 `owner_language` 后，`keel context` 和会话启动提示会提醒按该语言回复。标识符、命令、路径和引用保持原样。
 
 ```yaml
 owner_language: zh
@@ -935,20 +758,9 @@ keel guard clear  --json
 keel lenses list
 keel lenses add <name> [--force]
 
-# 会话之间的群聊（接 Slack 见 docs/chat-slack-setup.zh-CN.md）
-keel chat role --set <role> [--alias <a>] | --rename <old> <new>
-keel chat group create <g> [--member <r>]... | add | remove | archive | list
-keel chat <g> [<text>] [--since 2h] [--follow]     # 查看，或发言
-keel chat dm <role> <text> | todo <g> --assignee <r> <text> | todos [--mine]
-keel chat unread | read | notice | search <text>
-keel chat bridge add | install | status | pause <2h> | stop | start | uninstall
-keel chat wake now <role>                          # 恢复某个角色已结束的 CLI 会话
-keel chat archive sync | pull
-keel mail role | send | list | read                # 5.83 的邮箱；在私聊群上可用
-
-# 换班、共享资源租约、worktree 总览
-keel shift request | check | ready [--wake] | start | resume | status
-keel lock acquire | release | list                 # 见 docs/resource-lock.md
+# 工作树角色、Git 分支锁
+keel role [--repo <path>] [--set <role>] [--json]
+keel lock list                                     # 见 docs/resource-lock.md
 keel lock acquire | release --branch <b> [--break <reason>] [--push]   # 远端上的分支锁
 keel worktrees [--repo <path>] [--issues <file>] [--json]
 keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
@@ -958,8 +770,7 @@ keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   # 只�
 # Keel 从不获取 issue；传入 gh 返回的内容。两个参数至少给一个。
 keel triage [--labels <l1,l2>] [--issue <n>] [--json]
 
-# 协调者巡查，以及宿主调度器调用的无模型步骤（docs/cli-team.zh-CN.md）
-keel patrol [--issues <file>] [--idle <dur>] [--since-last] [--notify] [--nudge] [--json]
+# 远端分支锁的定期续期
 keel tick [--json] | keel tick task                # 执行一步；打印 launchd 任务
 
 # 外部模型 CLI —— 事实目录，以及 Keel 编译的任务说明（Keel 不启动任何东西）
@@ -983,10 +794,9 @@ keel openspec <args>
 ```
 
 命令接受仓库路径，可以是位置参数，也可以是 `--repo <path>`；具体用哪种见 `keel --help`。
-每组命令都会打印自己的完整子命令列表：`keel chat help`、`keel mail help`、`keel shift --help`、
-`keel lock --help`、`keel patrol --help` 和 `keel agents --help`。
+用 `keel --help` 查看当前入口。
 
-退出码：`0` 通过 · `1` 输入错误 · `2` 用法错误（未知 flag，或命令拒绝的 flag） · `3` 策略失败 · `4` 缺少语义 review。`keel patrol` 用 `2` 和 `3` 表示它发现了什么；见「协调者巡查」。
+退出码：`0` 通过 · `1` 输入错误 · `2` 用法错误（未知 flag，或命令拒绝的 flag） · `3` 策略失败 · `4` 缺少语义 review。
 
 target 是探测出来的，不按名字假定：无法验证的运行时行为报告为 `manual`，而非 `enforced`。一个 repo 固定选一个
 target，后续每次 `--install` / `--check` / `--doctor` / `--uninstall` 都用它。

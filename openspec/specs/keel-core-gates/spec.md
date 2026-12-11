@@ -959,7 +959,7 @@ With `sync: lock: true`, `task-start` MUST fail unless one `git ls-remote` shows
 
 #### Scenario: A task does not start without the lock
 - **WHEN** another device took the lock, or this device's lease expired, or no lock exists
-- **THEN** `task-start` fails naming the state and `keel lock acquire --branch <b>` or `keel shift resume`, and nothing was pushed
+- **THEN** `task-start` fails naming the state and `keel lock acquire --branch <b>`, and nothing was pushed
 
 #### Scenario: A task does not start over unpushed commits
 - **WHEN** the device holds the lock and the branch has a commit the remote lacks

@@ -4025,8 +4025,8 @@ def validate_authorize_role_scoped_scenario() -> int:
         rtl = chat_worktree(repo, base / "rtl")
         verify = chat_worktree(repo, base / "verify")
         env = chat_environment()
-        run_keel(rtl, "chat", "role", "--set", "rtl", env=env)
-        run_keel(verify, "chat", "role", "--set", "verify", env=env)
+        run_keel(rtl, "role", "--set", "rtl", env=env)
+        run_keel(verify, "role", "--set", "verify", env=env)
         entries = ["commit", "push:design-*@rtl", "push:review-*@ver*", "issue:acme/widgets@rtl",
                    "chat-reply:soc@verify", "push-protected:main@rt*"]
         for cwd in (rtl, verify):
@@ -4119,8 +4119,8 @@ def validate_push_protected_guard_scenario() -> int:
         pm = chat_worktree(repo, base / "pm")
         rtl = chat_worktree(repo, base / "rtl")
         env = chat_environment()
-        run_keel(pm, "chat", "role", "--set", "iecc-pm", env=env)
-        run_keel(rtl, "chat", "role", "--set", "rtl", env=env)
+        run_keel(pm, "role", "--set", "iecc-pm", env=env)
+        run_keel(rtl, "role", "--set", "rtl", env=env)
         hook_env = {k: v for k, v in os.environ.items() if k not in ("KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE")}
         hook_env["CLAUDE_PLUGIN_ROOT"] = str(ROOT / PLUGIN_ROOT)
 
@@ -4225,8 +4225,8 @@ def validate_push_guard_follow_tags_scenario() -> int:
         pm = chat_worktree(repo, base / "pm")
         rtl = chat_worktree(repo, base / "rtl")
         env = chat_environment()
-        run_keel(pm, "chat", "role", "--set", "iecc-pm", env=env)
-        run_keel(rtl, "chat", "role", "--set", "rtl", env=env)
+        run_keel(pm, "role", "--set", "iecc-pm", env=env)
+        run_keel(rtl, "role", "--set", "rtl", env=env)
         hook_env = {
             k: v for k, v in os.environ.items()
             if k not in ("KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE") and not k.startswith("GIT_CONFIG")
@@ -4329,8 +4329,8 @@ def push_tag_session(prefix: str):
         pm = chat_worktree(repo, base / "pm")
         rtl = chat_worktree(repo, base / "rtl")
         env = chat_environment()
-        run_keel(pm, "chat", "role", "--set", "kaiwu-pm-cbb", env=env)
-        run_keel(rtl, "chat", "role", "--set", "rtl", env=env)
+        run_keel(pm, "role", "--set", "kaiwu-pm-cbb", env=env)
+        run_keel(rtl, "role", "--set", "rtl", env=env)
         hook_env = {
             k: v for k, v in os.environ.items()
             if k not in ("KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE") and not k.startswith("GIT_CONFIG")

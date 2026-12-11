@@ -308,13 +308,16 @@ def validate_feedback_command_surface_scenario() -> int:
         if answer not in text.lower():
             report(f"{label} the command file does not offer the answer {answer!r}.")
             return 1
-    for doc, count in (("docs/commands.md", "six"), ("docs/commands.zh-CN.md", "六个")):
+    commands = {p.stem for p in (ROOT / "plugins/keel/commands").glob("*.md")}
+    for doc in ("docs/commands.md", "docs/commands.zh-CN.md"):
         body = (ROOT / doc).read_text(encoding="utf-8")
         if "/keel:feedback" not in body:
             report(f"{label} {doc} does not list /keel:feedback.")
             return 1
-        if count not in body:
-            report(f"{label} {doc} does not say {count!r} commands.")
+        documented = {line.split()[1].split("`")[1].split(":")[1]
+                      for line in body.split("## ", 2)[1].splitlines() if line.startswith("| `/keel:")}
+        if documented != commands:
+            report(f"{label} {doc} lists {sorted(documented)}; package installs {sorted(commands)}.")
             return 1
     for readme in ("README.md", "README.zh-CN.md"):
         if "keel feedback" not in (ROOT / readme).read_text(encoding="utf-8"):

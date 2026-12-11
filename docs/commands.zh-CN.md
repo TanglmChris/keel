@@ -13,11 +13,9 @@
 | `/keel:context` | `keel context` | 查看状态、选中的任务、下一步，以及 Keel 版本和协议版本是否一致 |
 | `/keel:start [change] [task]` | `keel gate task-start` | 开始一个任务：编译任务契约、记录指纹、开启写保护 |
 | `/keel:done [change] [task]` | `keel gate task-complete` | 完成一个任务：记录证据、走 review checklist，再过门禁 |
-| `/keel:chat` | `keel chat unread` | 读本角色的未读聊天，并处理发给它的内容 |
-| `/keel:shift` | `keel shift check`、`keel shift ready --wake` | 给本会话换班：检查遗留事项、写交接便条、安排唤醒 |
 | `/keel:feedback <一句话>` | `keel feedback` | 在任何项目里给 Keel 起草一份已脱敏的 issue（版本、复现、查重），经你同意后才创建 |
 
-这六个是 Claude Code 命令。AGY 不会加载插件的 `commands/` 目录，因此插件同时发运对应的六个工作流技能（`context`、`start`、`done`、`chat`、`shift`、`feedback`），并在插件投影中声明 `user-invocable: false` 与 `disable-model-invocation: true`——既不与 Claude 的 `/` 菜单重复、也不会被模型自动误触发，而 AGY 用户可通过插件命名空间显式输入 `/keel:context`、`/keel:start`、`/keel:done`、`/keel:chat`、`/keel:shift`、`/keel:feedback` 触发（避免与 AGY 内置 `/context`、`/feedback` 冲突）。在 Codex 或其他不支持插件斜杠调用的宿主上，直接运行对应的 `keel` 命令行流程（`keel feedback` 本身就是命令行）。
+在 AGY 中通过 `/keel:context`、`/keel:start`、`/keel:done` 或 `/keel:feedback` 手动调用工作流技能。
 
 ## 你可以手动调用的技能
 

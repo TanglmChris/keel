@@ -13,11 +13,9 @@ Each command orders the steps of one `keel` CLI flow; the CLI does the work and 
 | `/keel:context` | `keel context` | see the status, the selected task, the next action, and whether the Keel and protocol versions agree |
 | `/keel:start [change] [task]` | `keel gate task-start` | start a task: compile its capsule, record the fingerprint, arm the write guard |
 | `/keel:done [change] [task]` | `keel gate task-complete` | complete a task: record evidence, run the review checklist, then the gate |
-| `/keel:chat` | `keel chat unread` | read this role's unread chat and act on what is addressed to it |
-| `/keel:shift` | `keel shift check`, `keel shift ready --wake` | change this session's shift: check loose ends, write the note, arm the wake |
 | `/keel:feedback <one sentence>` | `keel feedback` | draft a redacted issue for Keel from any project — version, reproduction, near-duplicates — and create it only after you agree |
 
-These six are Claude Code commands. AGY never loads plugin `commands/`, so the plugin also ships matching workflow skills (`context`, `start`, `done`, `chat`, `shift`, `feedback`) marked `user-invocable: false` and `disable-model-invocation: true` — hidden from Claude's `/` menu and never auto-invoked by a model, while AGY users can invoke them explicitly under the plugin namespace as `/keel:context`, `/keel:start`, `/keel:done`, `/keel:chat`, `/keel:shift`, and `/keel:feedback` (avoiding collision with AGY built-in `/context` and `/feedback`). On Codex or any host without plugin slash invocation, run the `keel` CLI flow directly (`keel feedback` is a CLI first).
+In AGY, invoke the workflow skills explicitly as `/keel:context`, `/keel:start`, `/keel:done`, or `/keel:feedback`.
 
 ## Skills you can invoke
 

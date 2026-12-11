@@ -2,6 +2,17 @@
 
 A Keel release reaches a machine in five places: the global `keel` CLI, the Claude Code plugin, the Codex plugin, any local Google Antigravity (AGY) plugin mount, and each project's protocol block and overlays. As of 5.89.0, one command updates the first three, and as of 5.232.0 it also prints a read-only notice when AGY mounts the Keel plugin. The project protocol catches up in each project's own next session.
 
+## Updating to a release that retires coordination
+
+Identify launchers and jobs that call `keel chat`, `keel mail`, `keel shift`,
+`keel patrol`, or named resource lease operations. Keep those consumers on
+their existing fixed release until their replacements are verified.
+
+Use `keel role` for worktree identity and `keel workflow deliver` and
+`keel workflow result` for managed execution. Historical coordination files
+stay in the Git common directory. Git branch locks continue through
+`keel lock acquire --branch`.
+
 ## One command for the machine
 
 ```bash
@@ -47,15 +58,9 @@ installed at a different path on each machine.
 | Label | Event | Command suffix | Why it runs |
 | --- | --- | --- | --- |
 | Keel: Session context | `SessionStart` | `scripts/session-start.js` | Reports the Keel version and the active task or next action. |
-| Keel: Mail at session start | `SessionStart` | `scripts/codex-mail-hook.js" session-start` | Shows unread Keel mailbox notices when a session starts. |
-| Keel: Mail before prompt | `UserPromptSubmit` | `scripts/codex-mail-hook.js" user-prompt-submit` | Shows unread Keel mailbox notices at the next prompt. |
 | Keel: Write guard | `PreToolUse` | `scripts/pretooluse-guard.js` | Checks the selected task's write boundary for the tools matched by the hook. |
 
-Both mailbox hooks report notices without marking mail read. To approve a hook,
-review its source and command for the current definition. Leave an unexpected
-source or command untrusted. Adding these labels changes all four definition
-hashes, so existing approvals for these definitions need review after upgrade,
-including the write guard. Review the new definitions before relying on the guard.
+Review the installed context and guard commands in Codex before relying on them.
 
 If Codex reports a hook failure again, record the Codex and Keel versions, the
 event and label or command, and the error or timeout shown. App Server clients
@@ -64,18 +69,11 @@ metadata and selected error entries. Omit private paths, input payloads and
 transcript contents when reporting. A permitted hook can return an explicit
 write denial; record that decision separately from an execution failure.
 
-The four plugin, event and command combinations were confirmed using the real
-`hooks/list` response from Codex CLI 0.171.0 in an isolated plugin installation.
-The installed user's hook trust was untouched. The release's [native hooks
-review snapshot](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/tui/src/bottom_pane/snapshots/codex_tui__bottom_pane__hooks_browser_view__tests__hooks_browser_review_needed_handler.snap)
-shows where Codex displays source and command.
-
 ## Background sessions that are already running
 
-A Claude background session keeps the skills of the plugin it loaded, and nobody should have to type `/reload-plugins` into each one (#424). Two things bring it the update:
+A Claude background session keeps the skills of the plugin it loaded, and nobody should have to type `/reload-plugins` into each one (#424). Use the explicit adoption operation:
 
-- **A shift change.** A CLI hand-over stops the old session and starts a new process, which loads the installed plugin. Measured on 2026-10-21: kaiwu-lead `0e12b6cb`, started on 5.170.0, listed the retired `keel:keel-run-single-task-goal`; `ef20932c`, started by a hand-over after 5.175.0 was installed, did not.
-- **`keel --update --adopt`.** After the update, it restarts each idle background session started before the installed plugin's `lastUpdated`. It runs `claude stop`, waits for the process to exit, then `claude --bg --resume <session id>` with no prompt. The session keeps its id, worktree, chat role, and conversation; no turn runs, and the next message reaches a process on the new plugin. It leaves alone, and names, a busy or waiting session, one whose worktree has an active write guard (`keel/guard.json`, #204), and the session running the command. A resumed session's Remote Control reconnects under a new address, which is why this is opt-in.
+- **`keel --update --adopt`.** After the update, it restarts each idle background session started before the installed plugin's `lastUpdated`. It runs `claude stop`, waits for the process to exit, then `claude --bg --resume <session id>` with no prompt. The session keeps its id, worktree, worktree role, and conversation; no turn runs, and the next message reaches a process on the new plugin. It leaves alone, and names, a busy or waiting session, one whose worktree has an active write guard (`keel/guard.json`, #204), and the session running the command. A resumed session's Remote Control reconnects under a new address, which is why this is opt-in.
 
 Without `--adopt`, `keel --update` prints one `claude sessions` line naming the background sessions started before the update, when there are any.
 

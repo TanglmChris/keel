@@ -199,23 +199,6 @@ the network would trade the local, offline, deterministic evaluation the verdict
 - **WHEN** only `protocol-refresh` is declared
 - **THEN** `commit`, `push`, `release`, `archive`, `continuation`, and `issue` remain unauthorized
 
-### Requirement: A chat-reply authorization covers answering what addresses the role, and nothing it asks for
-
-`chat-reply:<group>` MUST be an accepted `authorize:` name, scoped to one chat group, and a bare `chat-reply` MUST be refused with the form it needs. It MUST cover exactly one action: answering, in the chat, a record in a declared group that addresses the session's role — one that mentions the role by name or alias, assigns it a todo, or sits in its direct group — by posting a reply to it in that group, a direct message to its sender, or closing the assigned todo. It MUST NOT cover any action the record asks for beyond that answer, starting a thread, or mentioning another role to continue an exchange, and like every standing authorization it MUST remove only the confirmation.
-
-#### Scenario: A scoped declaration is accepted and reported
-- **WHEN** `keel/config.yaml` declares `authorize:` listing `chat-reply:lab`
-- **THEN** the declaration is read without error, and `keel --doctor` reports `chat-reply:lab` as authorized
-
-#### Scenario: A bare chat-reply is refused with its form
-- **WHEN** `keel/config.yaml` declares `authorize:` listing `chat-reply`
-- **THEN** Keel reports a configuration error naming `chat-reply` and the `chat-reply:<group>` form
-- **AND THEN** the declaration authorizes nothing, including the entries listed beside it
-
-#### Scenario: Other names stay unauthorized
-- **WHEN** only `chat-reply:lab` is declared
-- **THEN** `commit`, `push`, `release`, `archive`, `continuation`, `issue`, and `protocol-refresh` remain unauthorized
-
 ### Requirement: A push authorization may name the branches it reaches
 
 `push` MUST accept an optional scope: a bare `push` MUST keep its meaning, and `push:<glob>` MUST limit the authorization to pushes whose target branch matches one of the declared globs, where `*` matches within one `/`-separated segment and `**` across segments. `push:<glob>` MAY be declared more than once. A glob MUST be drawn from branch-name characters and `*`, and any other scope MUST be refused as malformed. A declaration holding both a bare `push` and a `push:<glob>` MUST be refused, naming both, because the bare form would silently widen the scoped one. `keel --doctor` MUST report the globs beside `push` and state that the Claude write guard enforces them.
@@ -263,30 +246,6 @@ Keel MUST read every indented, non-comment, non-blank line under `authorize:` as
 #### Scenario: A malformed protected entry is refused
 - **WHEN** `authorize:` lists `push-protected:main@Not A Role`, or a bare `push` beside `push-protected:main`
 - **THEN** `keel --doctor` exits non-zero naming the entry
-
-### Requirement: Restoring a session after a desktop shift is a named authorization
-
-`authorize:` MAY declare `shift-restore`, with no scope. It covers exactly two actions of a session started by a shift change in the Claude desktop app, taken right after `keel shift resume`: turning that session's Remote Control back on, and renaming that session back to its working title. It MUST NOT cover any other session, clearing, starting, or archiving a session, or any repository action. `keel --doctor` MUST list it like the other names, and the accepted-names message for an unrecognized entry MUST include it.
-
-#### Scenario: shift-restore is accepted and listed
-- **WHEN** `authorize:` lists `commit` and `shift-restore`
-- **THEN** the declaration is readable, and `keel --doctor` lists `shift-restore`
-
-#### Scenario: A scoped shift-restore is refused
-- **WHEN** `authorize:` lists `shift-restore:anything`
-- **THEN** the declaration authorizes nothing, and the message names `shift-restore:anything`
-
-### Requirement: A session's own shift change on the desktop app is a named authorization
-
-`authorize:` MAY declare `self-shift`, with no scope. It covers exactly the four steps `keel shift ready --wake` prints on the Claude desktop app, after that `ready` stored the note: creating or updating the wake task it names, starting it with `run_scheduled_task`, renaming the session, and clearing it. It MUST NOT cover deciding to change shift, which stays where the protocol places it; any other session; archiving; or any repository action. `keel --doctor` MUST list it, and the accepted-names message MUST include it.
-
-#### Scenario: self-shift is accepted and listed
-- **WHEN** `authorize:` lists `commit` and `self-shift`
-- **THEN** the declaration is readable, and `keel --doctor` lists `self-shift`
-
-#### Scenario: A scoped self-shift is refused
-- **WHEN** `authorize:` lists `self-shift:anything`
-- **THEN** the declaration authorizes nothing, and the message names `self-shift:anything`
 
 ### Requirement: A scoped authorization may name the roles it applies to
 

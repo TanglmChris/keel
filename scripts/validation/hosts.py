@@ -797,24 +797,20 @@ def validate_runtime_versions_are_checked_scenario() -> int:
 
 
 WORKFLOW_SKILLS = (
-    "chat",
     "context",
     "done",
     "feedback",
-    "shift",
     "start",
 )
 
 
 PLUGIN_SKILLS = (
     "align-expectations",
-    "chat",
     "context",
     "debug-failure",
     "done",
     "feedback",
     "review-checklist",
-    "shift",
     "start",
     "tdd-or-test-first",
 )
@@ -900,15 +896,15 @@ def validate_slash_menu_ships_scenario() -> int:
     # The everyday flows a person runs, each naming the keel command it orders.
     commands_root = ROOT / PLUGIN_ROOT / "commands"
     commands = sorted(path.stem for path in commands_root.glob("*.md"))
-    expected = {"context": "keel context", "start": "keel gate task-start", "done": "keel gate task-complete", "chat": "keel chat unread", "feedback": "keel feedback"}
-    if commands != sorted([*expected, "shift"]):
+    expected = {"context": "keel context", "start": "keel gate task-start", "done": "keel gate task-complete", "feedback": "keel feedback"}
+    if commands != sorted(expected):
         report(f"{label} the plugin's commands are {commands!r}, not {sorted([*expected, 'shift'])!r}.")
         return 1
     for name, command in expected.items():
         if command not in (commands_root / f"{name}.md").read_text(encoding="utf-8"):
             report(f"{label} commands/{name}.md does not name `{command}`.")
             return 1
-    expected_cli = {**expected, "shift": "keel shift check"}
+    expected_cli = expected
     for name, command in expected_cli.items():
         skill_body = (skills_root / name / "SKILL.md").read_text(encoding="utf-8")
         if command not in skill_body:
@@ -917,7 +913,7 @@ def validate_slash_menu_ships_scenario() -> int:
         if "$ARGUMENTS" in skill_body:
             report(f"{label} workflow skill {name}/SKILL.md must not contain Claude-only `$ARGUMENTS`.")
             return 1
-    invocable = [*sorted([*expected, "shift"]), *(name for name in SLASH_SKILLS if name not in CLAUDE_HIDDEN_SKILLS)]
+    invocable = [*sorted(expected), *(name for name in SLASH_SKILLS if name not in CLAUDE_HIDDEN_SKILLS)]
     for doc in ("docs/commands.md", "docs/commands.zh-CN.md"):
         path = ROOT / doc
         if not path.is_file():
@@ -1130,36 +1126,11 @@ def validate_native_plugin_manifests_scenario() -> int:
             "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/",
         )
     )
-    # Plus the Claude-only chat hooks (#180, #187). They stay out of
-    # hooks.json, which Codex loads too: FileChanged, `asyncRewake`, and the
-    # SessionEnd presence hook are Claude Code's.
-    def mail_hook(event: str, **extra: object) -> dict:
-        return {
-            "type": "command",
-            "command": "node",
-            "args": [
-                "${CLAUDE_PLUGIN_ROOT}/plugins/keel/scripts/mail-hook.js",
-                event,
-            ],
-            "timeout": 10,
-            **extra,
-        }
-
-    expected_hooks["SessionStart"] = [
-        *expected_hooks.get("SessionStart", []),
-        {"hooks": [mail_hook("session-start")]},
-    ]
-    expected_hooks["UserPromptSubmit"] = [{"hooks": [mail_hook("user-prompt-submit")]}]
-    expected_hooks["PostToolUse"] = [{"hooks": [mail_hook("post-tool-use")]}]
-    expected_hooks["FileChanged"] = [
-        {"hooks": [mail_hook("file-changed", asyncRewake=True)]}
-    ]
-    expected_hooks["SessionEnd"] = [{"hooks": [mail_hook("session-end")]}]
     if root_manifest.get("hooks") != expected_hooks:
         report(
             "native-plugin-manifests root plugin manifest hooks diverge "
             f"from {PLUGIN_ROOT}/hooks/hooks.json after resolving script paths "
-            "from the repository root, plus the Claude-only chat hooks: "
+            "from the repository root: "
             f"{root_manifest.get('hooks')!r}"
         )
         return 1
@@ -2507,22 +2478,21 @@ def validate_hook_hands_off_to_installed_update_scenario() -> int:
         cwd.mkdir()
         plugins_dir = tmp / "plugins"
         cache = plugins_dir / "cache/m/keel"
-        stubs = ("session-start.js", "mail-hook.js")
+        stubs = ("session-start.js",)
         loaded = plant_handoff_package(cache / "5.0.0", "5.0.0")
         newer = plant_handoff_package(cache / "5.1.0", "5.1.0", stubs=stubs)
         plant_handoff_package(cache / "6.0.0", "6.0.0", stubs=stubs)
         lacking = plant_handoff_package(cache / "5.2.0", "5.2.0")
-        (lacking / "plugins/keel/scripts/mail-hook.js").unlink()
         (lacking / "plugins/keel/scripts/session-start.js").unlink()
         # The loaded copy's own logic must print nothing a stub prints: an
-        # empty CLI for mail-hook, and no `openspec/` for session-start.
+        # fixture does not contain an OpenSpec project.
         quiet_cli = tmp / "quiet-cli.js"
         write_text(quiet_cli, "process.exit(0);\n")
         base_env = {"KEEL_CLI": f'node "{quiet_cli}"'}
         event = json.dumps({"hook_event_name": "SessionStart", "cwd": str(cwd), "probe": "stdin-bytes"})
 
         def run(script: str, extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-            args = ["session-start"] if script == "mail-hook.js" else []
+            args = []
             env = dict(base_env)
             env.update(extra or {})
             return run_hook_script(loaded / "plugins/keel/scripts" / script, args, event, cwd, env)
@@ -2536,7 +2506,7 @@ def validate_hook_hands_off_to_installed_update_scenario() -> int:
                 report(f"{label} {script} 5.0.0 did not hand off to installed 5.1.0: "
                        f"stdout={result.stdout!r} stderr={result.stderr!r}")
                 return 1
-            expected_args = ["session-start"] if script == "mail-hook.js" else []
+            expected_args = []
             problems = []
             if seen["stub"] != "5.1.0" or seen["script"] != script:
                 problems.append(f"ran {seen['script']} at {seen['stub']}")

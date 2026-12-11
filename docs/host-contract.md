@@ -1,4 +1,8 @@
-# Host contract: the Claude Code CLI shift and wake path
+# Keel host contracts
+
+## Historical Claude Code shift and wake measurements
+
+These measurements describe the former implementation. Keel chat wake and session shift are retired. For current commands and migration, see the [managed execution guide](cli-team.md#migrate-an-existing-deployment).
 
 Keel's CLI shift change and wake depend on what Claude Code reports about its background sessions. This page records what Keel assumes about the host, what Keel does in each case, and the evidence behind each case. Evidence takes one of four forms:
 
@@ -66,19 +70,15 @@ A passing `npm test` or `--group` run ends with an `evidence:` line. It counts t
 
 ## Cross-device branch leases
 
-With `sync: lock: true` and `device-sync` declared, `keel tick` renews only this device's live branch leases in existing worktrees and pushes work branches only under the existing push authorization. It runs from `/` with an explicit repository. The Claude prompt hook renews when a third of the TTL has passed and stays silent on failure; Codex keeps manual hook capability. A queued CLI hand-over waits while the last fetched branch lock belongs to another device. Bare-remote tests prove Git behavior and hook payload tests prove integration; they do not prove launchd scheduling or Claude activation on this machine.
+With `sync: lock: true` and `device-sync` declared, `keel tick` renews this device's live branch leases in existing worktrees. Pushing a work branch requires the existing push authorization. The generated launchd job runs from the filesystem root with an explicit repository path. Bare-remote tests cover Git behavior. Launchd activation remains a host operation.
 
-On Linux a host subreaper may adopt an orphan process. A keep-awake whose original process-group leader is gone remains a shift loose end, even when the adopting parent is in the checker’s ancestry. The public `shift-check-skips-host-keep-awake` regression exercises this on the Linux validation host. Release marker writes and validation also stop at nested Git checkout boundaries; `release-skips-nested-worktrees` verifies both against a temporary real checkout.
+Release marker writes and validation stop at nested Git checkout boundaries. The `release-skips-nested-worktrees` scenario verifies both against a temporary checkout.
 
-## Mailbox notices and idle delivery
+## Explicit work delivery
 
-| Host | At session start and user input | Between turns |
-|---|---|---|
-| Claude Code | The bound role's `SessionStart` and `UserPromptSubmit` hooks show unread hints. | `FileChanged` can wake an idle session for a mention, assigned todo or direct message. `SessionEnd` updates presence. |
-| Codex | Reviewed `SessionStart` and `UserPromptSubmit` hooks pass the bound role's unread hints as context. | An explicitly registered or managed role receives addressed records through `keel codex drain` or a scheduler that runs `keel tick`. A separate opt-in `keel chat wake add` watcher is available on supported hosts. Enable one route per role. |
-| AGY | Plugin `SessionStart` and turn-start `PreInvocation` (`invocationNum === 0`) hooks inject the bound role's unread hints via `injectSteps` (deduplicated per conversation in temporary storage, never writing mailbox state or setting `terminationBehavior: "terminate"`). | A managed AGY role (`keel agy start`) receives addressed records via `keel agy drain` or `keel tick` over on-demand `agy acp --stdio` child processes serialized by a per-role lock (no Keel resident daemon). |
-
-Codex and AGY use one managed registration per role in the same repository. Existing registrations and in-progress locks under a former chat role name still count for the current name. If both registration files already exist, Keel reports an ownership conflict before delivering or handing over that role. Existing receipts remain on disk, and other roles can proceed. Before clearing a stranded registration lock at `<chat-root>/managed-role-registrations/<role>.lock`, inspect the native host and both role registrations.
+Keel keeps one managed native registration per repository role. The workflow
+submits attempts explicitly and queries the recorded host for receipts and
+outcomes. Role history and registration reservations remain in the Git common directory.
 
 ### Managed AGY roles (on-demand ACP)
 
@@ -95,19 +95,13 @@ Measured on `agy 1.5.20` (2026-12-01): `agy acp --stdio --sandbox --disable-tele
 
 Measured on `agy 1.5.20` (2026-11-30, #576): AGY discovery manifests (`~/.gemini/config/{plugins,skills,rules,agents}.json`) do not expand `~` (paths outside `~/.gemini/config/` must be absolute) and match `include_only`/`exclude` by exact directory/file name or relative path rather than regexes.
 
-Mailbox hints leave the unread state intact. With a missing or unavailable
-host hook, read via `keel chat unread`. The portable query
-`keel chat show <todo-id> --json` reports locally recorded closure and delivery.
-A native acknowledgement records delivery of the request. Verify the outcome
-with the task's acceptance evidence.
-
 ## Managed Codex roles
 
-`keel codex start` records the endpoint, role, worktree and thread identity in the existing chat store. `keel codex drain` and `keel tick` use existing unread/addressing/parking rules, persist one claim before starting a turn, and leave uncertain outcomes for inspection. A busy role waits; no replacement server is started after an endpoint failure. A stale creation record or lock is retained for explicit inspection, never silently removed or replayed.
+`keel codex start` records the endpoint, role, worktree and thread identity in the Git common directory. Explicit delivery persists one claim before starting a turn and leaves uncertain outcomes for inspection. A busy role waits; no replacement server is started after an endpoint failure. A stale creation record or lock is retained for explicit inspection, never silently removed or replayed.
 
 | Boundary | Keel behavior | Evidence |
 | --- | --- | --- |
-| Two roles on one explicitly selected Unix WebSocket host | Real addressed records start completed model turns; repeated drain retains the original turn IDs | measured: Codex 0.167.2, Linux, 2026-11-17; `docs/codex-validation.md` |
+| Two roles on one explicitly selected Unix WebSocket host | Explicit delivery can start a native turn. Repeating the attempt retains its original turn ID. | measured: Codex 0.167.2, Linux, 2026-11-17; `docs/codex-validation.md` |
 | Idle hand-over | Retain old identity and note, create one successor, include note in its next delivery | measured: same host; successor returned `KEEL_REAL_HANDOVER_NOTE` |
 | Busy or uncertain operation | Wait when active; do not replay a pending claim or create another successor | scenario: `codex-managed-host` |
 | Native hooks | Source matches patch and Bash tools; no automatic trust or enforcement promotion | deterministic source policy tests; native interface denial measured on CLI 0.164.0, shipped activation remains unverified |

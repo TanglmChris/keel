@@ -22,7 +22,8 @@ Keel MUST manage AGY roles under `<chat-root>/agy-roles/<role>.json` with an exp
 - **THEN** Keel exits nonzero, retains the `starting` reservation on disk, and refuses subsequent `start` attempts until explicitly inspected
 
 ### Requirement: Managed AGY delivery enforces client-side worktree ownership and serializes via per-role locks
-Keel MUST serialize `deliver`, `handover`, and `drain` per AGY role using a per-role lock without running a resident daemon. Lock acquisition MUST publish owner identity atomically. Recovery MUST preserve another contender's lock and MUST wait when ownership cannot be established. Before calling `session/resume` or `session/prompt`, Keel MUST verify the role's unique `roles.json` worktree binding and query `session/list`. Whenever the session is listed, Keel MUST verify `entry.cwd === recorded.worktree` and refuse delivery on mismatch. Blank sessions MAY proceed to `session/resume` and MUST fail cleanly if missing.
+
+Keel MUST serialize `deliver` and `handover` per AGY role using a per-role lock without running a resident daemon. Lock acquisition MUST publish owner identity atomically. Recovery MUST preserve another contender's lock and MUST wait when ownership cannot be established. Before calling `session/resume` or `session/prompt`, Keel MUST verify the role's unique `roles.json` worktree binding and query `session/list`. Whenever the session is listed, Keel MUST verify `entry.cwd === recorded.worktree` and refuse delivery on mismatch. Blank sessions MAY proceed to `session/resume` and MUST fail cleanly if missing.
 
 #### Scenario: Active per-role lock causes caller to wait without starting parallel ACP work
 - **WHEN** `keel agy deliver` or `keel agy handover` finds a live owner or a legacy lock whose ownership is unknown
@@ -51,8 +52,9 @@ Keel MUST default managed AGY roles to native mode `default` with `--sandbox`, M
 - **WHEN** the ACP server sends a `session/request_permission` JSON-RPC request during `keel agy deliver`
 - **THEN** Keel replies with a cancelled outcome, records `deliveries[record].state = "permission-blocked"` with the request summary, exits nonzero, and does not approve the tool call
 
-### Requirement: Delivery claims prevent duplicate turns and collect structured task results
-Keel MUST persist a `pending` delivery claim before calling `session/prompt`. Repeated delivery of a `delivered` record MUST return the existing claim offline without spawning `agy acp`. Delivery of an existing `pending` or `permission-blocked` claim MUST refuse automatic replay. On `end_turn`, Keel MUST persist `state: "delivered"` and, when the record is an active assigned `todo` whose final assistant text is a valid `{ taskId, result }` JSON envelope matching the record ID, MUST persist the extracted result so `keel chat show <todo-id> --json` reports it offline.
+### Requirement: Delivery claims prevent duplicate turns
+
+Keel MUST persist a `pending` delivery claim before calling `session/prompt`. Repeated delivery of a `delivered` record MUST return the existing claim offline without spawning `agy acp`. Delivery of an existing `pending` or `permission-blocked` claim MUST refuse automatic replay. On `end_turn`, Keel MUST persist `state: "delivered"`.
 
 #### Scenario: Duplicate delivery returns recorded claim without spawning ACP
 - **WHEN** `keel agy deliver` is invoked twice for the same record ID after the first delivery succeeded
@@ -60,19 +62,16 @@ Keel MUST persist a `pending` delivery claim before calling `session/prompt`. Re
 
 #### Scenario: Pending or permission-blocked claim refuses automatic replay
 - **WHEN** a prior delivery failed mid-turn (`pending`) or stopped on an unapproved tool (`permission-blocked`)
-- **THEN** a subsequent `deliver` or `drain` for that record refuses replay and preserves the recorded claim state
+- **THEN** a subsequent `deliver` for that record refuses replay and preserves the recorded claim state
 
-#### Scenario: Structured todo task result is readable offline via keel chat show
-- **WHEN** an addressed active `todo` receives a final assistant message containing `{"taskId":"<id>","result":"<report>"}`
-- **THEN** `keel agy deliver` stores the result on the delivery claim and `keel chat show <id> --json` surfaces the recorded delivery and result without contacting `agy acp`
+#### Scenario: A saved receipt is available offline
+- **WHEN** `keel agy status --role <role> --record <id> --json` queries a recorded attempt
+- **THEN** it reports the recorded delivery, including a historical result if present, without contacting ACP
 
-### Requirement: Hand-over creates a verified successor and `keel tick` wakes managed AGY roles
-`keel agy handover` MUST refuse while the role is locked (`waiting`) or has an unresolved prior `handover`, MUST persist a pending handover record before calling `session/new`, MUST apply the role's persisted `mode`/`model` to the successor, and MUST inject the retained handover note once on the successor's next delivery. `keel tick` MUST wake managed AGY roles with unread waking records via `agyHost.wakeManaged` and MUST NOT pass managed AGY roles to Claude's `wakeEnded` CLI resume path.
+### Requirement: Hand-over creates a verified successor
+
+`keel agy handover` MUST refuse while the role is locked (`waiting`) or has an unresolved prior `handover`, MUST persist a pending handover record before calling `session/new`, MUST apply the role's persisted `mode`/`model` to the successor, and MUST inject the retained handover note once on the successor's next delivery.
 
 #### Scenario: Hand-over replaces sessionId, preserves history, and injects note once
 - **WHEN** `keel agy handover --repo <worktree> --role <role> --note "<note>" --json` runs on an idle managed AGY role followed by a `deliver`
 - **THEN** the role moves to the new `sessionId` with the old session appended to `history`, the next `deliver` prepends the handover note to its prompt, and a subsequent delivery does not repeat the note
-
-#### Scenario: `keel tick` delivers to managed AGY roles without invoking Claude resume
-- **WHEN** `keel tick` runs in a repository with a registered managed AGY role that has an unread waking chat record
-- **THEN** `keel tick` delivers the record through `keel agy` (reported under `result.agy`), leaves Claude `wakeEnded` untouched for that role, and preserves existing Claude and Codex wake behavior

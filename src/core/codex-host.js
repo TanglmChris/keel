@@ -162,22 +162,6 @@ function deliveryReceipt(role, record) {
   return receipt;
 }
 
-function recordedDelivery(where, assignee, record) {
-  const fs = require("node:fs");
-  const store = require("./chat/store");
-  try {
-    store.checkName(assignee, "Assignee");
-    const file = path.join(where.root, "codex-roles", `${assignee}.json`);
-    const role = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (role?.role !== assignee || role.state !== "managed") return {state: "unknown"};
-    const receipt = deliveryReceipt(role, record);
-    if (receipt.state === "delivered") return {state: "acknowledged", result: role.deliveries[deliveryKey(record)].result};
-    return {state: receipt.state === "unrecorded" ? "unobserved" : "unknown"};
-  } catch (error) {
-    return {state: error.code === "ENOENT" ? "unobserved" : "unknown"};
-  }
-}
-
 async function initializeClient(client, experimental) {
   const host = await client.call("initialize", {
     clientInfo: {name: "keel", version: "1"},
@@ -207,48 +191,8 @@ async function findObservedTurn(client, receipt, timeout, itemsView = "notLoaded
   }
 }
 
-// Pull only from the recorded native execution. The role lock is shared with
-// delivery, handover, recover and migration. An accepted receipt is immutable.
-async function collectTaskResult(where, todo) {
-  const fs = require("node:fs");
-  const store = require("./chat/store");
-  const {currentTodo, migrationPending, readFinalResult} = require("./managed-task-result");
-  store.checkName(todo.assignee, "Assignee");
-  const file = path.join(where.root, "codex-roles", todo.assignee + ".json");
-  if (!fs.existsSync(file)) throw Error("task has no managed delivery");
-  const lock = file + ".lock";
-  const fd = fs.openSync(lock, "wx");
-  let client;
-  try {
-    const original = fs.readFileSync(file, "utf8");
-    const role = JSON.parse(original);
-    if (role.state !== "managed" || role.role !== todo.assignee) throw Error("managed role mismatch");
-    const receipt = deliveryReceipt(role, todo.id);
-    const claim = role.deliveries?.[deliveryKey(todo.id)];
-    if (receipt.state !== "delivered" || !claim.resultSource) throw Error("no result-enabled delivery receipt");
-    if (claim.result) return;
-    if (role.handover || receipt.thread !== role.thread || claim.resultSource.socket !== role.socket ||
-        claim.resultSource.migrations !== (role.endpointMigrations?.length || 0) ||
-        migrationPending(where, role.role) || !currentTodo(where, role, todo.id)) throw Error("task execution no longer owns result submission");
-    client = await connect(role.socket);
-    await initializeClient(client, true);
-    const {thread} = await client.call("thread/read", {threadId: receipt.thread, includeTurns: false});
-    if (thread?.id !== receipt.thread || thread.cwd !== role.worktree) throw Error("native result owner mismatch");
-    const turn = await findObservedTurn(client, receipt, 5000);
-    if (turn?.status !== "completed") throw Error("original turn has no verified completion");
-    const result = await readFinalResult(client, receipt);
-    if (fs.readFileSync(file, "utf8") !== original || !currentTodo(where, role, todo.id)) throw Error("task assignment changed while collecting");
-    claim.result = result;
-    store.writeJsonAtomic(where, file, role);
-  } finally {
-    client?.close();
-    fs.closeSync(fd);
-    fs.unlinkSync(lock);
-  }
-}
-
 function workflowRegistration(where, roleName, role) {
-  const store = require("./chat/store");
+  const store = require("./role-state");
   const {assertNoCompetingRegistration} = require("./managed-role-owner");
   const {migrationPending} = require("./managed-task-result");
   assertNoCompetingRegistration(where, roleName, "codex");
@@ -340,7 +284,7 @@ async function observeDelivery(receipt, role, timeout) {
 
 function readWorkflowClaim(where, roleName, record) {
   const fs = require("node:fs");
-  const store = require("./chat/store");
+  const store = require("./role-state");
   const {assertNoCompetingRegistration} = require("./managed-role-owner");
   const {migrationPending} = require("./managed-task-result");
   const file = path.join(where.root, "codex-roles", roleName + ".json");
@@ -369,7 +313,7 @@ function readWorkflowClaim(where, roleName, record) {
         (role.endpointMigrations === undefined || Array.isArray(role.endpointMigrations)) &&
         source.migrations === (role.endpointMigrations?.length || 0) &&
         !role.handover && !migrationPending(where, roleName) &&
-        (!pending || !store.findRecord(where, record)) &&
+        (!pending || !store.historicChatRecordExists(where, record)) &&
         (!receipt.workflow || (receipt.workflow.contract === WORKFLOW_CONTRACT &&
           receipt.workflow.registration === workflowRegistration(where, roleName, role))) &&
         fs.readFileSync(file, "utf8") === snapshot;
@@ -410,7 +354,7 @@ async function findPendingWorkflowTurn(client, threadId, pending, timeout) {
 }
 
 async function confirmPendingWorkflowSubmission(where, roleName, record, text, timeout) {
-  const store = require("./chat/store");
+  const store = require("./role-state");
   const {pending, receipt, role, claim, file, ownsAttempt} = readWorkflowClaim(where, roleName, record);
   if (!pending || deliveryKey(deliveryText(role, workflowPrompt(record, text))) !== pending.inputDigest ||
       !ownsAttempt()) return null;
@@ -434,7 +378,7 @@ function hasWorkflowAcknowledgement(where, roleName, record) {
   try {
     const {receipt, ownsAttempt, qualified} = readWorkflowClaim(where, roleName, record);
     return !qualified && receipt.state === "delivered" &&
-      !require("./chat/store").findRecord(where, record) && Boolean(ownsAttempt());
+      !require("./role-state").historicChatRecordExists(where, record) && Boolean(ownsAttempt());
   } catch {
     return false;
   }
@@ -525,8 +469,7 @@ async function observeWorkflowResult(where, roleName, record, timeout, {view = f
 
 function listManagedRoles(where) {
   const fs = require('node:fs');
-  const store = require('./chat/store');
-  const {parkOf} = require('./chat/notice');
+  const store = require('./role-state');
   const directory = path.join(where.root, 'codex-roles');
   let files;
   try {
@@ -538,7 +481,7 @@ function listManagedRoles(where) {
   const bindings = store.readRoles(where.root);
   const rows = files.filter(file => file.name.endsWith('.json')).map(file => {
     const role = file.name.slice(0, -5);
-    const row = {role, state: 'invalid', worktree: null, thread: null, socket: null, parked: !!parkOf(where, role)};
+    const row = {role, state: 'invalid', worktree: null, thread: null, socket: null, parked: store.recordedPark(where, role)};
     let entry;
     try {
       if (!file.isFile()) return {...row, error: 'unreadable-registration'};
@@ -573,7 +516,8 @@ async function run(args) {
   let sharedRegistrationLock;
   try {
     const action = args.shift();
-    if (!["list", "status", "start", "deliver", "result", "handover", "drain", "recover", "capabilities", "view"].includes(action)) throw Error("Usage: keel codex list|status|start|deliver|result|view|capabilities|handover|drain|recover [--socket path] [--role name] [--repo path] [--thread id] [--timeout ms] [--json]");
+    if (action === "drain") throw Error("chat-driven drain is retired; submit an explicit delivery.");
+    if (!["list", "status", "start", "deliver", "result", "handover", "recover", "capabilities", "view"].includes(action)) throw Error("Usage: keel codex list|status|start|deliver|result|view|capabilities|handover|recover [--socket path] [--role name] [--repo path] [--thread id] [--timeout ms] [--json]");
     const options = {socket: path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "app-server-control/app-server-control.sock"), timeout: 5000, repo: process.cwd()};
     let explicitSocket = false;
     let explicitTimeout = false;
@@ -618,7 +562,7 @@ async function run(args) {
     const ms = Number(options.timeout);
     if (!Number.isInteger(ms) || ms < 50 || ms > 60000) throw Error("timeout must be 50–60000 milliseconds");
     const fs = require("node:fs");
-    const store = require("./chat/store");
+    const store = require("./role-state");
     if (action === "result" || action === "view") {
       if (!options.role || !options.record) throw Error(`${action} needs --role and --record`);
       store.checkName(options.role, "Role");
@@ -638,11 +582,6 @@ async function run(args) {
       const roles = listManagedRoles(store.requireLocation(path.resolve(options.repo)));
       process.stdout.write(JSON.stringify({roles}) + "\n");
       return 0;
-    }
-    if (action === "drain") {
-      const deliveries = await wakeManaged(store.requireLocation(path.resolve(options.repo)), options.role);
-      process.stdout.write(JSON.stringify({deliveries}) + "\n");
-      return deliveries.some(entry => entry.error) ? 1 : 0;
     }
     let where, file, recorded;
     if (options.role) {
@@ -733,7 +672,7 @@ async function run(args) {
         }
         if (options.expectResult) {
           if (/[\\/]/.test(options.record)) throw Error("--expect-result needs an attempt ID without path separators");
-          if (store.findRecord(where, options.record)) throw Error("workflow result attempt ID belongs to an existing chat record");
+          if (store.historicChatRecordExists(where, options.record)) throw Error("workflow result attempt ID belongs to an existing chat record");
           if (priorReceipt.state === "delivered" &&
               !recorded.deliveries[deliveryKey(options.record)].workflowResultSource) {
             throw Error("attempt was already delivered without a workflow result");
@@ -854,10 +793,6 @@ async function run(args) {
           if (options.expectResult) {
             claim.workflowResultSource = {...resultSource, worktree: recorded.worktree};
             prompt = workflowPrompt(options.record, prompt);
-          } else if (require("./managed-task-result").currentTodo(where, recorded, options.record)) {
-            claim.resultSource = resultSource;
-            prompt += "\nTo return a result without writing the mailbox, use this JSON object as your entire final answer, replacing the placeholder with your report: " +
-              JSON.stringify({taskId: options.record, result: "<report>"});
           }
           const text = deliveryText(recorded, prompt);
           const correlate = options.expectResult && !workflow && WORKFLOW_CORRELATION_VERSIONS.has(codexHostVersion(host));
@@ -933,41 +868,4 @@ function deliverRecord(worktree, role, record, prompt, {expectResult = false} = 
   });
 }
 
-// Each role keeps its own serial delivery order and on-disk claims. A slow
-// native endpoint cannot delay delivery to another registered role.
-async function wakeManaged(where, onlyRole = null) {
-  const fs = require('node:fs');
-  const store = require('./chat/store');
-  const directory = path.join(where.root, 'codex-roles');
-  if (!fs.existsSync(directory)) return [];
-  const files = fs.readdirSync(directory).filter(name => name.endsWith('.json')).sort();
-  const results = await Promise.all(files.map(async name => {
-    let entry;
-    try {
-      entry = JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'));
-    } catch (error) {
-      return [{role: name, error: error.message}];
-    }
-    const role = name.slice(0, -5);
-    if (onlyRole && onlyRole !== role) return [];
-    if (entry.state !== 'managed' || entry.role !== role) {
-      return [{role, error: 'managed role identity or creation outcome unverified'}];
-    }
-    if (require('./chat/notice').parkOf(where, role)) return [];
-    const bound = store.readJsonFile(path.join(where.root, 'roles.json'));
-    if (bound[entry.worktree] !== role) {
-      return [{role, error: 'managed worktree role binding mismatch'}];
-    }
-
-    const deliveries = [];
-    for (const record of store.unread(where, role).filter(record => store.wakes(record, role))) {
-      const prompt = `${store.DATA_NOTICE}\nRun keel context before acting.\nAddressed record ${record.id} from ${record.from}:\n${record.text || record.body || ''}`;
-      const result = await deliverRecord(entry.worktree, role, record.id, prompt);
-      deliveries.push({role, record: record.id, ...result});
-      if (result.error || result.state === 'waiting' || result.state === 'delivered') break;
-    }
-    return deliveries;
-  }));
-  return results.flat();
-}
-module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement};
+module.exports = {connect, run, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement};

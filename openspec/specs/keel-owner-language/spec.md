@@ -9,20 +9,12 @@ rule where replies are written, so an agent that works and reads in another lang
 
 ### Requirement: A declared owner language is restated where replies are written
 
-A valid `owner_language:` tag in `keel/config.yaml` MUST appear in `keel context`. SessionStart MUST say all owner messages use it. The chat UserPromptSubmit hook MUST restate it on every prompt in every worktree, with or without a chat role, except in host-run sessions. The protocol MUST bind all owner messages to it, including structured questions and options. A malformed value MUST be reported and ignored.
+A valid `owner_language:` tag in `keel/config.yaml` MUST appear in `keel context`. The session-start projection MUST say every message to the owner uses it, with or without a worktree role, except in host-run sessions. The protocol MUST bind every owner message, including structured questions and options. A malformed value MUST be reported and ignored.
 
 #### Scenario: Every prompt restates the owner's language
-- **WHEN** `keel/config.yaml` declares `owner_language: zh` and a prompt is submitted in a worktree with no chat role
-- **THEN** the hook's `additionalContext` names `中文` and the structured-choice options, `keel context --json` carries `ownerLanguage` `zh`, and the session-start note states the rule
+- **WHEN** `keel/config.yaml` declares `owner_language: zh` and SessionStart runs in an unbound worktree
+- **THEN** the session projection states the rule in `中文` and includes structured-choice options, and `keel context --json` carries `ownerLanguage` `zh`
 
 #### Scenario: A malformed language is reported
 - **WHEN** `keel/config.yaml` declares `owner_language: Chinese!`
-- **THEN** `keel context` warns that it is not a language tag and carries no `ownerLanguage`, and the prompt hook adds no language line
-
-### Requirement: The owner's language is restated after runs of tool calls
-
-With `owner_language:` declared, the Claude PostToolUse chat hook MUST restate the rule once a session has made a set number of tool calls (default 15) or a set time has passed (default 10 minutes) since it was last stated there, whichever comes first, and MUST stay silent otherwise; a restatement on UserPromptSubmit MUST reset the count. A host-run session and a repository without the declaration MUST get nothing.
-
-#### Scenario: The rule returns after a run of tool calls
-- **WHEN** `owner_language: zh` is declared, a prompt is submitted, and the session then makes 16 tool calls
-- **THEN** the first 14 PostToolUse calls print nothing, the 15th prints the rule naming `中文`, the 16th prints nothing, and after a new prompt the count starts over
+- **THEN** `keel context` warns that it is not a language tag and carries no `ownerLanguage`, and the session projection adds no language line

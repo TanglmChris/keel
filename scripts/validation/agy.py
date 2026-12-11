@@ -80,34 +80,11 @@ def validate_agy_plugin_package_scenario() -> int:
     if "--host agy" not in ss_cmd:
         report(f"agy-plugin-package: SessionStart command must pass --host agy: {ss_cmd!r}")
         return 1
-    ss_mail = [
-        h for h in session_start
-        if isinstance(h, dict) and "./scripts/agy-mail-hook.js" in str(h.get("command", ""))
-    ]
-    if len(ss_mail) != 1:
-        report(f"agy-plugin-package: SessionStart must declare one agy-mail-hook.js handler: {session_start!r}")
+    if len(session_start) != 1:
+        report(f"agy-plugin-package: unexpected extra SessionStart handlers: {session_start!r}")
         return 1
-    if "session-start" not in str(ss_mail[0].get("command", "")):
-        report(f"agy-plugin-package: SessionStart mail handler must pass session-start: {ss_mail[0]!r}")
-        return 1
-
-    pre_inv = keel_hook.get("PreInvocation")
-    if not isinstance(pre_inv, list) or len(pre_inv) == 0:
-        report("agy-plugin-package: hooks.json keel.PreInvocation must be a non-empty flat handler list")
-        return 1
-    pi_handler = pre_inv[0]
-    if not isinstance(pi_handler, dict):
-        report("agy-plugin-package: PreInvocation handler must be an object")
-        return 1
-    if "hooks" in pi_handler:
-        report("agy-plugin-package: PreInvocation must be flat, not grouped with a nested hooks key")
-        return 1
-    pi_cmd = pi_handler.get("command", "")
-    if "./scripts/agy-mail-hook.js" not in pi_cmd:
-        report(f"agy-plugin-package: PreInvocation command must use relative ./scripts/agy-mail-hook.js: {pi_cmd!r}")
-        return 1
-    if "pre-invocation" not in pi_cmd:
-        report(f"agy-plugin-package: PreInvocation command must pass pre-invocation: {pi_cmd!r}")
+    if "PreInvocation" in keel_hook:
+        report(f"agy-plugin-package: retired mailbox invocation hook still active: {keel_hook!r}")
         return 1
 
     pre_tool = keel_hook.get("PreToolUse")
@@ -200,8 +177,8 @@ def validate_agy_plugin_package_scenario() -> int:
             report(f"agy-plugin-package: `agy plugin validate` reported errors: {err_findings!r}")
             return 1
         skills_count = (v_payload.get("components") or {}).get("skills")
-        if skills_count != 10:
-            report(f"agy-plugin-package: `agy plugin validate` reported skills={skills_count!r}, expected 10")
+        if skills_count != 8:
+            report(f"agy-plugin-package: `agy plugin validate` reported skills={skills_count!r}, expected 8")
             return 1
 
     print("agy-plugin-package scenario passed.")
@@ -901,14 +878,8 @@ def validate_agy_docs_scenario() -> int:
     if "on Claude and AGY a passing `task-start` writes the disposable write-guard manifest by default" not in agents_md:
         report("agy-docs: AGENTS.md must name Claude and AGY for default task-start guard")
         return 1
-    if "PreInvocation" not in agents_md:
-        report("agy-docs: AGENTS.md must name AGY PreInvocation mailbox notices")
-        return 1
     if "agy, codex, dsh" not in agents_md:
         report("agy-docs: AGENTS.md must name agy beside codex and dsh for external model CLIs")
-        return 1
-    if "keel agy" not in agents_md:
-        report("agy-docs: AGENTS.md must name managed AGY roles (`keel agy`)")
         return 1
 
     host_contract = (ROOT / "docs" / "host-contract.md").read_text(encoding="utf-8")
@@ -983,320 +954,6 @@ def validate_agy_docs_scenario() -> int:
             return 1
 
     print("agy-docs scenario passed.")
-    return 0
-
-
-def validate_agy_mail_hook_scenario() -> int:
-    hook_script = ROOT / "plugins" / "keel" / "scripts" / "agy-mail-hook.js"
-    if not hook_script.is_file():
-        report("agy-mail-hook: missing plugins/keel/scripts/agy-mail-hook.js")
-        return 1
-
-    def mail_store_hashes(repo: Path) -> dict[str, str]:
-        hashes: dict[str, str] = {}
-        for sub in (".git/keel-chat", ".git/keel-mailbox"):
-            root_dir = repo / sub
-            if not root_dir.exists():
-                continue
-            for entry in sorted(root_dir.rglob("*")):
-                if entry.is_file():
-                    rel = entry.relative_to(repo).as_posix()
-                    hashes[rel] = hashlib.sha256(entry.read_bytes()).hexdigest()
-        return hashes
-
-    def run_hook(
-        event_arg: str | None,
-        payload: dict,
-        env: dict[str, str],
-        cwd: Path,
-    ) -> subprocess.CompletedProcess[str]:
-        cmd = ["node", str(hook_script)]
-        if event_arg is not None:
-            cmd.append(event_arg)
-        return subprocess.run(
-            cmd,
-            cwd=cwd,
-            env=env,
-            input=json.dumps(payload),
-            text=True,
-            capture_output=True,
-            timeout=20,
-        )
-
-    with tempfile.TemporaryDirectory(prefix="keel-agy-mail-") as raw:
-        base = Path(raw).resolve()
-        repo = base / "repo"
-        repo.mkdir()
-        _init_git_repo(repo)
-        (repo / "README.md").write_text("demo\n", encoding="utf-8")
-        subprocess.run(["git", "add", "README.md"], cwd=repo, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
-
-        tmp_dedup = base / "tmp"
-        tmp_dedup.mkdir()
-        env = _agy_hook_env(base / "home")
-        env["TMPDIR"] = str(tmp_dedup)
-        env["KEEL_AGY_MAIL_CACHE_DIR"] = str(tmp_dedup)
-
-        # 1. Unbound worktree stays quiet.
-        unbound = run_hook(
-            "session-start",
-            {"cwd": str(repo), "conversationId": "conv-unbound", "hookEventName": "SessionStart"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if unbound.returncode != 0:
-            report(f"agy-mail-hook: unbound session-start exited {unbound.returncode}: {unbound.stderr}")
-            return 1
-        if unbound.stdout.strip():
-            report(f"agy-mail-hook: unbound worktree must stay quiet, got: {unbound.stdout!r}")
-            return 1
-
-        # Bind receiver role; empty inbox stays quiet.
-        bind = run_keel(repo, "mail", "role", "--set", "receiver", env=env)
-        if bind.returncode != 0:
-            report(f"agy-mail-hook: failed to bind role: {bind.stderr}")
-            return 1
-        empty = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-empty", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if empty.returncode != 0:
-            report(f"agy-mail-hook: empty inbox exited {empty.returncode}: {empty.stderr}")
-            return 1
-        if empty.stdout.strip():
-            report(f"agy-mail-hook: empty inbox must stay quiet, got: {empty.stdout!r}")
-            return 1
-
-        # Send first unread message from sender -> receiver.
-        sender_env = {**env, "KEEL_MAIL_ROLE": "sender"}
-        sent1 = run_keel(
-            repo,
-            "mail",
-            "send",
-            "--to",
-            "receiver",
-            "--subject",
-            "First AGY ping",
-            "--body",
-            "hello from sender",
-            env=sender_env,
-        )
-        if sent1.returncode != 0:
-            report(f"agy-mail-hook: failed to send first mail: {sent1.stderr}")
-            return 1
-        # A same-second presence rewrite can otherwise keep the original bytes.
-        presence = repo / ".git/keel-chat/presence/receiver.json"
-        presence.parent.mkdir(parents=True, exist_ok=True)
-        presence.write_text('{"state":"online","last_active":"2000-01-01T00:00:00+00:00"}\n', encoding="utf-8")
-        before_hashes = mail_store_hashes(repo)
-        if not before_hashes:
-            report("agy-mail-hook: expected mailbox/chat store files after mail send")
-            return 1
-
-        # 2. SessionStart announces unread mail in AGY injectSteps envelope without mutating store.
-        ss = run_hook(
-            "session-start",
-            {"cwd": str(repo), "conversationId": "conv-1", "hookEventName": "SessionStart"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if ss.returncode != 0:
-            report(f"agy-mail-hook: session-start with unread mail exited {ss.returncode}: {ss.stderr}")
-            return 1
-        try:
-            ss_out = json.loads(ss.stdout)
-        except json.JSONDecodeError as exc:
-            report(f"agy-mail-hook: session-start stdout is not JSON: {exc}: {ss.stdout!r}")
-            return 1
-        if "hookSpecificOutput" in ss_out:
-            report(f"agy-mail-hook: AGY output must not emit Claude hookSpecificOutput: {ss_out!r}")
-            return 1
-        if ss_out.get("terminationBehavior") == "terminate":
-            report(f"agy-mail-hook: notice must never set terminationBehavior=terminate: {ss_out!r}")
-            return 1
-        ss_steps = ss_out.get("injectSteps")
-        if not isinstance(ss_steps, list) or len(ss_steps) != 1:
-            report(f"agy-mail-hook: session-start injectSteps invalid: {ss_out!r}")
-            return 1
-        ss_text = ((ss_steps[0].get("systemMessage") or {}).get("systemMessage")) or ""
-        if "First AGY ping" not in ss_text:
-            report(f"agy-mail-hook: session-start notice missing subject: {ss_text!r}")
-            return 1
-        if "grants no" not in ss_text.lower() and "data" not in ss_text.lower():
-            report(f"agy-mail-hook: session-start notice missing data-only statement: {ss_text!r}")
-            return 1
-        after_hashes = mail_store_hashes(repo)
-        if after_hashes != before_hashes:
-            changed = sorted(name for name in before_hashes.keys() | after_hashes.keys()
-                             if before_hashes.get(name) != after_hashes.get(name))
-            report(f"agy-mail-hook: SessionStart changed mailbox files: {changed}")
-            return 1
-
-        # 3. Immediate PreInvocation(0) for same conversationId with unchanged unread is deduplicated.
-        dup = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if dup.returncode != 0:
-            report(f"agy-mail-hook: dedup pre-invocation exited {dup.returncode}: {dup.stderr}")
-            return 1
-        if dup.stdout.strip():
-            report(f"agy-mail-hook: identical notice for same conversationId must deduplicate: {dup.stdout!r}")
-            return 1
-
-        # 4. Send second unread message: invocationNum > 0 stays quiet; invocationNum == 0 emits updated notice.
-        sent2 = run_keel(
-            repo,
-            "mail",
-            "send",
-            "--to",
-            "receiver",
-            "--subject",
-            "Second AGY ping",
-            "--body",
-            "follow up",
-            env=sender_env,
-        )
-        if sent2.returncode != 0:
-            report(f"agy-mail-hook: failed to send second mail: {sent2.stderr}")
-            return 1
-        before_hashes = mail_store_hashes(repo)
-        mid_turn = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 1, "hookEventName": "PreInvocation"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if mid_turn.returncode != 0:
-            report(f"agy-mail-hook: mid-turn pre-invocation exited {mid_turn.returncode}: {mid_turn.stderr}")
-            return 1
-        if mid_turn.stdout.strip():
-            report(f"agy-mail-hook: mid-turn invocationNum>0 must stay quiet: {mid_turn.stdout!r}")
-            return 1
-
-        next_turn = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-1", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if next_turn.returncode != 0:
-            report(f"agy-mail-hook: next-turn pre-invocation exited {next_turn.returncode}: {next_turn.stderr}")
-            return 1
-        try:
-            nt_out = json.loads(next_turn.stdout)
-        except json.JSONDecodeError as exc:
-            report(f"agy-mail-hook: next-turn stdout not JSON: {exc}: {next_turn.stdout!r}")
-            return 1
-        nt_text = (((nt_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
-        if "Second AGY ping" not in nt_text:
-            report(f"agy-mail-hook: next-turn notice missing new subject: {nt_text!r}")
-            return 1
-        after_hashes = mail_store_hashes(repo)
-        if after_hashes != before_hashes:
-            changed = sorted(name for name in before_hashes.keys() | after_hashes.keys()
-                             if before_hashes.get(name) != after_hashes.get(name))
-            report(f"agy-mail-hook: PreInvocation changed mailbox files: {changed}")
-            return 1
-
-        # 5. workspacePaths[0] fallback when cwd is absent or empty.
-        wp_fallback = run_hook(
-            "pre-invocation",
-            {"cwd": "", "workspacePaths": [str(repo)], "conversationId": "conv-wp", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            env,
-            ROOT / "plugins" / "keel",
-        )
-        if wp_fallback.returncode != 0:
-            report(f"agy-mail-hook: workspacePaths fallback exited {wp_fallback.returncode}: {wp_fallback.stderr}")
-            return 1
-        try:
-            wp_out = json.loads(wp_fallback.stdout)
-        except json.JSONDecodeError as exc:
-            report(f"agy-mail-hook: workspacePaths fallback stdout not JSON: {exc}: {wp_fallback.stdout!r}")
-            return 1
-        wp_text = (((wp_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
-        if "Second AGY ping" not in wp_text:
-            report(f"agy-mail-hook: workspacePaths fallback did not resolve repo: {wp_text!r}")
-            return 1
-
-        # 6. Provider failure (missing CLI / timeout) emits non-blocking fallback at most once per conversationId.
-        bad_env = {**env, "KEEL_CLI": str(base / "nonexistent-keel-bin")}
-        fail1 = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-fail", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            bad_env,
-            ROOT / "plugins" / "keel",
-        )
-        if fail1.returncode != 0:
-            report(f"agy-mail-hook: missing CLI must exit 0, got {fail1.returncode}")
-            return 1
-        try:
-            fail1_out = json.loads(fail1.stdout)
-        except json.JSONDecodeError as exc:
-            report(f"agy-mail-hook: missing CLI fallback not JSON: {exc}: {fail1.stdout!r}")
-            return 1
-        fail1_text = (((fail1_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
-        if "keel mail list" not in fail1_text:
-            report(f"agy-mail-hook: fallback missing manual keel mail list hint: {fail1_text!r}")
-            return 1
-        if fail1_out.get("terminationBehavior") == "terminate":
-            report(f"agy-mail-hook: fallback must not terminate: {fail1_out!r}")
-            return 1
-
-        fail2 = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-fail", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            bad_env,
-            ROOT / "plugins" / "keel",
-        )
-        if fail2.returncode != 0:
-            report(f"agy-mail-hook: repeated failure must exit 0, got {fail2.returncode}")
-            return 1
-        if fail2.stdout.strip():
-            report(f"agy-mail-hook: repeated failure for same conversationId must dedup: {fail2.stdout!r}")
-            return 1
-
-        # Short-timeout hang stub.
-        hang_stub = base / "hang-keel.sh"
-        hang_stub.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
-        hang_stub.chmod(0o755)
-        hang_env = {**env, "KEEL_CLI": str(hang_stub), "KEEL_HOOK_TIMEOUT_MS": "200"}
-        hung = run_hook(
-            "pre-invocation",
-            {"cwd": str(repo), "conversationId": "conv-timeout", "invocationNum": 0, "hookEventName": "PreInvocation"},
-            hang_env,
-            ROOT / "plugins" / "keel",
-        )
-        if hung.returncode != 0:
-            report(f"agy-mail-hook: timed-out provider must exit 0, got {hung.returncode}")
-            return 1
-        try:
-            hung_out = json.loads(hung.stdout)
-        except json.JSONDecodeError as exc:
-            report(f"agy-mail-hook: timeout fallback not JSON: {exc}: {hung.stdout!r}")
-            return 1
-        hung_text = (((hung_out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage")) or ""
-        if "keel mail list" not in hung_text:
-            report(f"agy-mail-hook: timeout fallback missing manual keel mail list hint: {hung_text!r}")
-            return 1
-
-        # Verify unread count stayed intact after all hooks.
-        listed = run_keel(repo, "mail", "list", "--json", env=env)
-        if listed.returncode != 0:
-            report(f"agy-mail-hook: keel mail list failed: {listed.stderr}")
-            return 1
-        unread_payload = json.loads(listed.stdout)
-        unread_items = unread_payload.get("messages") or unread_payload.get("unread") or []
-        if len(unread_items) != 2:
-            report(f"agy-mail-hook: expected 2 unconsumed unread messages, got {len(unread_items)}: {unread_payload!r}")
-            return 1
-
-    print("agy-mail-hook scenario passed.")
     return 0
 
 
@@ -1584,7 +1241,7 @@ def _validate_shared_role_ownership(base, repo, worker, worker_json, state_file,
     independent = base / "independent"
     subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", "independent", str(independent)],
                    check=True, capture_output=True)
-    bind = run_keel(independent, "chat", "role", "--set", "independent", env=env)
+    bind = run_keel(independent, "role", "--set", "independent", env=env)
     if bind.returncode != 0:
         report(f"agy-managed-host: bind independent role failed: {bind.stderr}")
         return 1
@@ -1619,22 +1276,12 @@ def _validate_shared_role_ownership(base, repo, worker, worker_json, state_file,
         report("agy-managed-host: registration refusal contacted the AGY host")
         return 1
     independent_registry.unlink()
-    agy = run_keel(independent, "agy", "start", "--role", "independent", env=env)
+    agy = run_keel(independent, "agy", "start", "--role", "independent", "--json", env=env)
     if agy.returncode != 0:
         report(f"agy-managed-host: independent AGY start failed: {agy.stderr}")
         return 1
-    added = run_keel(repo, "chat", "group", "add", "team", "independent", env=env)
-    if added.returncode != 0:
-        report(f"agy-managed-host: add independent role failed: {added.stderr}")
-        return 1
-
-    records = {}
-    for role in ("worker", "independent"):
-        todo = run_keel(repo, "chat", "todo", "team", "--assignee", role, "Check managed ownership", "--json", env=env)
-        if todo.returncode != 0:
-            report(f"agy-managed-host: ownership todo for {role} failed: {todo.stderr}")
-            return 1
-        records[role] = json.loads(todo.stdout)["id"]
+    independent_session = json.loads(agy.stdout)["sessionId"]
+    records = {"worker": "ownership-worker", "independent": "ownership-independent"}
     codex_registry = codex_dir / "worker.json"
     codex_registry.write_text(json.dumps({
         "state": "managed", "role": "worker", "worktree": str(worker),
@@ -1647,48 +1294,42 @@ def _validate_shared_role_ownership(base, repo, worker, worker_json, state_file,
                              "--text", "Must stay unsubmitted", "--json", env=env)
         if not refuses(attempted, conflict, f"{host} delivery must refuse the dual registration"):
             return 1
-        drain = run_keel(worker, host, "drain", "--role", "worker", "--json", env=env)
-        if drain.returncode == 0:
-            report(f"agy-managed-host: {host} drain unexpectedly succeeded for the conflicted role")
-            return 1
-        if not any(conflict in row.get("error", "") for row in json.loads(drain.stdout)["deliveries"]):
-            report(f"agy-managed-host: {host} drain omitted the conflict: {drain.stdout}")
-            return 1
+    requests = ["independent", "independent"]
+    def deliver(role):
+        return run_keel(independent, "agy", "deliver", "--role", role,
+                        "--record", records[role], "--text", "Check independent ownership", "--json", env=env)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        ticks = list(pool.map(lambda _: run_keel(repo, "tick", "--json", env=env), range(2)))
-    for tick in ticks:
-        if tick.returncode != 0:
-            report(f"agy-managed-host: concurrent tick failed: {tick.stderr}")
-            return 1
-        result = json.loads(tick.stdout)
-        for host in ("codex", "agy"):
-            if not any(row["role"] == "worker" and conflict in row.get("error", "") for row in result[host]):
-                report(f"agy-managed-host: tick did not report the {host} conflict: {result[host]!r}")
-                return 1
+        results = list(pool.map(deliver, requests))
+    if all(result.returncode != 0 for result in results):
+        report(f"agy-managed-host: both independent submissions failed: {[r.stderr for r in results]!r}")
+        return 1
     if any(file.read_bytes() != contents for file, contents in registrations.items()):
-        report("agy-managed-host: tick changed one of the conflicting registrations")
+        report("agy-managed-host: explicit delivery changed a conflicting registration")
         return 1
     after = json.loads(state_file.read_text(encoding="utf-8"))["calls"]
-    prompts = [json.dumps(call["params"]) for call in after[len(before):] if call["method"] == "session/prompt"]
+    prompts = [call["params"] for call in after[len(before):] if call["method"] == "session/prompt"]
     if len(prompts) != 1:
-        report(f"agy-managed-host: concurrent ticks should start one native prompt, got {prompts!r}")
+        report(f"agy-managed-host: concurrent submissions should start one native prompt, got {prompts!r}")
         return 1
-    if records["independent"] not in prompts[0]:
+    if prompts[0].get("sessionId") != independent_session:
         report(f"agy-managed-host: the single prompt did not belong to the independent role: {prompts[0]}")
         return 1
-    receipt = run_keel(repo, "chat", "show", records["independent"], "--json", env=env)
+    receipt = run_keel(independent, "agy", "status", "--role", "independent",
+                       "--record", records["independent"], "--json", env=env)
     if receipt.returncode != 0:
-        report(f"agy-managed-host: cannot read independent receipt: {receipt.stderr}")
+        report(f"agy-managed-host: failed to read the independent receipt: {receipt.stderr}")
         return 1
-    if json.loads(receipt.stdout)["delivery"]["state"] != "acknowledged":
-        report(f"agy-managed-host: independent receipt was not acknowledged: {receipt.stdout}")
+    if json.loads(receipt.stdout).get("state") != "delivered":
+        report(f"agy-managed-host: independent receipt is not delivered: {receipt.stdout}")
         return 1
 
-    renamed = run_keel(independent, "chat", "role", "--rename", "independent", "renamed-worker", env=env)
-    if renamed.returncode != 0:
-        report(f"agy-managed-host: rename independent role failed: {renamed.stderr}")
-        return 1
+    # Keep the retired alias layout as a historical fixture.
+    binding = worker_json.parent.parent / "roles.json"
+    roles = json.loads(binding.read_text(encoding="utf-8"))
+    roles[str(independent.resolve())] = "renamed-worker"
+    binding.write_text(json.dumps(roles), encoding="utf-8")
+    binding.with_name("renames.json").write_text(json.dumps({"independent": "renamed-worker"}), encoding="utf-8")
     start = run_keel(independent, "codex", "start", "--role", "renamed-worker", "--socket", missing_socket, env=env)
     if not refuses(start, conflict, "renamed role must retain the competing registration"):
         return 1
@@ -1700,89 +1341,6 @@ def _validate_shared_role_ownership(base, repo, worker, worker_json, state_file,
             return 1
     finally:
         former_lock.unlink()
-    return 0
-
-
-def _validate_portable_managed_receipts(repo, worker_json, agy_todo, env) -> int:
-    codex_registry = worker_json.parent.parent / "codex-roles" / worker_json.name
-    codex = json.loads(codex_registry.read_text(encoding="utf-8"))
-
-    def write_claims(todo_id):
-        codex["deliveries"] = {hashlib.sha256(todo_id.encode()).hexdigest(): {
-            "record": todo_id, "state": "delivered", "thread": codex["thread"], "turn": "recorded-turn",
-            "resultSource": {"socket": codex["socket"], "migrations": 0},
-            "result": {"text": "CODEX_RESULT", "role": "worker", "thread": codex["thread"], "turn": "recorded-turn"},
-        }}
-        codex_registry.write_text(json.dumps(codex), encoding="utf-8")
-
-    # The same todo has two historical receipts. Neither host can be contacted.
-    write_claims(agy_todo)
-    before = {file: file.read_bytes() for file in (worker_json, codex_registry)}
-    status = run_keel(repo, "chat", "show", agy_todo, "--json", env=env)
-    if status.returncode != 0:
-        report(f"agy-managed-host: portable receipt query failed: {status.stderr}")
-        return 1
-    view = json.loads(status.stdout)
-    if view["delivery"] != {"state": "unknown", "reason": "ownership-conflict"}:
-        report(f"agy-managed-host: portable status must report receipt conflict, got {view['delivery']!r}")
-        return 1
-    if "result" in view:
-        report("agy-managed-host: portable status selected a result from conflicting receipts")
-        return 1
-    collect = run_keel(repo, "chat", "show", agy_todo, "--collect", "--json", env=env)
-    if collect.returncode == 0:
-        report("agy-managed-host: portable collection unexpectedly accepted conflicting receipts")
-        return 1
-    if "managed receipt ownership conflict" not in collect.stderr:
-        report(f"agy-managed-host: portable collection omitted the conflict: {collect.stderr}")
-        return 1
-    if any(file.read_bytes() != content for file, content in before.items()):
-        report("agy-managed-host: receipt conflict changed a host registry")
-        return 1
-
-    # One original receipt remains a valid historical record even when both
-    # adapters still have a role registration.
-    todo = run_keel(repo, "chat", "todo", "team", "--assignee", "worker",
-                    "Check single Codex receipt", "--json", env=env)
-    if todo.returncode != 0:
-        report(f"agy-managed-host: cannot create single-receipt todo: {todo.stderr}")
-        return 1
-    codex_todo = json.loads(todo.stdout)["id"]
-    write_claims(codex_todo)
-    for todo_id, expected in ((agy_todo, "AGY_RESULT_42"), (codex_todo, "CODEX_RESULT")):
-        for flags in (("--json",), ("--collect", "--json")):
-            status = run_keel(repo, "chat", "show", todo_id, *flags, env=env)
-            if status.returncode != 0:
-                report(f"agy-managed-host: single receipt {flags} failed: {status.stderr}")
-                return 1
-            view = json.loads(status.stdout)
-            if view["delivery"] != {"state": "acknowledged"}:
-                report(f"agy-managed-host: single receipt {flags} lost acknowledgement: {view['delivery']!r}")
-                return 1
-            if view.get("result", {}).get("text") != expected:
-                report(f"agy-managed-host: single receipt {flags} missed the original result: {view!r}")
-                return 1
-            if view["task"]["state"] != "open":
-                report(f"agy-managed-host: single receipt {flags} changed task closure: {view['task']!r}")
-                return 1
-
-    original = worker_json.read_bytes()
-    damaged = b"null\n"
-    worker_json.write_bytes(damaged)
-    try:
-        for flags in (("--json",), ("--collect", "--json")):
-            status = run_keel(repo, "chat", "show", codex_todo, *flags, env=env)
-            if status.returncode != 0:
-                report(f"agy-managed-host: Codex receipt must survive null AGY registration: {status.stderr}")
-                return 1
-            if json.loads(status.stdout).get("result", {}).get("text") != "CODEX_RESULT":
-                report(f"agy-managed-host: query lost the readable Codex receipt: {status.stdout}")
-                return 1
-        if worker_json.read_bytes() != damaged:
-            report("agy-managed-host: portable query changed the damaged AGY registration")
-            return 1
-    finally:
-        worker_json.write_bytes(original)
     return 0
 
 
@@ -1802,7 +1360,7 @@ def validate_agy_workflow_result_scenario() -> int:
         env.update(KEEL_AGY_BIN=str(fake_agy), FAKE_AGY_STATE=str(state_file),
                    KEEL_AGY_LOG_FILE=str(base / "acp.log"))
         offline = {**env, "KEEL_AGY_BIN": str(base / "offline")}
-        bound = run_keel(repo, "chat", "role", "--set", "worker", env=env)
+        bound = run_keel(repo, "role", "--set", "worker", env=env)
         if bound.returncode:
             report(f"{label} role binding failed: {bound.stderr}")
             return 1
@@ -2060,16 +1618,11 @@ def validate_agy_managed_host_scenario() -> int:
         env["FAKE_AGY_STATE"] = str(state_file)
         env["KEEL_AGY_LOG_FILE"] = str(base / "acp.log")
 
-        # Bind dev role in this worktree and create a group for drain tests.
-        bind = run_keel(repo, "chat", "role", "--set", "dev", env=env)
+        # Bind the dev role independently of delivery.
+        bind = run_keel(repo, "role", "--set", "dev", env=env)
         if bind.returncode != 0:
             report(f"agy-managed-host: bind role failed: {bind.stderr or bind.stdout}")
             return 1
-        grp = run_keel(repo, "chat", "group", "create", "team", "--member", "dev", env=env)
-        if grp.returncode != 0:
-            report(f"agy-managed-host: group create failed: {grp.stderr or grp.stdout}")
-            return 1
-
         # 1) Invalid --mode fails before any stateful RPC or reservation.
         bad_mode = run_keel(repo, "agy", "start", "--repo", str(repo), "--role", "dev", "--mode", "bogus", "--json", env=env)
         if bad_mode.returncode == 0:
@@ -2102,7 +1655,7 @@ def validate_agy_managed_host_scenario() -> int:
         # Clean up reservation file via a fresh role for the main happy/negative path.
         wt2 = base / "repo-wt2"
         subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", "wt-worker", str(wt2)], check=True, capture_output=True)
-        bind2 = run_keel(wt2, "chat", "role", "--set", "worker", env=env)
+        bind2 = run_keel(wt2, "role", "--set", "worker", env=env)
         if bind2.returncode != 0:
             report(f"agy-managed-host: bind worker failed: {bind2.stderr or bind2.stdout}")
             return 1
@@ -2365,70 +1918,6 @@ fs.unlinkSync = (file) => {
             report(f"agy-managed-host: second successor prompt repeated handover note: {succ_prompts[1]!r}")
             return 1
 
-        # 12) Drain delivers an unread waking chat record to worker.
-        add_m = run_keel(repo, "chat", "group", "add", "team", "worker", env=env)
-        if add_m.returncode != 0:
-            report(f"agy-managed-host: add worker to group failed: {add_m.stderr or add_m.stdout}")
-            return 1
-        post_msg = run_keel(repo, "chat", "post", "team", "@worker please verify drain", env=env)
-        if post_msg.returncode != 0:
-            report(f"agy-managed-host: chat post failed: {post_msg.stderr or post_msg.stdout}")
-            return 1
-        drained = run_keel(wt2, "agy", "drain", "--repo", str(wt2), "--role", "worker", "--json", env=env)
-        if drained.returncode != 0:
-            report(f"agy-managed-host: drain failed: {drained.stderr or drained.stdout}")
-            return 1
-        drain_data = json.loads(drained.stdout)
-        deliveries = drain_data.get("deliveries", [])
-        if not deliveries or deliveries[0].get("state") != "delivered":
-            report(f"agy-managed-host: drain expected delivered entry, got {drain_data!r}")
-            return 1
-
-        # 13) keel tick wakes managed AGY role without Claude wakeEnded and captures structured todo result offline.
-        todo_res = run_keel(repo, "chat", "todo", "team", "--assignee", "worker", "Compute AGY result", "--json", env=env)
-        if todo_res.returncode != 0:
-            report(f"agy-managed-host: chat todo failed: {todo_res.stderr or todo_res.stdout}")
-            return 1
-        todo_id = json.loads(todo_res.stdout).get("id")
-        if not todo_id:
-            report(f"agy-managed-host: chat todo returned no id: {todo_res.stdout!r}")
-            return 1
-        # Plant a fake asleep Claude CLI entry for worker to prove wakeEnded skips managed AGY roles.
-        asleep_dir = worker_json.parent.parent / "asleep"
-        asleep_dir.mkdir(parents=True, exist_ok=True)
-        (asleep_dir / "worker.json").write_text(
-            json.dumps({"role": "worker", "cli": True, "session": "claude-should-not-wake", "worktree": str(wt2)}),
-            encoding="utf-8",
-        )
-        st = json.loads(state_file.read_text(encoding="utf-8"))
-        st["nextBehavior"] = {"replyText": json.dumps({"taskId": todo_id, "result": "AGY_RESULT_42"})}
-        state_file.write_text(json.dumps(st), encoding="utf-8")
-
-        tick_res = run_keel(wt2, "tick", "--repo", str(wt2), "--json", env=env)
-        if tick_res.returncode != 0:
-            report(f"agy-managed-host: keel tick failed: {tick_res.stderr or tick_res.stdout}")
-            return 1
-        tick_data = json.loads(tick_res.stdout)
-        agy_entries = tick_data.get("agy") or []
-        if not any(e.get("role") == "worker" and e.get("record") == todo_id and e.get("state") == "delivered" for e in agy_entries):
-            report(f"agy-managed-host: keel tick missing delivered agy entry: {tick_data!r}")
-            return 1
-        if any(w.get("role") == "worker" for w in (tick_data.get("woken") or [])):
-            report(f"agy-managed-host: managed AGY role leaked into Claude wakeEnded: {tick_data!r}")
-            return 1
-
-        show_res = run_keel(wt2, "chat", "show", todo_id, "--json", env=offline_env)
-        if show_res.returncode != 0:
-            report(f"agy-managed-host: offline chat show failed: {show_res.stderr or show_res.stdout}")
-            return 1
-        show_data = json.loads(show_res.stdout)
-        if show_data.get("delivery", {}).get("state") != "acknowledged":
-            report(f"agy-managed-host: chat show expected delivery.state=acknowledged, got {show_data!r}")
-            return 1
-        if show_data.get("result", {}).get("text") != "AGY_RESULT_42" or show_data.get("result", {}).get("sessionId") != sid2:
-            report(f"agy-managed-host: chat show missing structured AGY result, got {show_data!r}")
-            return 1
-
         # 14) capabilities and doctor report host.managedRoles at manual for agy.
         cap_res = run_keel(wt2, "capabilities", "--target", "agy", "--json", env=offline_env)
         if cap_res.returncode != 0:
@@ -2455,8 +1944,5 @@ fs.unlinkSync = (file) => {
 
         if _validate_shared_role_ownership(base, repo, wt2, worker_json, state_file, env) != 0:
             return 1
-        if _validate_portable_managed_receipts(repo, worker_json, todo_id, offline_env) != 0:
-            return 1
-
     print("agy-managed-host scenario passed.")
     return 0

@@ -1,5 +1,7 @@
 # Codex acceptance record — issues #178 and #183
 
+This document records historical host validation. For current entry points and deployment upgrades, use the [team runbook](cli-team.md).
+
 Observed 2026-10-01, Keel source/CLI 5.84.0, Codex CLI 0.159.3, macOS 26.6.2 arm64. These are observations of this environment, not permanent capability declarations.
 
 ## What was found and fixed
