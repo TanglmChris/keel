@@ -1,4 +1,4 @@
-<!-- keel:start version=6.0.0-rc.2 -->
+<!-- keel:start version=6.0.0-rc.3 -->
 ## Keel Bootstrap
 
 - Start every session with `keel context`; OpenSpec artifacts and Git are the durable authority, and memory or transcripts may only inform.

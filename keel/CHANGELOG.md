@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 6.0.0-rc.3 - Predictable initialization and native AGY dispatch recovery
+
+- Use the initially selected OpenSpec for Keel-driven project generation. Native version checks remain available to explicit OpenSpec updates (#589).
+- Preserve an unsubmitted AGY attempt when native session resume or configuration fails. Retrying an original attempt after recovery can submit its first prompt, while previously recorded uncertain prompts remain guarded (#544).
+- The prerelease is available through the opt-in `retirement` npm alias.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.3; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 6.0.0-rc.2 - Native approval observation and OpenSpec compatibility
 
 - The portable result query exposes read-only native Codex approval waits when callers opt in with `--observe` (#544).
