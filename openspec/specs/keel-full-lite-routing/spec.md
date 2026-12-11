@@ -8,26 +8,37 @@ Define how the Full/Lite routing rule reaches the agent that makes the decision,
 
 ### Requirement: The routing rule reaches the agent that makes the decision
 
-The block `keel --init` installs MUST state the Full/Lite routing rule: which work takes the
-complete OpenSpec flow, which takes the local one, the size heuristic that separates them, and
-that a project may declare the paths the heuristic gets wrong. Routing is the first decision of a
-session and decides whether an OpenSpec change is created at all, so a rule reachable only from
-Keel's own README is reachable only by an agent that already went looking. Keel MUST NOT claim to
-enforce routing: the decision precedes the change, so no gate can bind to it, and what Keel
-provides is that the rule and the project's exceptions are in front of the agent when it decides.
+The bootstrap installed by `keel --init` MUST tell the agent to default to Lite for ordinary,
+reversible work with locally verifiable impact. That work can use existing native tools and
+behavior checks without a complete OpenSpec change. Diff size and module spread are reasons to
+review impact. They MUST be insufficient on their own to require Full.
+
+The rule MUST direct high-risk work to Full, including material permission or data boundaries,
+public contracts, architecture, protocol or state changes, migrations and irreversible external
+effects. It MUST preserve explicit requests for Full and the project rules that require it.
+The rule MUST defer to the current contract when work already belongs to a selected task.
+
+Keel MUST NOT claim to enforce the initial choice. The bootstrap, source protocol and user
+guidance carry the rule to the agent that decides.
 
 #### Scenario: A consuming repository receives the routing rule
 - **WHEN** `keel --init` writes its block into a repository's `AGENTS.md`
-- **THEN** the installed block states both modes, the size heuristic, and that a project may
-  declare exceptions
-- **AND THEN** the block stays inside its declared line budget, so the rule is carried in one line
-  rather than by relaxing the budget that keeps the block resident
+- **THEN** the installed block states the Lite default, high-risk Full routing, the advisory role of size, and the project path exception
+- **AND THEN** the rule fits on one line within the existing line and byte budgets
+
+#### Scenario: Impact decides the mode for fresh work
+- **WHEN** an ordinary, reversible change spans several files or modules and its effect is locally verifiable
+- **THEN** the guidance permits Lite without an OpenSpec change
+- **AND THEN** the same guidance routes a small permission or migration change to Full
+
+#### Scenario: A selected task retains its contract
+- **WHEN** work is already covered by a selected task with an active contract
+- **THEN** the guidance requires following that contract and its gates
 
 #### Scenario: Routing is carried and not gated
 - **WHEN** work is routed to either mode
 - **THEN** no Keel gate accepts or refuses that routing decision
-- **AND THEN** nothing reports routing as verified, because a decision taken before any change
-  exists has nothing to verify it against
+- **AND THEN** no Keel surface reports the initial routing decision as verified
 
 ### Requirement: A project declares the paths the size heuristic gets wrong
 

@@ -520,34 +520,31 @@ merges that way; it reports what you declared.
 
 ### Full vs Lite
 
-Use **Full mode** (the OpenSpec flow above) for new features, interface or protocol changes,
-cross-module work, or anything over ~3 files / 100 lines. Use **Lite mode** for local fixes,
-small scripts, docs, or tests with no interface change and locally provable impact; Lite does
-not write OpenSpec state. The rule is in the block `keel --init` installs, because routing is
-the first decision of a session and a rule reachable only from this README is reachable only by
-an agent that already went looking.
+Default to **Lite mode** for ordinary, reversible work with locally verifiable impact. Keep the
+scope clear and check the behavior with the project's tools. A mechanical rename across twenty
+files can use Lite without creating an OpenSpec change. Size and module spread prompt a review of
+the actual impact.
 
-The size bar is a proxy for risk, not risk itself, and some repositories invert it: an
-append-only record whose schema change is a one-field diff can be the highest-risk change in the
-project, and a mechanical rename across twenty files the lowest. Declare the paths the heuristic
-gets wrong, each with the reason it is wrong:
+Use **Full mode** (the OpenSpec flow above) when the work changes permission or data boundaries,
+public contracts, architecture, protocols or state machines, or involves migrations or irreversible
+external actions. A one-field change to the schema of an append-only record can require Full.
+Follow the selected task's existing contract and gates when continuing in-progress work.
+
+Use Full when the owner requests it or a project rule requires it. Declare paths that always
+require Full, with the reason for each.
 
 ```yaml
 full_mode_paths:
   - results/experiments.jsonl: append-only; a one-field diff is not revertible
 ```
 
-`keel context` reports what is declared, so the exception arrives at the decision, and
-`keel --doctor` reports the declaration's health. There is deliberately **no key for the
-opposite direction**: every declaration in that file removes a confirmation and never a gate, and
-an entry that held work *out* of the flow would be the first to break that. Keel gates no routing
-decision either — routing decides whether a change exists, so there is nothing for a gate to bind
-to; what Keel does is make sure the rule and your exceptions are in front of the agent when it
-decides.
+`keel context` reports these paths at session start, and `keel --doctor` checks the declaration.
+An unreadable declaration routes all work through Full until corrected. The installed bootstrap
+carries the rule to the agent at the point of decision. Keel's task gates apply to selected task
+contracts.
 
-An accepted native plan mode plan is session state. A decision in it that affects scope, completion,
-or execution boundaries goes into proposal/design/specs/tasks before implementation; the session
-plan itself is never execution authority.
+Native plan mode can help with either workflow. In Full, record decisions about scope,
+completion, or execution boundaries in the OpenSpec artifacts before implementation.
 
 ### How much guidance the agent loads
 
