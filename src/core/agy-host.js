@@ -9,6 +9,7 @@ const store = require('./chat/store');
 const managedOwner = require('./managed-role-owner');
 
 const VALID_MODES = new Set(['default', 'accept-edits', 'auto', 'plan']);
+const TURN_LIMIT_REASONS = new Set(['max_tokens', 'max_turn_requests']);
 const DEFAULT_CONTROL_TIMEOUT_MS = 15000;
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
 const USAGE = 'Usage: keel agy list|status|start|deliver|result|handover|drain [--repo path] [--role name] [--mode default|accept-edits|auto|plan] [--model id] [--record id] [--text prompt] [--note text] [--timeout ms] [--json]';
@@ -317,7 +318,10 @@ function deliveryReceipt(recorded, recordId) {
   const claim = claims[recordId];
   const missingWorkflowSession = claim?.expectResult === true
     && (typeof claim.sessionId !== 'string' || !claim.sessionId.trim());
-  if (claim?.record !== recordId || missingWorkflowSession
+  const invalidStopReason = Object.hasOwn(claim ?? {}, 'stopReason')
+    && (claim.expectResult !== true || claim.state !== 'delivered' || Object.hasOwn(claim, 'result')
+      || !TURN_LIMIT_REASONS.has(claim.stopReason));
+  if (claim?.record !== recordId || missingWorkflowSession || invalidStopReason
       || !['pending', 'permission-blocked', 'delivered'].includes(claim.state)) {
     return { ...delivery, state: 'unknown' };
   }
@@ -348,6 +352,10 @@ function workflowResult(where, role, record) {
     if (claim?.expectResult !== true) return report(receipt, 'unavailable', 'no-result-enabled-receipt');
     if (receipt.state === 'pending') return report(receipt, 'unknown', 'submission-unknown');
     if (receipt.state === 'permission-blocked') return report(receipt, 'unavailable', 'permission-blocked');
+    if (TURN_LIMIT_REASONS.has(claim.stopReason)) {
+      const execution = {state: 'blocked', reason: 'resource-exhausted'};
+      return report({ ...receipt, execution }, 'unavailable', 'turn-failed');
+    }
     if (typeof result !== 'string' || !result.trim()) return report(receipt, 'unavailable', 'no-valid-final-result');
     return { ...receipt, resultObservation: { state: 'available', text: result } };
   } catch {
@@ -838,18 +846,23 @@ async function run(rawArgs) {
           return 1;
         }
 
-        if (promptRes?.stopReason !== 'end_turn') {
-          throw Error(`AGY ACP prompt did not complete with end_turn (got ${promptRes?.stopReason || 'unknown'}); pending claim retained`);
+        const stopReason = promptRes?.stopReason;
+        const limited = options.expectResult && TURN_LIMIT_REASONS.has(stopReason);
+        if (stopReason !== 'end_turn' && !limited) {
+          throw Error(`AGY ACP prompt did not complete with end_turn (got ${stopReason || 'unknown'}); pending claim retained`);
         }
 
-        const parsedResult = resultIdentity ? parseTaskResultEnvelope(captured.text, options.record, resultIdentity) : null;
+        const parsedResult = resultIdentity && !limited
+          ? parseTaskResultEnvelope(captured.text, options.record, resultIdentity)
+          : null;
         deliveries[options.record] = {
           ...claim,
           state: 'delivered',
+          ...(limited ? { stopReason } : {}),
           ...(parsedResult !== null ? { result: parsedResult } : {}),
         };
         recorded.deliveries = deliveries;
-        if (recorded.note) recorded.note = null;
+        if (recorded.note && !limited) recorded.note = null;
         store.writeJsonAtomic(where, file, recorded);
 
         const out = {

@@ -164,7 +164,9 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
 
 - `delivery.state` reports `acknowledged`, `unobserved`, or `unknown`.
 - `execution.state` reports `running`, `completed`, `failed`, `blocked`, or `unknown` based on
-  available evidence. A typed Codex quota failure or AGY permission block includes a reason.
+  available evidence. Typed Codex quota failures and AGY ACP `max_tokens` or `max_turn_requests` stops report
+  `blocked` with reason `resource-exhausted`. AGY permission blocks report `permission-blocked`.
+  A stored turn limit remains visible offline. Partial text from that turn is unavailable as a result.
 - `result.state` reports `available`, `pending`, `unavailable`, or `unknown`. Only `available`
   includes `text`.
 
