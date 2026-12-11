@@ -1,5 +1,14 @@
 # Keel Changelog
 
+## 5.235.0 - Bounded session startup and portable workflow execution
+
+- Keep SessionStart focused on task continuity. Defer the repository-wide local-only inventory, reserve time within the host deadline, and distinguish timeout, nonzero exit and empty output (#600).
+- Support portable managed Codex and AGY workflow delivery and result queries. Recover the original acknowledged Codex turn after a lost native reply on verified Codex 0.175.0 and 0.177.1, including offline confirmation after the receipt is saved (#544).
+- Default ordinary work to a lightweight workflow and preserve stronger evidence and authority checks for changes that need them (#544).
+- Require Node.js 22.20.0 or newer. The CLI reports the running and required versions if the runtime is too old. The repository runs its full gate at the stated floor.
+- Archive an isolated Codex-to-AGY continuation acceptance case. The owner approved publication before production-host verification. Deployment verification follows the release (#544).
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 5.235.0; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 5.234.2 - Codex single-host workflow operations and original results
 
 - Add the opt-in `keel-codex-workflow/v1` contract for independently registered Codex 0.173.0 hosts. It exposes supported capabilities, preserves the original same-ID delivery receipt, and allows the original attempt to be inspected without Chat (#544, #585).

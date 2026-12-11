@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from validation.common import report, run_keel, write_text
+from validation.common import ROOT, report, run_keel, run_session_start_hook, session_start_context, write_text
 
 
 def _git_env() -> dict[str, str]:
@@ -1050,6 +1050,9 @@ def validate_context_warns_local_only_scenario() -> int:
         r.git("checkout", "-q", "main")
         (r.repo / "seed").write_text("changed\n", encoding="utf-8")
         r.git("stash", "push", "-q")
+        other = base / "linked"
+        r.git("worktree", "add", "--detach", str(other), "main")
+        (other / "untracked").write_text("unrelated startup diagnostics\n", encoding="utf-8")
         wrap, log = _git_wrapper(base)
         found = json.loads(run_keel(r.repo, "context", "--json", env=wrap).stdout)
         warning = [w for w in found.get("warnings", []) if "keel sync status" in w]
@@ -1066,6 +1069,39 @@ def validate_context_warns_local_only_scenario() -> int:
                 return 1
         if _logged(log, "ls-remote") or _logged(log, "fetch"):
             report(f"{label} keel context touched the network.")
+            return 1
+        log.unlink()
+        hook = run_session_start_hook(
+            r.repo, {"hook_event_name": "SessionStart", "source": "startup"},
+            keel_cli=f'node "{ROOT / "bin" / "keel.js"}"', extra_env=wrap,
+        )
+        if hook.returncode != 0:
+            report(f"{label} SessionStart returned {hook.returncode}.")
+            return 1
+        checks = _logged(log, "status")
+        if len(checks) != 1:
+            report(f"{label} startup scanned the repository inventory: {checks}")
+            return 1
+        projected = session_start_context(hook) or ""
+        selection = found.get("selection")
+        if found["status"] == "ready" and selection:
+            task = "#" + selection["task"] if selection.get("task") else ""
+            expected_status = f"context ready: {selection['change']}{task}"
+            expected_next = f"next action: {found['nextAction']['kind']}"
+        else:
+            expected_status = f"context status: {found['status']}."
+            expected_next = "keel context"
+        if expected_status not in projected:
+            report(f"{label} the startup projection changed the context status.")
+            return 1
+        if expected_next not in projected:
+            report(f"{label} the startup projection changed the next action.")
+            return 1
+        if "Only on this machine" in projected:
+            report(f"{label} the startup projection emitted a repository inventory.")
+            return 1
+        if _logged(log, "stash"):
+            report(f"{label} startup inspected repository stashes.")
             return 1
         r.git("remote", "remove", "origin")
         none = _context(r)

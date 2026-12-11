@@ -1263,7 +1263,7 @@ HUMAN_BRANCH_TOKENS = {
     "ambiguous": ("ambiguous", "keel context"),
     "missing-CLI": ("missing or incompatible", "keel context"),
     "malformed": ("malformed", "keel context"),
-    "timeout": ("failed or timed out", "keel context"),
+    "timeout": ("timed out", "keel context"),
 }
 
 
@@ -1512,6 +1512,34 @@ def validate_native_plugin_session_start_scenario() -> int:
             report(repr(malformed_context))
             return 1
 
+        for name, script, expected in (
+            ("process-exit", "process.stderr.write('private error'); process.exitCode = 23;", "exited with code 23"),
+            ("empty-output", "process.stdout.write('   ');", "returned no output"),
+            (
+                "shared-budget",
+                "setTimeout(() => console.log('{}'), 1100);",
+                "timed out",
+            ),
+        ):
+            version = "console.log('keel 3.0.0');"
+            if name == "shared-budget":
+                version = "setTimeout(() => console.log('keel 3.0.0'), 700);"
+            stub = tmp / f"{name}.js"
+            write_text(stub, f"if (process.argv.includes('--version')) {{ {version} }} else {{ {script} }}\n")
+            failed = run_session_start_hook(
+                ready_repo, codex_event, keel_cli=f'node "{stub}"', timeout_ms=1500,
+            )
+            if failed.returncode != 0:
+                report(f"startup failure diagnostics for {name} blocked the session: exit {failed.returncode}.")
+                return 1
+            for payload in (session_start_context(failed), session_start_message(failed)):
+                if expected not in (payload or ""):
+                    report(f"startup failure diagnostics for {name} should say {expected!r}: {payload!r}.")
+                    return 1
+                if "private error" in payload:
+                    report(f"startup failure diagnostics for {name} copied subprocess output.")
+                    return 1
+
         hang_cli = tmp / "hang.js"
         write_text(
             hang_cli,
@@ -1531,7 +1559,7 @@ def validate_native_plugin_session_start_scenario() -> int:
         if (
             hang_result.returncode != 0
             or not hang_context
-            or "failed or timed out" not in hang_context
+            or "timed out" not in hang_context
             or SESSION_START_DISCLOSURE not in hang_context
         ):
             report("native-plugin-session-start timeout fallback failed.")
