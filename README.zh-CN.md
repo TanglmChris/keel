@@ -19,7 +19,9 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 同级字段 `delivery.state` 返回 `acknowledged`（本机已记录原生投递确认）、
 `unknown`（提交结果不明）或 `unobserved`（本机没有可用证据）。
 确认回执能证明执行端收到了投递。实际执行、完成和验收各自需要相应证据。
-查询显式工作流的原执行时，运行 `keel workflow result --role <role> --record <attempt-id> --json`。
+用 `keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`
+向托管 Codex 或 AGY 角色派发显式工作流。
+查询原执行时，运行 `keel workflow result --role <role> --record <attempt-id> --json`。
 同一条命令可查询 Codex 或 AGY 的投递、执行和原结果。参见[团队运行手册](docs/cli-team.zh-CN.md)。
 
 ### 宿主什么时候接收任务

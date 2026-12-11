@@ -521,12 +521,13 @@ function parseArgs(rawArgs) {
   return options;
 }
 
-function deliverRecord(worktree, role, record, prompt) {
+function deliverRecord(worktree, role, record, prompt, {expectResult = false} = {}) {
   return new Promise((resolve) => {
     const promptTimeout = envMs('KEEL_AGY_PROMPT_TIMEOUT_MS', DEFAULT_PROMPT_TIMEOUT_MS);
     execFile(process.execPath, [
       path.resolve(__dirname, '../../bin/keel.js'), 'agy', 'deliver',
       '--repo', worktree, '--role', role, '--record', record, '--text', prompt, '--json',
+      ...(expectResult ? ['--expect-result'] : []),
     ], { encoding: 'utf8', timeout: promptTimeout + 15000 }, (error, stdout, stderr) => {
       if (stdout && stdout.trim()) {
         try {
@@ -725,6 +726,9 @@ async function run(rawArgs) {
         if (!options.record || !options.text) throw Error('deliver needs --record and --text');
         const existing = deliveryReceipt(recorded, options.record);
         if (existing.state === 'delivered') {
+          if (options.expectResult && recorded.deliveries[options.record].expectResult !== true) {
+            throw Error('attempt was already delivered without a workflow result');
+          }
           const out = { state: 'already-delivered', role: recorded.role, sessionId: existing.sessionId, record: options.record, ...(existing.result !== undefined ? { result: existing.result } : {}) };
           process.stdout.write((options.json ? JSON.stringify(out) : `AGY delivery ${options.record}: already-delivered`) + '\n');
           return 0;
@@ -751,6 +755,9 @@ async function run(rawArgs) {
       if (options.action === 'deliver') {
         const underLock = deliveryReceipt(recorded, options.record);
         if (underLock.state === 'delivered') {
+          if (options.expectResult && recorded.deliveries[options.record].expectResult !== true) {
+            throw Error('attempt was already delivered without a workflow result');
+          }
           const out = { state: 'already-delivered', role: recorded.role, sessionId: underLock.sessionId, record: options.record, ...(underLock.result !== undefined ? { result: underLock.result } : {}) };
           process.stdout.write((options.json ? JSON.stringify(out) : `AGY delivery ${options.record}: already-delivered`) + '\n');
           return 0;
@@ -912,6 +919,7 @@ module.exports = {
   recordedDelivery,
   collectTaskResult,
   workflowResult,
+  deliverRecord,
   connectAcp,
   VALID_MODES,
 };

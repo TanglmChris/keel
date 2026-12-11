@@ -108,6 +108,7 @@ Usage:
   keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel patrol [--issues <file>] [--idle <dur>] [--since-last [--notify]] [--nudge] [--json] [--repo <path>]   (the coordinator's patrol; keel patrol task prints its schedule)
+  keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--json]
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|drain|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
@@ -3552,7 +3553,7 @@ function runAction(options) {
 
 function main() {
   if (process.argv[2] === "workflow") {
-    require("../src/core/workflow-result").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
+    require("../src/core/workflow").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
   if (process.argv[2] === "codex") {
