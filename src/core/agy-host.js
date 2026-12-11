@@ -531,6 +531,7 @@ function deliverRecord(worktree, role, record, prompt, {expectResult = false} = 
 
 async function run(rawArgs) {
   let client = null;
+  let promptCleanup = null;
   let lock = null;
   let registrationLock = null;
   try {
@@ -752,9 +753,8 @@ async function run(rawArgs) {
           prompt: [{ type: 'text', text: prompt }],
         }, promptTimeoutMs);
         const captured = client.turnCapture();
-        try { await client.call('session/close', { sessionId: recorded.sessionId }, controlTimeoutMs); } catch {}
-        await client.close();
-        client = null;
+        // Record the reply before shutdown can delay or discard it.
+        promptCleanup = { sessionId: recorded.sessionId, timeout: controlTimeoutMs };
 
         if (captured.permissionRequests.length > 0) {
           deliveries[options.record] = {
@@ -847,6 +847,10 @@ async function run(rawArgs) {
     return 1;
   } finally {
     if (client) {
+      if (promptCleanup) {
+        const { sessionId, timeout } = promptCleanup;
+        try { await client.call('session/close', { sessionId }, timeout); } catch {}
+      }
       try { await client.close(); } catch {}
     }
     releaseRoleLock(lock);
