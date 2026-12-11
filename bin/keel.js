@@ -108,6 +108,8 @@ Usage:
   keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel patrol [--issues <file>] [--idle <dur>] [--since-last [--notify]] [--nudge] [--json] [--repo <path>]   (the coordinator's patrol; keel patrol task prints its schedule)
+  keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
+  keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--json]
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|drain|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)
@@ -118,8 +120,9 @@ Usage:
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]
   keel agy list [--repo <path>] [--json]               (read local managed AGY role registrations offline)
-  keel agy status|start|deliver|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
+  keel agy status|start|deliver|result|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
   keel agy status [--repo <path>] --role <role> --record <id> [--json]   (read the durable AGY delivery receipt locally)
+  keel agy result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read a saved explicit AGY attempt result locally)
   keel tick [--repo <path>] [--json]                   (one model-free step for a host scheduler; keel tick task prints the job)
   keel openspec [args...]
   keel --init [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update]
@@ -3549,6 +3552,16 @@ function runAction(options) {
 }
 
 function main() {
+  const minimumNode = PACKAGE_JSON.engines.node.slice(2);
+  if (compareVersions(process.versions.node, minimumNode) < 0) {
+    process.stderr.write(`keel: requires Node.js ${minimumNode} or newer (running ${process.versions.node}).\n`);
+    return 1;
+  }
+
+  if (process.argv[2] === "workflow") {
+    require("../src/core/workflow").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
+    return 0;
+  }
   if (process.argv[2] === "codex") {
     require("../src/core/codex-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;

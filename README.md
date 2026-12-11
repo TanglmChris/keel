@@ -5,7 +5,7 @@
 > Execution and coordination for AI coding agents — Claude Code, Codex, OpenCode, DSH, and AGY.
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![Node](https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen.svg)
+![Node](https://img.shields.io/badge/node-%3E%3D22.20.0-brightgreen.svg)
 ![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH%20%C2%B7%20AGY-blue.svg)
 
 ## What Keel is for
@@ -23,6 +23,10 @@ original ID, open/closed chat state and any closure record. The sibling
 `unknown` for an ambiguous submission or `unobserved` when no local evidence
 is available. An acknowledgement confirms delivery to the execution host.
 Work, completion and acceptance each require their own evidence.
+Submit an explicit attempt to a managed Codex or AGY role with
+`keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`.
+For its result, run `keel workflow result --role <role> --record <attempt-id> --json`.
+The same command reports delivery, execution, and the original result for Codex or AGY.
 See the [team runbook](docs/cli-team.md).
 
 ### When a host receives work
@@ -42,8 +46,7 @@ switching harnesses and models at tick boundaries and recovering automatically
 from usage exhaustion within configured permissions and budgets. It also calls
 for lightweight ordinary work, stronger checks for higher risk, and OpenSpec
 as one selectable workflow. The task query above has shipped.
-Automatic cross-harness continuation and risk-based workflow selection remain
-in implementation under [#544](https://github.com/TanglmChris/keel/issues/544).
+Automatic cross-harness continuation remains in implementation under [#544](https://github.com/TanglmChris/keel/issues/544).
 Active tasks follow their existing contracts.
 
 ### OpenSpec execution today
@@ -75,7 +78,7 @@ OpenSpec schema, the overlay on OpenSpec's workflow skills, and on Claude the pl
 
 ## Requirements
 
-Node.js `>=20.19.0` (the bundled OpenSpec CLI needs it).
+Keel requires Node.js `>=22.20.0`. Upgrade an older Node installation before updating Keel.
 
 ## Install
 
@@ -520,34 +523,32 @@ merges that way; it reports what you declared.
 
 ### Full vs Lite
 
-Use **Full mode** (the OpenSpec flow above) for new features, interface or protocol changes,
-cross-module work, or anything over ~3 files / 100 lines. Use **Lite mode** for local fixes,
-small scripts, docs, or tests with no interface change and locally provable impact; Lite does
-not write OpenSpec state. The rule is in the block `keel --init` installs, because routing is
-the first decision of a session and a rule reachable only from this README is reachable only by
-an agent that already went looking.
+Default to **Lite mode** for ordinary, reversible work with locally verifiable impact. Keep the
+scope clear and check the behavior with the project's tools. A mechanical rename across twenty
+files can use Lite without creating an OpenSpec change. Size and module spread prompt a review of
+the actual impact.
 
-The size bar is a proxy for risk, not risk itself, and some repositories invert it: an
-append-only record whose schema change is a one-field diff can be the highest-risk change in the
-project, and a mechanical rename across twenty files the lowest. Declare the paths the heuristic
-gets wrong, each with the reason it is wrong:
+Use **Full mode** (the OpenSpec flow above) when the work changes permission or data boundaries,
+public contracts, architecture, protocols or state machines, or involves migrations or irreversible
+external actions. A one-field change to the schema of an append-only record can require Full.
+Follow the selected task's existing contract and gates when continuing in-progress work.
+
+Use Full when the owner requests it or a project rule requires it. Declare paths that always
+require Full, with the reason for each.
 
 ```yaml
 full_mode_paths:
   - results/experiments.jsonl: append-only; a one-field diff is not revertible
 ```
 
-`keel context` reports what is declared, so the exception arrives at the decision, and
-`keel --doctor` reports the declaration's health. There is deliberately **no key for the
-opposite direction**: every declaration in that file removes a confirmation and never a gate, and
-an entry that held work *out* of the flow would be the first to break that. Keel gates no routing
-decision either — routing decides whether a change exists, so there is nothing for a gate to bind
-to; what Keel does is make sure the rule and your exceptions are in front of the agent when it
-decides.
+`keel context` reports these paths at session start, and `keel --doctor` checks the declaration.
+An unreadable declaration routes all work through Full until corrected. The installed bootstrap
+carries the rule to the agent at the point of decision. Keel's task gates apply to selected task
+contracts.
 
-An accepted native plan mode plan is session state. A decision in it that affects scope, completion,
-or execution boundaries goes into proposal/design/specs/tasks before implementation; the session
-plan itself is never execution authority.
+Native plan mode can help with either workflow. An accepted plan remains session state. In Full,
+record decisions about scope, completion, or execution boundaries in proposal/design/specs/tasks
+before implementation. The selected task contract supplies execution authority.
 
 ### How much guidance the agent loads
 

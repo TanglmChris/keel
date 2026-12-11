@@ -25,10 +25,19 @@ function roleNames(where, role) {
   return [current, ...former];
 }
 
+function findRegistration(where, host, names) {
+  const directory = path.join(where.root, `${host}-roles`);
+  return names.find(name => registrationExists(path.join(directory, `${name}.json`)));
+}
+
+function registeredHosts(where, role) {
+  const names = roleNames(where, role);
+  return Object.keys(HOST_NAMES).filter(host => findRegistration(where, host, names));
+}
+
 function assertNoCompetingRegistration(where, role, host, names = roleNames(where, role)) {
   const other = host === "codex" ? "agy" : "codex";
-  const directory = path.join(where.root, `${other}-roles`);
-  const registered = names.find(name => registrationExists(path.join(directory, `${name}.json`)));
+  const registered = findRegistration(where, other, names);
   if (registered) {
     throw Error(`managed role ownership conflict for ${role}: ${HOST_NAMES[other]} has a registration for ${registered}; refusing ${HOST_NAMES[host]} operation`);
   }
@@ -61,4 +70,4 @@ function acquireRegistration(where, role, host) {
   }
 }
 
-module.exports = { assertNoCompetingRegistration, acquireRegistration };
+module.exports = { assertNoCompetingRegistration, acquireRegistration, registeredHosts };

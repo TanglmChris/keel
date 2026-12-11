@@ -5,7 +5,7 @@
 > 面向 AI 编码 agent 的执行与协作，支持 Claude Code、Codex、OpenCode、DSH 和 AGY。
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
-![Node](https://img.shields.io/badge/node-%3E%3D20.19.0-brightgreen.svg)
+![Node](https://img.shields.io/badge/node-%3E%3D22.20.0-brightgreen.svg)
 ![Targets](https://img.shields.io/badge/targets-Claude%20Code%20%C2%B7%20Codex%20%C2%B7%20OpenCode%20%C2%B7%20DSH%20%C2%B7%20AGY-blue.svg)
 
 ## Keel 是做什么的
@@ -19,7 +19,10 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 同级字段 `delivery.state` 返回 `acknowledged`（本机已记录原生投递确认）、
 `unknown`（提交结果不明）或 `unobserved`（本机没有可用证据）。
 确认回执能证明执行端收到了投递。实际执行、完成和验收各自需要相应证据。
-参见[团队运行手册](docs/cli-team.zh-CN.md)。
+用 `keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`
+向托管 Codex 或 AGY 角色派发显式工作流。
+查询原执行时，运行 `keel workflow result --role <role> --record <attempt-id> --json`。
+同一条命令可查询 Codex 或 AGY 的投递、执行和原结果。参见[团队运行手册](docs/cli-team.zh-CN.md)。
 
 ### 宿主什么时候接收任务
 
@@ -35,7 +38,7 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 [#535](https://github.com/TanglmChris/keel/issues/535) 定下的目标是在 tick 边界切换宿主和模型，
 并在已配置的权限和预算内从 usage 耗尽等异常自动续接。普通任务默认轻量，高风险任务加强检查，
 OpenSpec 成为可选工作流之一。上面的任务查询已经发布。
-跨宿主自动接续和按风险选择流程仍由 [#544](https://github.com/TanglmChris/keel/issues/544) 实施。
+跨宿主自动接续仍由 [#544](https://github.com/TanglmChris/keel/issues/544) 实施。
 在途任务继续遵守原有契约。
 
 ### 当前的 OpenSpec 执行流程
@@ -59,7 +62,7 @@ OpenSpec 工作流 skill 上的 overlay，以及在 Claude 上写入 `.claude/se
 
 ## 环境要求
 
-Node.js `>=20.19.0`（内置的 OpenSpec CLI 需要）。
+Keel 需要 Node.js `>=22.20.0`。请先升级较旧的 Node 再更新 Keel。
 
 ## 安装
 
@@ -425,27 +428,25 @@ merge: repository:full-gate
 
 ### Full 与 Lite
 
-**Full 模式**（上面的 OpenSpec 流程）用于新功能、接口或协议变更、跨模块工作，或超过约 3 个文件 / 100 行的改动。
-**Lite 模式**用于局部修复、小脚本、文档，或不改接口、影响可局部证明的测试；Lite 不写 OpenSpec 状态。这条规则
-写在 `keel --init` 安装的块里，因为路由是一次会话的第一个决定，而一条只能从这份 README 找到的规则，只有已经
-主动去找的 agent 才找得到。
+普通、可回退、影响可在本地验证的工作默认走 **Lite 模式**。界定范围，用项目现有工具验证行为。横跨二十个文件的
+机械改名也可以走 Lite，无需创建 OpenSpec change。文件数、行数和涉及的模块数用于提示复核实际影响。
 
-体量门槛是风险的代理指标，不是风险本身，有些仓库恰好相反：一份只追加的记录，其 schema 改动只是一个字段的 diff，
-却可能是项目里风险最高的改动；而横跨二十个文件的机械改名，风险却最低。把这条经验法则判断错的路径声明出来，
-每条附上它为什么判断错：
+涉及权限或数据边界、公开契约、架构、协议、状态机变更，或涉及迁移、不可逆外部操作时，走 **Full 模式**（上面的
+OpenSpec 流程）。一份只追加记录的 schema 即使只改一个字段，也可能需要 Full。继续已选中的任务时，沿用该任务的
+契约和门禁。
+
+负责人要求完整流程，或项目规则指定时，也走 Full。可以声明始终走 Full 的路径，并为每条路径写明原因。
 
 ```yaml
 full_mode_paths:
   - results/experiments.jsonl: 只追加；一个字段的 diff 无法回退
 ```
 
-`keel context` 会报告声明了什么，这样例外会在做决定时出现，`keel --doctor` 则报告这份声明的健康状况。这里刻意
-**没有反方向的键**：那个文件里的每一项声明都只去掉一次确认、从不去掉门禁，而一个把工作挡在流程*之外*的条目
-会是第一个破坏这一点的。Keel 也不对任何路由决定设门禁——路由决定的是 change 是否存在，所以门禁没有可以绑定的
-对象；Keel 做的是确保 agent 做决定时，规则和你的例外都摆在它面前。
+`keel context` 在会话开始时报告这些路径，`keel --doctor` 检查声明。声明无法读取时，所有工作都走 Full，直至
+修正。安装的引导块会把规则放在 agent 作决定的位置。Keel 的任务门禁适用于已选中的任务契约。
 
-被接受的原生 plan mode 计划只是会话态。其中影响 scope、完成定义或执行边界的决定，要在实现之前写进
-proposal/design/specs/tasks；会话里的计划本身从来不是执行权威。
+两种流程都可以使用宿主的原生 plan mode。已接受的计划属于会话状态。Full 模式在实现之前把影响范围、完成定义或
+执行边界的决定写进 proposal/design/specs/tasks，由选中的任务契约提供执行依据。
 
 ### agent 加载多少指导
 

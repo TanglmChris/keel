@@ -32,7 +32,11 @@ try {
 // worked from, which is the one a user can catch being wrong.
 const DISCLOSURE = "to the user in your first reply";
 
-const TIMEOUT_MS = Number(process.env.KEEL_HOOK_TIMEOUT_MS || 8000) || 8000;
+// Leave time for the hook envelope before forwarding (12 s) and the host (15 s).
+const MAX_STARTUP_BUDGET_MS = 11000;
+const requestedBudget = Number(process.env.KEEL_HOOK_TIMEOUT_MS);
+const STARTUP_BUDGET_MS = Number.isFinite(requestedBudget) && requestedBudget >= 1
+  ? Math.min(Math.floor(requestedBudget), MAX_STARTUP_BUDGET_MS) : MAX_STARTUP_BUDGET_MS;
 const MAX_REASONS = 3;
 const MAX_REASON_LENGTH = 300;
 
@@ -425,8 +429,8 @@ function adoptionReport() {
 
 // The `keel` a bare command resolves, asked only when this hook ran its own
 // CLI; with no such command there is nothing to compare.
-function pathCliVersion(cwd) {
-  const probe = runKeel(cwd, ["--version"], "keel");
+function pathCliVersion(cwd, deadline) {
+  const probe = runKeel(cwd, ["--version"], "keel", deadline);
   if (probe.error || probe.status !== 0) return null;
   const match = String(probe.stdout || "").match(/\d+\.\d+\.\d+/);
   return match ? match[0] : null;
@@ -517,13 +521,30 @@ function keelCommand() {
   return { command: "keel", packaged: false };
 }
 
-function runKeel(cwd, args, cli) {
+function runKeel(cwd, args, cli, deadline) {
+  const timeout = Math.ceil(deadline - performance.now());
+  if (timeout <= 0) return { error: { code: "ETIMEDOUT" } };
   return spawnSync(`${cli} ${args.join(" ")}`, {
     cwd,
     shell: true,
     encoding: "utf8",
-    timeout: TIMEOUT_MS,
+    timeout,
+    ...(args[0] === "context"
+      ? { env: { ...process.env, KEEL_CONTEXT_PROJECTION: "session-start" } }
+      : {}),
   });
+}
+
+function contextFailure(result) {
+  const command = "`keel context --json`";
+  if (result.error?.code === "ETIMEDOUT") {
+    return `${command} timed out (startup budget ${STARTUP_BUDGET_MS} ms).`;
+  }
+  if (result.error) return `${command} could not run (${result.error.code || "spawn error"}).`;
+  if (result.signal) return `${command} stopped on ${result.signal}.`;
+  if (result.status !== 0) return `${command} exited with code ${result.status}.`;
+  if (!String(result.stdout || "").trim()) return `${command} returned no output.`;
+  return null;
 }
 
 // A degraded projection needs the human line most: a hook that fails silently
@@ -563,10 +584,10 @@ function gitCommonDir(cwd) {
 // A repository without OpenSpec gets no projection, except a note from the
 // previous shift (shift-without-role D3): checked on disk first, so the
 // common case spawns nothing.
-function shiftOnly(cwd) {
+function shiftOnly(cwd, deadline) {
   const common = gitCommonDir(cwd);
   if (!common || !fs.existsSync(path.join(common, "keel-chat", "shift"))) return 0;
-  const result = runKeel(cwd, ["context", "--json"], keelCommand().command);
+  const result = runKeel(cwd, ["context", "--json"], keelCommand().command, deadline);
   let context = null;
   try {
     context = JSON.parse(result.stdout);
@@ -584,6 +605,7 @@ function shiftOnly(cwd) {
 
 function main() {
   const input = readStdin();
+  const deadline = performance.now() + STARTUP_BUDGET_MS;
   const handed = handOff(__filename, input, 12000);
   if (handed !== null) return handed;
   let event = {};
@@ -605,11 +627,15 @@ function main() {
       : (workspacePath || process.cwd());
 
   if (!fs.existsSync(path.join(cwd, "openspec"))) {
-    return shiftOnly(cwd);
+    return shiftOnly(cwd, deadline);
   }
 
   const cli = keelCommand();
-  const version = runKeel(cwd, ["--version"], cli.command);
+  const version = runKeel(cwd, ["--version"], cli.command, deadline);
+  if (version.error?.code === "ETIMEDOUT") {
+    fallback(`\`keel --version\` timed out (startup budget ${STARTUP_BUDGET_MS} ms).`);
+    return 0;
+  }
   const versionMatch = String(version.stdout || "").match(/(\d+)\.\d+\.\d+/);
   if (
     version.error
@@ -624,9 +650,10 @@ function main() {
     return 0;
   }
 
-  const result = runKeel(cwd, ["context", "--json"], cli.command);
-  if (result.error || result.status !== 0 || !String(result.stdout || "").trim()) {
-    fallback("`keel context --json` failed or timed out.");
+  const result = runKeel(cwd, ["context", "--json"], cli.command, deadline);
+  const failure = contextFailure(result);
+  if (failure) {
+    fallback(failure);
     return 0;
   }
   let context;
@@ -718,7 +745,7 @@ function main() {
   const drift = versionReport(
     cwd,
     versionMatch[0],
-    cli.packaged ? pathCliVersion(cwd) : null
+    cli.packaged ? pathCliVersion(cwd, deadline) : null
   );
   const adoption = adoptionReport();
   if (adoption) {

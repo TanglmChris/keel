@@ -12,6 +12,25 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { loadTaskContract } = require("./task-contract");
 
+function hasGitMetadata(repo) {
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_COMMON_DIR) return true;
+  let directory = path.resolve(repo);
+  for (;;) {
+    const marker = path.join(directory, ".git");
+    try {
+      const metadata = fs.statSync(marker, { throwIfNoEntry: false });
+      if (metadata?.isFile()
+          || fs.existsSync(path.join(marker, "HEAD"))
+          || fs.existsSync(path.join(marker, "config"))) return true;
+    } catch {
+      return true;
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
+  }
+}
+
 // Nothing rewrites backslashes here. Git emits forward slashes on every
 // platform, so the rewrite normalized a separator that never arrives while
 // turning `\346` into `/346`, which is how a path declared on the first line
@@ -22,13 +41,26 @@ const { loadTaskContract } = require("./task-contract");
 // module. One implementation is the point: a baseline and a comparison that
 // disagreed about what "dirty" means, or about how a rename is represented,
 // would attribute a path nobody wrote.
-function gitPaths(repo) {
+function gitPaths(repo, { requireWorktree = false } = {}) {
   const status = spawnSync(
     "git",
     ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-    { cwd: repo, encoding: "utf8" }
+    { cwd: repo, encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }
   );
-  if (status.error || status.status !== 0) return [];
+  if (status.error || status.status !== 0) {
+    const stderr = (status.stderr || "").trim();
+    // Guard enforcement also supports a plain project directory. A confirmed
+    // non-Git directory contributes no baseline, while a broken worktree must
+    // refuse the requested scope evidence.
+    if (!requireWorktree && status.status === 128
+        && stderr === "fatal: not a git repository (or any of the parent directories): .git"
+        && !hasGitMetadata(repo)) return { paths: null };
+    const cause = stderr || status.error?.message || status.signal || `exit ${status.status}`;
+    return { problem: {
+      code: "git-status-unavailable",
+      message: `Git worktree scope is unavailable: git status failed (${cause}).`,
+    } };
+  }
   // Each record is `XY <path>`, NUL-terminated. A rename or copy is followed
   // by a second bare field holding its other endpoint — the new path first in
   // `-z`, the reverse of the ` -> ` line format. The order is immaterial:
@@ -44,7 +76,7 @@ function gitPaths(repo) {
       if (index < fields.length) paths.push(fields[index]);
     }
   }
-  return paths;
+  return { paths };
 }
 
 const MANIFEST_SCHEMA = "keel-write-guard/v1";
@@ -261,7 +293,10 @@ function startGuard(repo, options) {
   // path is hashed at this same moment, so a later comparison can tell
   // whether the task changed it again rather than only whether it stayed
   // dirty.
-  const startedDirty = gitPaths(repo).map((relative) => ({
+  const requireWorktree = existing.state === "ok" && Array.isArray(existing.manifest.startedDirty);
+  const git = gitPaths(repo, { requireWorktree });
+  if (git.problem) return guardResult("start", "refused", { problems: [git.problem] });
+  const startedDirty = git.paths?.map((relative) => ({
     path: relative,
     sha256: contentSignature(repo, relative),
   }));
@@ -272,7 +307,7 @@ function startGuard(repo, options) {
     fingerprint: loaded.contract.fingerprint,
     touch: loaded.contract.capsule.touch,
     authority: hashAuthority(repo, paths),
-    startedDirty,
+    ...(startedDirty === undefined ? {} : { startedDirty }),
   };
   fs.mkdirSync(path.join(repo, "keel"), { recursive: true });
   fs.writeFileSync(
