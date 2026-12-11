@@ -1785,6 +1785,142 @@ def _validate_portable_managed_receipts(repo, worker_json, agy_todo, env) -> int
     return 0
 
 
+def validate_agy_workflow_result_scenario() -> int:
+    label = "agy-workflow-result:"
+    with tempfile.TemporaryDirectory(prefix="keel-agy-workflow-") as raw:
+        base = Path(raw).resolve()
+        repo = base / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        subprocess.run(["git", "commit", "--allow-empty", "-qm", "workflow fixture"],
+                       cwd=repo, check=True, capture_output=True)
+        fake_agy = base / "fake-agy"
+        _write_fake_agy_acp_script(fake_agy)
+        state_file = base / "fake-agy-state.json"
+        env = _agy_cli_env(base, base / "agy-cfg")
+        env.update(KEEL_AGY_BIN=str(fake_agy), FAKE_AGY_STATE=str(state_file),
+                   KEEL_AGY_LOG_FILE=str(base / "acp.log"))
+        offline = {**env, "KEEL_AGY_BIN": str(base / "offline")}
+        bound = run_keel(repo, "chat", "role", "--set", "worker", env=env)
+        if bound.returncode:
+            report(f"{label} role binding failed: {bound.stderr}")
+            return 1
+        started = run_keel(repo, "agy", "start", "--role", "worker", "--json", env=env)
+        if started.returncode:
+            report(f"{label} native start failed: {started.stderr}")
+            return 1
+        original_session = json.loads(started.stdout)["sessionId"]
+
+        def deliver(record: str, *, env_for_call: dict[str, str] = env) -> subprocess.CompletedProcess:
+            return run_keel(repo, "agy", "deliver", "--role", "worker", "--record", record,
+                            "--expect-result", "--text", "fixture input", "--json", env=env_for_call)
+
+        def observe(record: str) -> dict:
+            found = run_keel(repo, "agy", "result", "--role", "worker", "--record", record, "--json", env=offline)
+            if found.returncode:
+                raise RuntimeError(f"{label} offline lookup failed: {found.stderr}")
+            return json.loads(found.stdout)
+
+        def next_reply(text: str) -> None:
+            state = json.loads(state_file.read_bytes())
+            state["nextBehavior"] = {"replyText": text}
+            state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        record = "external-attempt-44"
+        next_reply(json.dumps({"attemptId": record, "result": "measured fixture result"}))
+        first = deliver(record)
+        if first.returncode:
+            report(f"{label} first explicit delivery failed: {first.stderr}")
+            return 1
+        state = json.loads(state_file.read_bytes())
+        prompts = [call for call in state["calls"] if call["method"] == "session/prompt"]
+        if len(prompts) != 1:
+            report(f"{label} expected exactly one native prompt: {prompts!r}")
+            return 1
+        if record not in json.dumps(prompts[0]):
+            report(f"{label} native prompt omitted the original attempt ID.")
+            return 1
+        before = state_file.read_bytes()
+
+        receipt = observe(record)
+        if receipt.get("sessionId") != original_session:
+            report(f"{label} the result changed the original native session: {receipt}")
+            return 1
+        if receipt.get("record") != record:
+            report(f"{label} the result changed the original attempt: {receipt}")
+            return 1
+        if receipt.get("resultObservation") != {"state": "available", "text": "measured fixture result"}:
+            report(f"{label} could not read the stored result: {receipt}")
+            return 1
+
+        duplicate = deliver(record, env_for_call=offline)
+        if duplicate.returncode:
+            report(f"{label} repeated known attempt failed offline: {duplicate.stderr}")
+            return 1
+        if json.loads(duplicate.stdout)["state"] != "already-delivered":
+            report(f"{label} repeated attempt was not deduplicated: {duplicate.stdout}")
+            return 1
+        if state_file.read_bytes() != before:
+            report(f"{label} an offline query or duplicate reached ACP.")
+            return 1
+
+        next_reply(json.dumps({"attemptId": "wrong-attempt", "result": "must not be reported"}))
+        mismatch = deliver("external-attempt-45")
+        if mismatch.returncode:
+            report(f"{label} mismatch fixture did not complete delivery: {mismatch.stderr}")
+            return 1
+        if observe("external-attempt-45")["resultObservation"].get("state") != "unavailable":
+            report(f"{label} returned a result with the wrong attempt ID.")
+            return 1
+
+        registry_file = repo / ".git/keel-chat/agy-roles/worker.json"
+        claims = json.loads(registry_file.read_bytes())
+        claims["deliveries"]["damaged-attempt"] = None
+        registry_file.write_text(json.dumps(claims), encoding="utf-8")
+        before = (state_file.read_bytes(), registry_file.read_bytes())
+        rejected = deliver("damaged-attempt", env_for_call=offline)
+        if not rejected.returncode:
+            report(f"{label} damaged claim permitted another delivery.")
+            return 1
+        if "delivery claim" not in rejected.stderr:
+            report(f"{label} refusal did not name the original invalid claim: {rejected.stderr}")
+            return 1
+        if observe("damaged-attempt")["resultObservation"].get("state") != "unknown":
+            report(f"{label} an unreadable claim was not reported unknown.")
+            return 1
+        if (state_file.read_bytes(), registry_file.read_bytes()) != before:
+            report(f"{label} an uncertain claim was rewritten or reached ACP.")
+            return 1
+
+        # Each fixture keeps the exact pre-refusal bytes. Only the result
+        # source changes, so the original native session cannot be inferred.
+        intact = registry_file.read_text(encoding="utf-8")
+        for cause in ("missing original session", "null delivery map"):
+            damaged = json.loads(intact)
+            if cause == "missing original session":
+                del damaged["deliveries"][record]["sessionId"]
+            else:
+                damaged["deliveries"] = None
+            registry_file.write_text(json.dumps(damaged), encoding="utf-8")
+            before = (state_file.read_bytes(), registry_file.read_bytes())
+            if observe(record)["resultObservation"].get("state") != "unknown":
+                report(f"{label} damaged result source was accepted: {cause}.")
+                return 1
+            retry = deliver(record, env_for_call=offline)
+            if retry.returncode == 0:
+                report(f"{label} damaged result source allowed another prompt: {cause}.")
+                return 1
+            if "delivery claim" not in retry.stderr:
+                report(f"{label} damaged result source was not handled as an existing claim: {retry.stderr}")
+                return 1
+            if (state_file.read_bytes(), registry_file.read_bytes()) != before:
+                report(f"{label} damaged result source changed durable state: {cause}.")
+                return 1
+
+    report("agy-workflow-result scenario passed.")
+    return 0
+
+
 def validate_agy_managed_host_scenario() -> int:
     with tempfile.TemporaryDirectory(prefix="keel-agy-managed-") as raw:
         base = Path(raw).resolve()

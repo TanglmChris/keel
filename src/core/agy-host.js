@@ -11,7 +11,7 @@ const managedOwner = require('./managed-role-owner');
 const VALID_MODES = new Set(['default', 'accept-edits', 'auto', 'plan']);
 const DEFAULT_CONTROL_TIMEOUT_MS = 15000;
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
-const USAGE = 'Usage: keel agy list|status|start|deliver|handover|drain [--repo path] [--role name] [--mode default|accept-edits|auto|plan] [--model id] [--record id] [--text prompt] [--note text] [--timeout ms] [--json]';
+const USAGE = 'Usage: keel agy list|status|start|deliver|result|handover|drain [--repo path] [--role name] [--mode default|accept-edits|auto|plan] [--model id] [--record id] [--text prompt] [--note text] [--timeout ms] [--json]';
 
 function envMs(name, fallback) {
   const raw = process.env[name];
@@ -43,6 +43,7 @@ function connectAcp({ controlTimeoutMs = DEFAULT_CONTROL_TIMEOUT_MS } = {}) {
   let stderr = '';
   const pending = new Map();
   let turnChunks = [];
+  let turnSessionId = null;
   let turnPermissionRequests = [];
 
   function failAll(error) {
@@ -98,7 +99,8 @@ function connectAcp({ controlTimeoutMs = DEFAULT_CONTROL_TIMEOUT_MS } = {}) {
 
     if (msg.method === 'session/update') {
       const update = msg.params?.update;
-      if (update?.sessionUpdate === 'agent_message_chunk' && typeof update.content?.text === 'string') {
+      if (msg.params?.sessionId === turnSessionId && update?.sessionUpdate === 'agent_message_chunk'
+          && typeof update.content?.text === 'string') {
         turnChunks.push(update.content.text);
       }
     }
@@ -181,7 +183,8 @@ function connectAcp({ controlTimeoutMs = DEFAULT_CONTROL_TIMEOUT_MS } = {}) {
   return {
     call,
     close,
-    resetTurnCapture() {
+    resetTurnCapture(sessionId) {
+      turnSessionId = sessionId;
       turnChunks = [];
       turnPermissionRequests = [];
     },
@@ -299,23 +302,57 @@ function verifyUniqueBinding(where, role) {
 }
 
 function deliveryReceipt(recorded, recordId) {
-  const claim = (recorded.deliveries || {})[recordId];
-  if (!claim) {
-    return {
-      record: recordId,
-      role: recorded.role,
-      sessionId: recorded.sessionId || null,
-      state: 'not-delivered',
-    };
-  }
-  return {
+  const delivery = {
     record: recordId,
     role: recorded.role,
-    sessionId: claim.sessionId || recorded.sessionId || null,
+    sessionId: recorded.sessionId || null,
+  };
+  const claims = recorded.deliveries === undefined ? {} : recorded.deliveries;
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)) {
+    return { ...delivery, state: 'unknown' };
+  }
+  if (!Object.hasOwn(claims, recordId)) {
+    return { ...delivery, state: 'not-delivered' };
+  }
+  const claim = claims[recordId];
+  const missingWorkflowSession = claim?.expectResult === true
+    && (typeof claim.sessionId !== 'string' || !claim.sessionId.trim());
+  if (claim?.record !== recordId || missingWorkflowSession
+      || !['pending', 'permission-blocked', 'delivered'].includes(claim.state)) {
+    return { ...delivery, state: 'unknown' };
+  }
+  return {
+    ...delivery,
+    sessionId: claim.sessionId || delivery.sessionId,
     state: claim.state,
     ...(claim.result !== undefined ? { result: claim.result } : {}),
     ...(claim.permissionRequests ? { permissionRequests: claim.permissionRequests } : {}),
   };
+}
+
+function workflowResult(where, role, record) {
+  const file = roleFile(where, role);
+  const empty = { record, role, sessionId: null, state: 'not-delivered' };
+  const report = (receipt, state, reason) => ({ ...receipt, resultObservation: { state, reason } });
+  try {
+    managedOwner.assertNoCompetingRegistration(where, role, 'agy');
+    if (!fs.existsSync(file)) return report(empty, 'unavailable', 'no-result-enabled-receipt');
+    const recorded = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (recorded?.state !== 'managed' || recorded.role !== role || recorded.worktree !== where.worktree
+        || store.canonicalRole(where.root, role) !== role || !verifyUniqueBinding(where, role)) {
+      return report({ ...empty, state: 'unknown' }, 'unknown', 'ownership-unverified');
+    }
+    const { result, ...receipt } = deliveryReceipt(recorded, record);
+    if (receipt.state === 'unknown') return report(receipt, 'unknown', 'invalid-delivery-claim');
+    const claim = recorded.deliveries?.[record];
+    if (claim?.expectResult !== true) return report(receipt, 'unavailable', 'no-result-enabled-receipt');
+    if (receipt.state === 'pending') return report(receipt, 'unknown', 'submission-unknown');
+    if (receipt.state === 'permission-blocked') return report(receipt, 'unavailable', 'permission-blocked');
+    if (typeof result !== 'string' || !result.trim()) return report(receipt, 'unavailable', 'no-valid-final-result');
+    return { ...receipt, resultObservation: { state: 'available', text: result } };
+  } catch {
+    return report({ ...empty, state: 'unknown' }, 'unknown', 'ownership-unverified');
+  }
 }
 
 function recordedDelivery(where, role, recordId) {
@@ -346,7 +383,7 @@ function collectTaskResult(where, record) {
   });
 }
 
-function parseTaskResultEnvelope(text, recordId) {
+function parseTaskResultEnvelope(text, recordId, identity) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return null;
   let parsed;
@@ -356,7 +393,7 @@ function parseTaskResultEnvelope(text, recordId) {
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;
-  if (parsed.taskId !== recordId || typeof parsed.result !== 'string' || !parsed.result.trim()) return null;
+  if (parsed[identity] !== recordId || typeof parsed.result !== 'string' || !parsed.result.trim()) return null;
   return parsed.result;
 }
 
@@ -429,7 +466,7 @@ async function applyPersistedConfig(client, sessionId, { mode, model }, controlT
 function parseArgs(rawArgs) {
   const args = [...rawArgs];
   const action = args.shift();
-  if (!['list', 'status', 'start', 'deliver', 'handover', 'drain'].includes(action)) {
+  if (!['list', 'status', 'start', 'deliver', 'result', 'handover', 'drain'].includes(action)) {
     throw Error(USAGE);
   }
   const options = {
@@ -443,6 +480,7 @@ function parseArgs(rawArgs) {
     text: null,
     note: null,
     timeout: null,
+    expectResult: false,
   };
   while (args.length) {
     const flag = args.shift();
@@ -451,6 +489,8 @@ function parseArgs(rawArgs) {
     }
     if (flag === '--json') {
       options.json = true;
+    } else if (flag === '--expect-result') {
+      options.expectResult = true;
     } else if (['--repo', '--role', '--mode', '--model', '--record', '--text', '--note', '--timeout'].includes(flag)) {
       const value = args.shift();
       if (!value || value.startsWith('--')) throw Error(`${flag} needs a value`);
@@ -458,6 +498,9 @@ function parseArgs(rawArgs) {
     } else {
       throw Error(`Unknown argument ${flag}`);
     }
+  }
+  if (options.expectResult && action !== 'deliver') {
+    throw Error('--expect-result is only accepted by deliver');
   }
   if (options.mode !== null) {
     if (action !== 'start') throw Error('--mode is only accepted by start');
@@ -548,6 +591,16 @@ async function run(rawArgs) {
     const controlTimeoutMs = options.timeout || envMs('KEEL_AGY_CONTROL_TIMEOUT_MS', DEFAULT_CONTROL_TIMEOUT_MS);
     const promptTimeoutMs = options.timeout || envMs('KEEL_AGY_PROMPT_TIMEOUT_MS', DEFAULT_PROMPT_TIMEOUT_MS);
     const where = store.requireLocation(path.resolve(options.repo));
+
+    if (options.action === 'result') {
+      if (!options.role || !options.record) throw Error('result needs --role and --record');
+      store.checkName(options.role, 'Role');
+      const result = workflowResult(where, options.role, options.record);
+      process.stdout.write((options.json ? JSON.stringify(result)
+        : `AGY result ${result.record}: ${result.resultObservation.state}`
+          + (result.resultObservation.text ? `\n${result.resultObservation.text}` : '')) + '\n');
+      return 0;
+    }
 
     if (options.action === 'list') {
       const roles = listManagedRoles(where);
@@ -676,7 +729,7 @@ async function run(rawArgs) {
           process.stdout.write((options.json ? JSON.stringify(out) : `AGY delivery ${options.record}: already-delivered`) + '\n');
           return 0;
         }
-        if (existing.state === 'pending' || existing.state === 'permission-blocked') {
+        if (['pending', 'permission-blocked', 'unknown'].includes(existing.state)) {
           throw Error(`delivery claim ${options.record} is ${existing.state}; refusing automatic replay`);
         }
       } else if (!options.note) {
@@ -702,8 +755,13 @@ async function run(rawArgs) {
           process.stdout.write((options.json ? JSON.stringify(out) : `AGY delivery ${options.record}: already-delivered`) + '\n');
           return 0;
         }
-        if (underLock.state === 'pending' || underLock.state === 'permission-blocked') {
+        if (['pending', 'permission-blocked', 'unknown'].includes(underLock.state)) {
           throw Error(`delivery claim ${options.record} is ${underLock.state}; refusing automatic replay`);
+        }
+
+        if (options.expectResult) {
+          if (/[\\/]/.test(options.record)) throw Error('--expect-result needs an attempt ID without path separators');
+          if (store.findRecord(where, options.record)) throw Error('workflow result attempt ID belongs to an existing chat record');
         }
 
         client = connectAcp({ controlTimeoutMs });
@@ -715,12 +773,13 @@ async function run(rawArgs) {
           throw Error(`AGY session cwd mismatch (${matched.cwd} !== ${recorded.worktree}); delivery refused before resume`);
         }
 
-        const deliveries = { ...(recorded.deliveries || {}) };
-        deliveries[options.record] = {
+        const claim = {
           record: options.record,
           state: 'pending',
           sessionId: recorded.sessionId,
+          ...(options.expectResult ? { expectResult: true } : {}),
         };
+        const deliveries = { ...recorded.deliveries, [options.record]: claim };
         recorded.deliveries = deliveries;
         store.writeJsonAtomic(where, file, recorded);
 
@@ -732,16 +791,18 @@ async function run(rawArgs) {
         await applyPersistedConfig(client, recorded.sessionId, { mode: recorded.mode, model: recorded.model }, controlTimeoutMs);
 
         let prompt = options.text;
-        const isCurrentTodo = require('./managed-task-result').currentTodo(where, recorded, options.record);
-        if (isCurrentTodo) {
-          prompt += '\nTo return a result without writing the mailbox, use this JSON object as your entire final answer, replacing the placeholder with your report: '
-            + JSON.stringify({ taskId: options.record, result: '<report>' });
+        const resultIdentity = options.expectResult ? 'attemptId'
+          : require('./managed-task-result').currentTodo(where, recorded, options.record) ? 'taskId' : null;
+        if (resultIdentity) {
+          const legacyHint = resultIdentity === 'taskId' ? ' without writing the mailbox' : '';
+          prompt += `\nTo return a result${legacyHint}, use this JSON object as your entire final answer, replacing the placeholder with your report: `
+            + JSON.stringify({ [resultIdentity]: options.record, result: '<report>' });
         }
         if (recorded.note) {
           prompt = `Handover note (context only):\n${recorded.note}\n\n${prompt}`;
         }
 
-        client.resetTurnCapture();
+        client.resetTurnCapture(recorded.sessionId);
         const promptRes = await client.call('session/prompt', {
           sessionId: recorded.sessionId,
           prompt: [{ type: 'text', text: prompt }],
@@ -753,9 +814,8 @@ async function run(rawArgs) {
 
         if (captured.permissionRequests.length > 0) {
           deliveries[options.record] = {
-            record: options.record,
+            ...claim,
             state: 'permission-blocked',
-            sessionId: recorded.sessionId,
             permissionRequests: captured.permissionRequests,
           };
           recorded.deliveries = deliveries;
@@ -775,11 +835,10 @@ async function run(rawArgs) {
           throw Error(`AGY ACP prompt did not complete with end_turn (got ${promptRes?.stopReason || 'unknown'}); pending claim retained`);
         }
 
-        const parsedResult = isCurrentTodo ? parseTaskResultEnvelope(captured.text, options.record) : null;
+        const parsedResult = resultIdentity ? parseTaskResultEnvelope(captured.text, options.record, resultIdentity) : null;
         deliveries[options.record] = {
-          record: options.record,
+          ...claim,
           state: 'delivered',
-          sessionId: recorded.sessionId,
           ...(parsedResult !== null ? { result: parsedResult } : {}),
         };
         recorded.deliveries = deliveries;
