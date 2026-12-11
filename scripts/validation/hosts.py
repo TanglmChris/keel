@@ -25,6 +25,7 @@ from validation.common import (
     archived_guard,
     portable_projection_bytes,
     HANDOFF_STUB,
+    MANAGED_START,
     OPENSPEC_CONFIG_PATH,
     OPENSPEC_SURFACE_OVERLAY_START,
     PACKAGE_VERSION,
@@ -4287,8 +4288,10 @@ def _installed_repo(tmp: Path, name: str, target: str, stamp: str) -> Path:
         raise RuntimeError((installed.stderr or installed.stdout).strip())
     agents = repo / "AGENTS.md"
     text = agents.read_text(encoding="utf-8")
+    if text.count(MANAGED_START) != 1:
+        raise RuntimeError(f"{agents} must contain exactly one installed protocol stamp")
     agents.write_text(
-        re.sub(r"<!-- keel:start version=[0-9.]+ -->", f"<!-- keel:start version={stamp} -->", text, count=1),
+        text.replace(MANAGED_START, f"<!-- keel:start version={stamp} -->", 1),
         encoding="utf-8",
     )
     return repo
