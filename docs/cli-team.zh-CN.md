@@ -222,6 +222,50 @@ python3 -u openspec/changes/archive/2026-11-24-observe-managed-codex-delivery/ev
 写入后才观察到终端清单为空。端点断开后，终端清单变为未知。实际工作流交接前要验证旧端停写
 或隔离，并核对在途操作的实际效果。任一证据缺失时保留阻塞状态。
 
+### 单宿主工作流合同（E1）
+
+选择声明 `keel-codex-workflow/v1` 的候选构建。基线为 Keel 5.234.1，已验证的宿主是
+同机 Codex 0.173.0。部署固定候选构建摘要和原生可执行文件。原 5.234.1 发布包可继续读
+旧回执和结果，无法接收 v1 投递参数。
+
+先按下文登记已授权的原线程。派工前用 `capabilities --json` 核对 `state: "supported"`、
+合同、原生版本、登记计划 ID、角色、工作树、原线程和 socket。部署方独立锁定原生权限配置
+和端点进程。投递时提交已批准的登记计划 ID 及请求的 64 位小写 SHA-256。请求的规范格式
+由调用方固定，关联当次任务、基线和写入范围。Keel 另算提示原文摘要，并在首投时复核原生
+版本和已登记策略。
+
+```sh
+keel codex capabilities --repo "$tree" --role "$role" --json
+keel codex deliver --repo "$tree" --role "$role" --record "$attempt" --text "$prompt" \
+  --expect-result --workflow-contract keel-codex-workflow/v1 \
+  --registration "$approved_plan_id" --request-digest "$approved_request_sha256" --json
+keel codex status --repo "$tree" --role "$role" --record "$attempt" --observe --json
+keel codex result --repo "$tree" --role "$role" --record "$attempt" --json
+keel codex view --repo "$tree" --role "$role" --record "$attempt" --json
+```
+
+范围限同一个 Git 公共目录内的原角色登记。原声明保留期间，同一规范请求及原文重复提交，
+`already-delivered` 直接回读原回执，宿主离线也可读取。摘要或原文冲突、旧声明未按
+v1 登记、宿主版本不匹配，均拒绝此次 v1 投递。受理回执不明确时保留原编号和
+`unknown`。混合版本切换期间，由部署方关掉旧客户端的写入入口。
+
+`viewObservation` 在证据可用时显示准确原回合。只读前台可调用该命令查看，线程无需
+恢复，入口不提供发送文本的操作。部署冻结还要覆盖能直接向原生端点输入的客户端。
+投递回执、`resultObservation` 和 `stopObservation` 各自独立。Keel 的停写观测为
+`unknown`，原因为 `deployment-proof-required`。回合结束、终端清单为空或端点掉线，
+仍需部署方证明受控写入域已全量停写或撤权，并核对实际效果。工作流负责业务签收。
+跨宿主接续由 [Keel #544](https://github.com/TanglmChris/keel/issues/544) 跟踪。
+
+使用真实二进制在候选检出复跑隔离 Linux 工装。样本使用临时 Git 仓、已核实归属的 Unix
+端点、专用写目录和回环模型。样本核对部署入口冻结后的前台输入、原回合已完成时仍存活
+的工具子进程，以独立进程退出证据和文件摘要核验最终停写。可选混用宿主已用 0.174.0 实跑。
+
+```sh
+KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 \
+KEEL_E1_MIXED_CODEX_BIN=/absolute/native/codex-0.174.0 \
+python3 -B scripts/test_codex_workflow_e1_native.py
+```
+
 ## 原生共享桌面接入
 
 Keel 5.230.0 已在 Linux App 26.1023.51421 与原生后台 0.167.2 上实测。

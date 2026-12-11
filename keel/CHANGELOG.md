@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 5.234.2 - Codex single-host workflow operations and original results
+
+- Add the opt-in `keel-codex-workflow/v1` contract for independently registered Codex 0.173.0 hosts. It exposes supported capabilities, preserves the original same-ID delivery receipt, and allows the original attempt to be inspected without Chat (#544, #585).
+- Read a unique final answer for the original turn and record even when a tool item is appended later. Missing, mismatched, or ambiguous answers stay unavailable. The original receipt remains readable while the host is offline.
+- The deployment owns write-admission, process containment, and stop evidence. Keel reports unknown when stop cannot be established from its host observations.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 5.234.2; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 5.234.1 - Observe Codex workflow results by attempt ID
 
 - Allow workflows to opt in at delivery with `keel codex deliver --expect-result` and read the original managed attempt with `keel codex result`. The command verifies the exact native turn, its final answer, and current ownership. A workflow can keep its own task and acceptance records without a chat todo (#544, #585).

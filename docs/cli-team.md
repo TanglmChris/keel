@@ -253,6 +253,69 @@ loss leaves that inventory unknown. A real workflow must verify writer release
 or isolation and reconcile pending effects before transferring execution.
 Leave the attempt blocked when either proof is missing.
 
+### Single-host workflow contract (E1)
+
+Use a candidate that advertises `keel-codex-workflow/v1`. Its baseline is Keel
+5.234.1 and its supported native app-server is Codex 0.173.0 on the same host.
+Pin the Keel candidate build and the native executable in deployment. The original
+5.234.1 release continues to serve legacy receipts and results; it does not accept
+the v1 delivery flags.
+
+First register an approved existing thread as described below. Before dispatch,
+check `capabilities --json` for `state: "supported"`, the exact contract, native
+version, registration plan ID, role, worktree, thread and socket. The deployment
+pins the effective native profile/configuration and endpoint process separately.
+Pass the approved registration ID and a lowercase SHA-256 of the caller's
+canonical request. The caller defines the canonical form and binds its task,
+baseline and write scope. Keel additionally hashes the exact prompt and rechecks
+the recorded native policy and the host version on the first submission.
+
+```sh
+keel codex capabilities --repo "$tree" --role "$role" --json
+keel codex deliver --repo "$tree" --role "$role" --record "$attempt" --text "$prompt" \
+  --expect-result --workflow-contract keel-codex-workflow/v1 \
+  --registration "$approved_plan_id" --request-digest "$approved_request_sha256" --json
+keel codex status --repo "$tree" --role "$role" --record "$attempt" --observe --json
+keel codex result --repo "$tree" --role "$role" --record "$attempt" --json
+keel codex view --repo "$tree" --role "$role" --record "$attempt" --json
+```
+
+On an identical qualified retry, `already-delivered` returns the original
+local receipt without contacting the host. The scope is one Git common
+directory and the same original role registration, while the claim is retained.
+A different digest or prompt, an unqualified prior claim, or an unsupported
+host version refuses a new qualified submission. A lost acknowledgement
+retains `unknown` and the original claim. Keep historical receipts even
+when live turn and result reads return `unknown`. In a mixed-version rollout,
+the deployment must withhold write-capable access from old clients.
+
+The `viewObservation` contains the exact original native turn when available.
+This command reads without resuming the thread or exposing an input action.
+It is suitable for a read-only frontend that cannot access the raw write
+endpoint. A deployment freeze must gate native input channels too. Neither a
+registered thread nor opening its history changes native input permissions.
+
+The delivery receipt, `resultObservation` and `stopObservation` report
+different facts. Keel reports stop as `unknown` with
+`deployment-proof-required`. A terminal turn, empty inventory or dead endpoint
+cannot establish that supervised tool descendants and external effects stopped.
+The deployment proves exit or revocation over its declared writer domain and
+reconciles observed effects. The workflow owns the business decision and signoff.
+Cross-host continuation remains under [Keel #544](https://github.com/TanglmChris/keel/issues/544).
+
+Run the isolated Linux fixture from the candidate checkout with actual native
+binary paths. It uses a neutral temporary repository, verified Unix peer,
+limited write directory, loopback model, and a frozen deployment front door.
+A separate process observation proves the old child can write after native
+completion and records its later exit and actual file digest. The optional
+mixed host is a real incompatible app-server, with 0.174.0 used for E1.
+
+```sh
+KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 \
+KEEL_E1_MIXED_CODEX_BIN=/absolute/native/codex-0.174.0 \
+python3 -B scripts/test_codex_workflow_e1_native.py
+```
+
 ## Native shared desktop connection
 
 Keel 5.230.0 was measured with Linux App 26.1023.51421 and native backend 0.167.2.
