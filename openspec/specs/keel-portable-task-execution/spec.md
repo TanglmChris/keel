@@ -294,6 +294,16 @@ Keel SHALL preserve the original explicit AGY attempt when its owned ACP prompt 
 - **WHEN** a caller reads live approval evidence
 - **THEN** the query starts no turn, replies to no native request, modifies no claim, and grants no writer authority
 
+#### Scenario: An approval listener reconnects to its existing app-server
+
+- **WHEN** the same qualified Codex app-server retains the original pending request and a native client attaches to its exact thread
+- **THEN** the portable query continues to report the original wait independently of native approval handling
+
+#### Scenario: The app-server reports the original turn interrupted after restart
+
+- **WHEN** the restarted host reports the original turn interrupted and has no pending approval for it
+- **THEN** the query retains the original acknowledgement, reports the interrupted execution, and leaves approval unknown without assigning a new execution
+
 ### Requirement: Observe native AGY refusal or cancellation for the original attempt
 
 Keel SHALL retain a confirmed `refusal` or `cancelled` outcome for the original explicit AGY workflow attempt. It SHALL report acknowledged delivery, a failed execution with reason `refused` or `interrupted` respectively, and an unavailable result. An unrecognized or absent native reply SHALL remain unknown.

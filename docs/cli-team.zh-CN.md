@@ -69,6 +69,11 @@ AGY 时返回 `unknown`。同一选项还返回 `approval`。原回合仍在执�
 历史回合、证据不可用或宿主为 AGY 时，返回 `unknown`。审批由宿主处理。部署方须验证旧写入端
 确实退出或已隔离，再给后继写入权限。
 
+在 Codex 0.177.1 上，新的原生客户端可以向仍在运行的同一 App Server 调用
+`thread/resume`，附着原线程并收到待审批请求。App Server 崩溃后重启的实测中，原投递
+仍有回执，`execution.reason` 为 `interrupted`，`approval` 为 `unknown`。决定怎样接续前先查原回执。
+统一查询只读取状态，审批由原生客户端呈现并由操作人处理。
+
 ## Keel 托管的 Codex 角色
 
 从 5.231.12 起，在同一仓库的任一工作树运行 `keel codex list --repo <path> --json` 即可读取本机登记。`roles` 按角色名排列，每项包含 `role`、`worktree`、`thread`、`socket`、当前有效的 `parked` 和登记 `state`（`managed` 或 `invalid`）。异常项附 `error` 代码，缺失的身份字段为 null。命令成功时也可能列出异常项；空登记返回 `{"roles":[]}`。查询全程离线，保全未读消息和回执。需要核对宿主实时状态时另用 `status`。
