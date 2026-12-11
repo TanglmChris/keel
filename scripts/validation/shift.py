@@ -3062,7 +3062,7 @@ def validate_host_run_session_scenario() -> int:
     still wakes the role once, after the wake settles.
     """
     label = "host-run-session:"
-    with tempfile.TemporaryDirectory(prefix="keel-host-run-") as raw:
+    with tempfile.TemporaryDirectory(prefix="keel-host-run-") as raw, contextlib.ExitStack() as cleanup:
         base = Path(raw)
         rtl, verify, env, _ = shift_scratch(base)
         env = {**env, "KEEL_SHIFT_WAKE_POLL_MS": "100", "KEEL_SHIFT_WAKE_SETTLE_MS": "1500", "KEEL_SHIFT_WAKE_TIMEOUT_MS": "30000"}
@@ -3083,10 +3083,37 @@ def validate_host_run_session_scenario() -> int:
 
         hook("session-start", {"hook_event_name": "SessionStart", "source": "startup", "session_id": "s1"})
         hook("user-prompt-submit", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "hello"})
-        armed = run_keel(verify, "shift", "ready", "--wake", "verify note", env=env)
+        armed = run_keel(verify, "shift", "ready", "--wake", "--json", "verify note", env=env)
         if armed.returncode != 0:
             report(f"{label} ready --wake failed: {armed.stderr}")
             return 1
+        ready = json.loads(armed.stdout)
+        waiter = ready["waiter"]
+        if not isinstance(waiter, int) or waiter <= 1:
+            report(f"{label} ready --wake did not report its detached waiter: {waiter!r}.")
+            return 1
+
+        def finish_waiter() -> None:
+            # On an early assertion failure, cancel this fixture's pending note.
+            # A waiter already writing its wake still has to finish the write.
+            Path(ready["note"]).unlink(missing_ok=True)
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                check = subprocess.run(
+                    ["ps", "-p", str(waiter), "-o", "stat="],
+                    text=True, capture_output=True, check=False,
+                )
+                state = check.stdout.strip()
+                if check.returncode == 1 and not state and not check.stderr.strip():
+                    return
+                if check.returncode != 0:
+                    raise RuntimeError(f"{label} could not inspect waiter {waiter}: {check.stderr}")
+                if state.startswith("Z"):
+                    return
+                time.sleep(0.05)
+            raise RuntimeError(f"{label} waiter {waiter} did not exit before fixture cleanup.")
+
+        cleanup.callback(finish_waiter)
         run_keel(rtl, "chat", "post", "soc", "@verify something to read", env=env)
         before = current()
         hook("session-start", {"hook_event_name": "SessionStart", "source": "startup", "session_id": "run1"})
