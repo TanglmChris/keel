@@ -2,7 +2,7 @@
 
 ### Requirement: A repository declares standing authorization in a closed vocabulary
 
-Keel MUST read optional authorize in keel/config.yaml as the owner’s standing permission. The closed names are commit, push, release, archive, continuation, issue, protocol-refresh, chat-reply, issue-close, cleanup, push-protected, shift-restore, self-shift, delete-branch, push-tag, device-sync. Absent, empty or invalid declarations authorize nothing. Issue, issue-close, cleanup, chat-reply, push-protected, delete-branch and push-tag require a resource.
+Keel MUST read optional authorize in keel/config.yaml as the owner’s standing permission. The closed names are `commit`, `push`, `release`, `archive`, `continuation`, `issue`, `protocol-refresh`, `chat-reply`, `issue-close`, `cleanup`, `push-protected`, `shift-restore`, `self-shift`, `delete-branch`, `push-tag`, `device-sync`. Absent, empty or invalid declarations authorize nothing. Issue, issue-close, cleanup, chat-reply, push-protected, delete-branch and push-tag require a resource.
 
 #### Scenario: A declared action is authorized for the whole repository
 - **WHEN** `keel/config.yaml` declares `authorize:` listing `commit` and `push`
