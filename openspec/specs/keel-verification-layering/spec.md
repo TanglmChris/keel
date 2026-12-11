@@ -37,13 +37,7 @@ template when none exists, and MUST NOT overwrite a project's existing
 
 ### Requirement: keel --install --with-git-hooks scaffolds a fast local pre-push
 
-`keel --install` MUST accept an explicit `--with-git-hooks` flag that generates a
-`.githooks/pre-push` `#!/bin/sh` script running the declared `fast_check` and sets
-`git config core.hooksPath .githooks` for that repo. Without the flag, `keel
---install` MUST NOT touch git config or git hooks. The flag MUST refuse when
-`fast_check` is undeclared. `keel --uninstall` and `keel --clear` MUST unset
-`core.hooksPath` when and only when it equals `.githooks`, leaving the committed
-`.githooks/pre-push` file in place.
+`keel --install --with-git-hooks` MUST require a declared `fast_check`, write `.githooks/pre-push` as a `#!/bin/sh` script running that check, and set the repo's `core.hooksPath` to `.githooks`. Plain install MUST leave Git config and hooks alone. `keel --uninstall` and `keel --clear` MUST unset that config only when it equals `.githooks`, preserving the committed pre-push file.
 
 #### Scenario: Flag generates the hook and sets hooksPath
 - **WHEN** `keel --install --with-git-hooks` runs in a repo that declares `fast_check`
@@ -78,13 +72,7 @@ exists, and the repo's current `core.hooksPath`.
 
 ### Requirement: Keel documents how to choose a Verify strategy
 
-The `tdd-or-test-first` skill MUST state that a task's Verify strategy is chosen by what would make
-its resolved Acceptance false, and that the task's size, apparent risk, the executing model, and the
-cost of running a red do not choose it. Its guidance MUST give a selection row for every strategy the
-task parser accepts, with worked examples of a right and a wrong choice, and the skill MUST name every
-evidence clause the completion gate enforces — `Fails with:`, `Detects:`, `Measured:`, the
-`(regression)` tag with `deferred to C<n>`, and `artifact` Evidence — so each is found from the skill
-an executor loads when it plans its checks.
+`tdd-or-test-first` MUST choose Verify by what could falsify resolved Acceptance. Size, apparent risk, executor model and red-check cost MUST NOT select it. Its guidance MUST include a row for every accepted strategy and worked right and wrong choices. The skill MUST name `Fails with:`, `Detects:`, `Measured:`, `(regression)` with `deferred to C<n>`, and `artifact` Evidence.
 
 #### Scenario: Every accepted strategy has a selection row
 - **WHEN** the task parser accepts a Verify strategy

@@ -8,18 +8,7 @@ Define how the Full/Lite routing rule reaches the agent that makes the decision,
 
 ### Requirement: The routing rule reaches the agent that makes the decision
 
-The bootstrap installed by `keel --init` MUST tell the agent to default to Lite for ordinary,
-reversible work with locally verifiable impact. That work can use existing native tools and
-behavior checks without a complete OpenSpec change. Diff size and module spread are reasons to
-review impact. They MUST be insufficient on their own to require Full.
-
-The rule MUST direct high-risk work to Full, including material permission or data boundaries,
-public contracts, architecture, protocol or state changes, migrations and irreversible external
-effects. It MUST preserve explicit requests for Full and the project rules that require it.
-The rule MUST defer to the current contract when work already belongs to a selected task.
-
-Keel MUST NOT claim to enforce the initial choice. The bootstrap, source protocol and user
-guidance carry the rule to the agent that decides.
+`keel --init` bootstrap MUST direct ordinary reversible locally verifiable work to Lite, with native tools and checks allowed without full OpenSpec. Size and spread alone cannot require Full. Full covers material permission/data boundaries, public contracts, architecture, protocol/state, migrations, irreversible effects, explicit requests and project rules. Selected tasks keep their contract. Bootstrap, protocol and guidance carry the rule. Keel MUST NOT claim to enforce it.
 
 #### Scenario: A consuming repository receives the routing rule
 - **WHEN** `keel --init` writes its block into a repository's `AGENTS.md`
@@ -42,18 +31,7 @@ guidance carry the rule to the agent that decides.
 
 ### Requirement: A project declares the paths the size heuristic gets wrong
 
-Keel MUST read an optional `full_mode_paths:` declaration from `keel/config.yaml`, naming paths
-whose change always routes Full regardless of diff size. Each entry MUST carry a reason, and an
-entry without one MUST NOT be read as a declaration: a bare path states that a file is special and
-leaves a reader unable to recognise the sibling the list does not name, and the reason is the part
-that transfers.
-
-Keel MUST NOT accept a declaration in the opposite direction. There is no key by which a project
-holds a path *out* of the complete flow however large its change, because every other declaration
-in this file removes a confirmation and never a gate.
-
-The path's shape MUST be checked and its existence MUST NOT be: an entry may name a file that does
-not exist yet, which is the case the declaration most needs to cover.
+Keel MUST read optional `full_mode_paths:` from `keel/config.yaml`. Listed paths require Full regardless of size. Each entry MUST contain its reason. An entry without one is invalid. Check the path shape without requiring existence. Keel MUST refuse a declaration that prevents escalation to Full.
 
 #### Scenario: A declared path carries the reason it must route Full
 - **WHEN** `keel/config.yaml` declares `full_mode_paths:` with an entry naming a path and a reason
@@ -73,13 +51,7 @@ not exist yet, which is the case the declaration most needs to cover.
 
 ### Requirement: An unreadable routing declaration routes everything Full
 
-When Keel cannot fully read `full_mode_paths:`, every change MUST route Full until the declaration
-is corrected, and the reason MUST be reported. The other declarations in this file fail closed,
-and closed for them means less proceeds without a human — `authorize:` authorizes nothing,
-`triage:` admits nothing. The shared principle is to fail toward more scrutiny, and for a
-declaration whose purpose is to add process, more scrutiny is more Full mode. Failing the other
-way would lower the process floor on a typo, which is what the one-directional design exists to
-prevent.
+When Keel cannot fully read `full_mode_paths:`, it MUST report the reason and route every change to Full until corrected.
 
 #### Scenario: A malformed entry raises the floor rather than dropping it
 - **WHEN** `full_mode_paths:` contains an entry Keel cannot read

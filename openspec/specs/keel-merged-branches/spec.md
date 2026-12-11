@@ -6,13 +6,7 @@ Define how Keel tells a role which of its task branches are merged into a trunk 
 
 ### Requirement: Keel lists a role's merged task branches
 
-`keel branches` MUST list the local and remote branches of the role that are safe to delete, each with its sha and the trunk containing it, and MUST delete nothing and fetch nothing. A branch MUST qualify only when all of the following hold:
-
-- its tip is an ancestor of a trunk's remote-tracking ref, where the trunks are the remote default branch plus those `branches: trunk:` declares;
-- it is not a trunk;
-- no worktree has it checked out;
-- the HEAD reflog of a worktree bound to the role names it in a checkout entry;
-- it matches no `branches: keep:` glob.
+`keel branches` MUST list local and remote qualifying branches for the role with each SHA and containing trunk, without deleting or fetching. A branch qualifies only if it is not a trunk, is unchecked out, appears in the bound worktree's HEAD checkout reflog, and matches no `branches: keep:` glob. Its tip must be an ancestor of a remote-tracking trunk, meaning the remote default branch or one declared by `branches: trunk:`.
 
 #### Scenario: Only merged, unused, owned, unkept branches are listed
 - **WHEN** verify's worktree has checked out `done-a` (merged into `origin/main`), `done-b` (merged only into the declared trunk `integ`), `wip` (not merged), `kept` (merged, matching `keep: [kept]`), and `busy` (merged, checked out in another worktree), while rtl's worktree alone checked out `rtl-done` (merged), and each of them was pushed
@@ -20,13 +14,7 @@ Define how Keel tells a role which of its task branches are merged into a trunk 
 
 ### Requirement: Pruning deletes only under the standing authorization
 
-`keel branches prune` MUST delete nothing and exit 3 unless `authorize:` declares `delete-branch:merged`, and it MUST then print what it would delete and name that declaration. With the declaration, it MUST fetch the remote, recompute the list, and for each qualifying branch:
-
-- record the time, role, side, branch, and sha in the Git common branch audit log before deleting it;
-- delete it, locally or on the remote;
-- print the command that restores it.
-
-A failed deletion MUST be reported without stopping the others, and the command MUST then exit 1.
+`keel branches prune` MUST print the proposed deletions and required `authorize: delete-branch:merged`, exit 3 and delete nothing when undeclared. When authorized, it MUST fetch, recompute eligibility, and audit the time, role, side, branch and SHA in the Git common branch log before each local or remote deletion. Print its restore command. Report any failed deletion, continue with the others and exit 1.
 
 #### Scenario: Without the declaration nothing is deleted
 - **WHEN** `keel branches prune` runs for verify with no `delete-branch:merged`
