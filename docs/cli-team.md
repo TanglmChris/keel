@@ -66,7 +66,8 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
   `blocked` with reason `resource-exhausted`. AGY permission blocks report `permission-blocked`.
   An explicit AGY workflow attempt with a native `refusal` or `cancelled` reply reports
   `failed` with reason `refused` or `interrupted`, respectively. Saved terminal outcomes remain
-  visible offline and withhold any partial output.
+  visible offline and withhold any partial output. A native Codex `modelNotFound` on the original
+  turn reports `failed` with reason `model-unavailable`.
 - `result.state` reports `available`, `pending`, `unavailable`, or `unknown`. Only `available`
   includes `text`.
 
@@ -83,6 +84,12 @@ turn while it is in progress. `none-observed` means the active thread reported f
 approval wait. Historical turns, unavailable evidence, and AGY report `unknown`. Approval decisions
 remain with the host. Establish actual writer exit or isolation through the deployment before
 granting a successor write access.
+
+On Codex 0.177.1, a new native client can attach with `thread/resume` to the original thread
+on the still-running App Server and receive its pending approval. A crash of that App Server
+produced an acknowledged original attempt with `execution.reason: interrupted` and
+`approval: unknown` after restart. Query the original receipt before deciding how to continue.
+The portable query only reads state; present the approval to the operator through the native client.
 
 ## Managed Codex roles
 

@@ -294,6 +294,16 @@ Keel SHALL preserve the original explicit AGY attempt when its owned ACP prompt 
 - **WHEN** a caller reads live approval evidence
 - **THEN** the query starts no turn, replies to no native request, modifies no claim, and grants no writer authority
 
+#### Scenario: An approval listener reconnects to its existing app-server
+
+- **WHEN** the same qualified Codex app-server retains the original pending request and a native client attaches to its exact thread
+- **THEN** the portable query continues to report the original wait independently of native approval handling
+
+#### Scenario: The app-server reports the original turn interrupted after restart
+
+- **WHEN** the restarted host reports the original turn interrupted and has no pending approval for it
+- **THEN** the query retains the original acknowledgement, reports the interrupted execution, and leaves approval unknown without assigning a new execution
+
 ### Requirement: Observe native AGY refusal or cancellation for the original attempt
 
 Keel SHALL retain a confirmed `refusal` or `cancelled` outcome for the original explicit AGY workflow attempt. It SHALL report acknowledged delivery, a failed execution with reason `refused` or `interrupted` respectively, and an unavailable result. An unrecognized or absent native reply SHALL remain unknown.
@@ -303,3 +313,18 @@ Keel SHALL retain a confirmed `refusal` or `cancelled` outcome for the original 
 - **WHEN** the original AGY prompt reports a refusal or cancellation
 - **THEN** the query can report the saved outcome offline without returning partial text or dispatching a second prompt
 - **AND THEN** repeating delivery with that record confirms the original acknowledgement
+
+### Requirement: Report typed native model unavailability on the original attempt
+
+When the exact acknowledged Codex turn reports a failed state with native `modelNotFound`, the portable result SHALL report failed execution for reason `model-unavailable` and an unavailable result. It SHALL preserve the original acknowledgement and leave untyped or unsupported failures to their existing observation paths.
+
+#### Scenario: The original native model is unavailable
+
+- **WHEN** the verified original Codex turn failed with native `modelNotFound`
+- **THEN** the portable read reports `failed/model-unavailable`, keeps acknowledged delivery, and returns no result text
+- **AND THEN** the query starts no model requests and changes no receipt
+
+#### Scenario: A different native failure or a textual resemblance
+
+- **WHEN** the turn contains another error type or only a text message about a model
+- **THEN** the portable result retains the existing native failure or unknown observation
