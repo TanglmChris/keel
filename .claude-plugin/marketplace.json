@@ -6,11 +6,11 @@
   "plugins": [
     {
       "name": "keel",
-      "version": "6.0.0-rc.4",
+      "version": "6.0.0-rc.5",
       "source": {
         "source": "npm",
         "package": "@christang/keel",
-        "version": "6.0.0-rc.4"
+        "version": "6.0.0-rc.5"
       },
       "description": "Keel OpenSpec execution discipline: stateless continuity, task capsules, deterministic gates, and expectation alignment for Codex and Claude Code."
     }

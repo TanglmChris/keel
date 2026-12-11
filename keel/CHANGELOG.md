@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 6.0.0-rc.5 - Codex model availability and approval recovery
+
+- Report typed Codex model unavailability independently from generic failures on the original acknowledged workflow attempt (#544).
+- Document native approval recovery across listener loss and the interrupted outcome after App Server process loss (#544).
+- This prerelease remains on the opt-in `retirement` npm alias.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.5; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 6.0.0-rc.4 - Durable AGY results and native terminal evidence
 
 - Preserve a confirmed AGY result before native cleanup, so a controller exit at that point leaves the original result available (#544).
