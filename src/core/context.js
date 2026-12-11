@@ -954,10 +954,11 @@ function resolveContext(repo, options) {
     context.sync = { lock: syncDeclaration.lock, ttl: syncDeclaration.ttl, ttlSeconds: syncDeclaration.ttlSeconds };
   }
   context.warnings.push(...gitWarnings(repo));
-  // What exists only on this machine (#526 D15): one offline line, which never
-  // changes status, selection or the next action.
-  const localOnly = localOnlyWarning(repo);
-  if (localOnly) context.warnings.push(localOnly);
+  // The startup hook needs task authority, not the separate whole-repo inventory.
+  if (process.env.KEEL_CONTEXT_PROJECTION !== "session-start") {
+    const localOnly = localOnlyWarning(repo);
+    if (localOnly) context.warnings.push(localOnly);
+  }
   if (syncDeclaration.lock) lockNextAction(repo, context);
   // A broken `authorize:` declaration is otherwise reported only by
   // `keel --doctor`, an explicitly-invoked diagnostic — surfaced here too so a
