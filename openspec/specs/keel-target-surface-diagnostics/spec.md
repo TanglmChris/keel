@@ -182,19 +182,7 @@ working invocation.
 
 ### Requirement: Doctor reports protocol version drift
 
-`keel --doctor` MUST report the protocol version declared by the repository's
-`keel:start` marker beside the version of the Keel CLI that is running, on every
-run, whether or not they agree. When they disagree it MUST report a warning rather
-than `ok`, MUST name which of the two is behind, and MUST name the remedy for that
-direction. When the marker is absent, or carries no readable `version=`, doctor MUST
-report that the two are not comparable and name the missing term, rather than
-reporting agreement.
-
-The comparison MUST read the declared version from the working tree and the running
-version from the running CLI, so that it holds where no Keel plugin is installed,
-enabled, trusted, or active.
-
-Protocol version drift MUST NOT change doctor's exit code.
+Doctor MUST report the working tree's keel:start protocol version alongside the running CLI every time, without relying on active plugin hooks. Disagreement warns and names the older side and its remedy. An absent or unreadable version reports the missing term and that comparison is unavailable. Drift MUST NOT change doctor's exit status.
 
 #### Scenario: The install is ahead of the repository
 
@@ -247,17 +235,7 @@ An author changing Keel's own gate, contract, or capability code runs gate comma
 
 ### Requirement: A dry run accounts for every write its real run would make
 
-A dry run exists so a reader can decide whether to proceed. It is therefore held
-to both directions of accuracy: it MUST name every write the corresponding real
-run would perform, and it MUST NOT name a write that would not happen. A dry run
-that under-reports offers a promise it does not keep, and one that over-reports
-trains the reader to ignore it — both leave the reader worse off than no dry run,
-because both are relied upon.
-
-Where a real run performs a step outside the plan the dry run enumerates, that
-step MUST be represented in the dry run too. Where a dry run classifies work as
-pending, it MUST determine that from the same computation the real run uses,
-rather than from a separate listing that can drift from it.
+A dry run MUST report exactly the writes of its corresponding real run, including writes outside the primary plan. Determine pending work using the same computation as the real run.
 
 #### Scenario: The plan covers steps the enumerated plan does not
 
@@ -279,13 +257,7 @@ rather than from a separate listing that can drift from it.
 
 ### Requirement: The interpreter and the OpenSpec binary that run are checked against what is required
 
-Keel's Python runner MUST verify the version an interpreter reports against the minimum the suite requires, rather than accepting any interpreter whose `--version` exits successfully. When no candidate meets the minimum, it MUST name each interpreter it tried and the version that interpreter reported, so the reader's next action is installing one rather than debugging the failures a too-old interpreter produces.
-
-`keel doctor` MUST report the resolved `openspec` command, the version it reports, and the OpenSpec version declared by **the repository it names on its first line**, and MUST state when they disagree. It MUST read that declaration from the diagnosed repository and MUST NOT substitute Keel's own install location when the diagnosed repository declares none, because a diagnostic that answers about a different repository than the one it names is indistinguishable from one that agrees. Keel MUST NOT install, select, or refuse an OpenSpec version: reporting is the scope, as it is for the plugin and CLI versions. Which binary Keel resolves and runs is therefore unchanged by this requirement.
-
-The reported declaration and the answering binary MUST be attributed to their sources, so a reader who sees two versions can tell which came from their repository and which from the program that answered. A repository declaring no OpenSpec version MUST be reported as declaring none, distinctly from a declaration that could not be read, and MUST NOT be reported as a disagreement.
-
-Validation MUST assert the OpenSpec version it is exercising, because a suite that silently changes which program it runs reports facts about a different program. Coverage of this reporting MUST exercise a repository other than Keel's own source checkout, because that checkout is the one repository where Keel's install location and the diagnosed repository coincide, and it therefore cannot distinguish a diagnostic rooted at either.
+The Python runner MUST check each reported version against the suite minimum and name all tried interpreters and versions if none qualifies. Doctor MUST report the resolved OpenSpec command and version beside the version declared by the diagnosed repository named on its first line. Attribute both sources. Doctor reports versions and MUST NOT install, select or refuse them.
 
 #### Scenario: A too-old interpreter is named as the failure
 - **WHEN** the only discoverable Python is older than the minimum the suite requires
@@ -319,6 +291,11 @@ Validation MUST assert the OpenSpec version it is exercising, because a suite th
 - **THEN** at least one check drives the diagnosis against a repository that is not Keel's source checkout and that carries its own declaration
 - **AND THEN** a diagnostic rooted at Keel's install location fails that check rather than passing it
 
+#### Scenario: OpenSpec doctor distinguishes drift and unknown declarations
+
+- **WHEN** the diagnosed repository differs from Keel's install location
+- **THEN** read only the diagnosed repository's declaration. Report disagreement if both known versions differ. Distinguish an absent declaration from an unreadable one and omit disagreement when no version was declared. Validate from a separate repository and assert the actual OpenSpec version exercised.
+
 ### Requirement: The interpreter diagnostic agrees with the runner that uses it
 
 `keel --doctor` MUST report the interpreter it resolved together with the version that interpreter reported, and MUST NOT report an interpreter as usable when the validation runner would refuse it. Both surfaces MUST read the minimum version from one definition, so a change to the minimum cannot move one and leave the other behind.
@@ -337,9 +314,7 @@ Keel MUST NOT install or select an interpreter. The diagnostic reports what it f
 
 ### Requirement: The interpreter search covers versioned names
 
-Keel MUST look for versioned interpreter names before reporting that no usable interpreter exists, so a refusal is issued only when none is installed. The unversioned names MUST be tried first, so a machine where the default interpreter already satisfies the minimum is unaffected. An interpreter named by `KEEL_PYTHON` MUST be used without a search, because an explicit choice is not overridden by discovery.
-
-The versioned names MUST be derived from the declared minimum rather than listed separately, so raising the minimum cannot leave a name behind that no longer qualifies.
+Keel MUST use the interpreter explicitly named by KEEL_PYTHON without searching. Otherwise try unversioned names first, then versioned names derived from the declared minimum before reporting no usable interpreter.
 
 #### Scenario: A versioned interpreter is found when the default is too old
 - **WHEN** the default `python3` reports a version below the minimum and a versioned interpreter at or above it is on PATH
@@ -427,7 +402,7 @@ For the Claude and OpenCode targets, `keel --doctor` MUST report the OpenSpec co
 
 ### Requirement: DSH is a target that shares Codex's repository surface
 
-`--target dsh` MUST be accepted by `--init`, `--install`, `--check`, `--doctor`, `--clear`, `--uninstall`, `keel capabilities` and `keel project`. It MUST write, check and remove exactly the repository files `--target codex` does, and MUST NOT create a DSH-only copy of the skills or protocol. `keel capabilities --target dsh` and `keel project --target dsh` MUST report target `dsh`, all six behaviors as `manual`, and evidence naming what was probed: DSH's factory profiles carry no session-start, resume or compaction hook and the `AGENTS.md` bootstrap is the entry.
+Accept `--target dsh` for init, install, check, doctor, clear, uninstall, capabilities and project. Use exactly Codex's repository files and no DSH-only protocol or skills. Capabilities and project MUST name dsh and show all six behaviors as manual, citing the absence of session-start, resume and compaction hooks in factory profiles and the AGENTS.md bootstrap entry.
 
 #### Scenario: Init for DSH writes the Codex surface and doctor reports DSH
 - **WHEN** `keel --init --target dsh` runs in an empty repository and `keel --doctor --target dsh` follows
@@ -452,7 +427,8 @@ For the Claude and OpenCode targets, `keel --doctor` MUST report the OpenSpec co
 - **THEN** it says the files are shared with Codex and lists the same removals `--target codex` lists
 
 ### Requirement: AGY is a first-class CLI target sharing Codex's repository surface
-Keel MUST accept `--target agy` across `capabilities`, `project`, `--init`, `--install`, `--check`, `--doctor`, `--clear`, `--uninstall`, and `scripts/install_to_repo.py`, writing and checking `AGENTS.md` and `.agents/skills/openspec-*` while reporting AGY-specific plugin configuration and honest capability levels. For `--target agy`, doctor MUST always inspect `.agents/skills` (never falling back to legacy `.codex/skills` or `$CODEX_HOME/prompts`), MUST report missing `.agents/skills/openspec-*` honestly when only legacy `.codex/skills/openspec-*` exists, and MUST name `--target agy` rather than `--target codex` in AGY remediation messages.
+
+Keel MUST accept `--target agy` for capabilities, project, init, install, check, doctor, clear, uninstall and install_to_repo.py. Use AGENTS.md and `.agents/skills/openspec-*` while reporting AGY plugin configuration and probed capabilities. Doctor inspects only `.agents/skills`, reports missing surfaces even when legacy Codex skills or CODEX_HOME prompts exist, and names `--target agy` in remedies.
 
 #### Scenario: Capabilities and projection report AGY honestly
 - **WHEN** `keel capabilities --target agy --json` or `keel project --target agy --event startup --json` runs
