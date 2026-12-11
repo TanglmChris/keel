@@ -305,6 +305,18 @@ function nativeTurnState(turn) {
     ? turn.status : "unknown";
 }
 
+async function readBackgroundTerminals(client, params) {
+  try {
+    const terminals = await client.call("thread/backgroundTerminals/list", params);
+    if (!Array.isArray(terminals?.data)) return "unknown";
+    if (terminals.data.length) return "present";
+    if (terminals.nextCursor == null) return "none-observed";
+  } catch {
+    // An unavailable inventory does not invalidate a separate turn or result read.
+  }
+  return "unknown";
+}
+
 async function observeDelivery(receipt, role, timeout) {
   const observation = {state: "unknown", backgroundTerminals: "unknown"};
   if (receipt.state !== "delivered" || !receipt.thread || !receipt.turn) return observation;
@@ -317,11 +329,7 @@ async function observeDelivery(receipt, role, timeout) {
     if (thread?.id !== receipt.thread || thread.cwd !== role.worktree) return observation;
     const turn = await findObservedTurn(client, receipt, timeout).catch(() => null);
     observation.state = nativeTurnState(turn);
-    const terminals = await client.call("thread/backgroundTerminals/list", {threadId: receipt.thread});
-    if (Array.isArray(terminals?.data)) {
-      if (terminals.data.length) observation.backgroundTerminals = "present";
-      else if (!terminals.nextCursor) observation.backgroundTerminals = "none-observed";
-    }
+    observation.backgroundTerminals = await readBackgroundTerminals(client, {threadId: receipt.thread});
   } catch {
     // A host failure leaves the failed reads unknown while preserving any observations already made.
   } finally {
@@ -432,17 +440,19 @@ function hasWorkflowAcknowledgement(where, roleName, record) {
   }
 }
 
-async function observeWorkflowResult(where, roleName, record, timeout, view = false) {
+async function observeWorkflowResult(where, roleName, record, timeout, {view = false, observeBackground = false} = {}) {
   const {readFinalResult, readE1FinalResult, InvalidFinalResult} = require("./managed-task-result");
   let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
   let recoveredTurn;
   const field = view ? "viewObservation" : "resultObservation";
   let execution = {state: "unknown"};
-  const report = (state, reason) => ({
+  let backgroundTerminals = "unknown";
+  const report = (state, reason, text) => ({
     ...receipt,
     ...(recoveredTurn && reason !== "ownership-unverified" ? {state: "delivered", turn: recoveredTurn.id} : {}),
     execution: reason === "ownership-unverified" ? {state: "unknown"} : execution,
-    [field]: {state, reason},
+    ...(observeBackground ? {backgroundTerminals: reason === "ownership-unverified" ? "unknown" : backgroundTerminals} : {}),
+    [field]: {state, ...(reason ? {reason} : {text})},
   });
   let source, ownsAttempt, pending;
   try {
@@ -479,6 +489,10 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
     if (pending) recoveredTurn = turn;
     if (view) return Array.isArray(turn?.items) ? {...receipt, viewObservation: {state: "available", turn}}
       : report("unknown", "observation-unavailable");
+    if (observeBackground && turn) {
+      backgroundTerminals = await readBackgroundTerminals(client, {threadId: receipt.thread, limit: 1});
+      if (!ownsAttempt()) return report("unknown", "ownership-unverified");
+    }
     const state = nativeTurnState(turn);
     if (state === "inProgress") {
       execution = {state: "running"};
@@ -499,7 +513,7 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
       ? await readE1FinalResult(client, original, timeout)
       : await readFinalResult(client, original, "attemptId");
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
-    return {...original, execution, resultObservation: {state: "available", text}};
+    return report("available", undefined, text);
   } catch (error) {
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
     if (error instanceof InvalidFinalResult) return report("unavailable", "no-valid-final-result");
@@ -609,7 +623,7 @@ async function run(args) {
       if (!options.role || !options.record) throw Error(`${action} needs --role and --record`);
       store.checkName(options.role, "Role");
       const where = store.requireLocation(path.resolve(options.repo));
-      const {execution, ...result} = await observeWorkflowResult(where, options.role, options.record, ms, action === "view");
+      const {execution, ...result} = await observeWorkflowResult(where, options.role, options.record, ms, {view: action === "view"});
       if (action === "view") {
         process.stdout.write(JSON.stringify(result) + "\n");
         return 0;

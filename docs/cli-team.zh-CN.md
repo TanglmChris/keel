@@ -159,6 +159,10 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
 未证实的状态显示为未知。遇到登记冲突时，结果也显示未知。查询不会启动回合或写入回执。交付物仍由上层工作流
 自行验证和验收。
 
+结果命令加上 `--observe` 会额外返回原生线程的 `backgroundTerminals`。即使执行已完成且结果可读，
+`present` 仍表示观察到后台终端。清单为空且没有后续页时返回 `none-observed`。观测不可用或宿主为
+AGY 时返回 `unknown`。部署方须验证旧写入端确实退出或已隔离，再给后继写入权限。
+
 ## Keel 托管的 Codex 角色
 
 从 5.231.12 起，在同一仓库的任一工作树运行 `keel codex list --repo <path> --json` 即可读取本机登记。`roles` 按角色名排列，每项包含 `role`、`worktree`、`thread`、`socket`、当前有效的 `parked` 和登记 `state`（`managed` 或 `invalid`）。异常项附 `error` 代码，缺失的身份字段为 null。命令成功时也可能列出异常项；空登记返回 `{"roles":[]}`。查询全程离线，保全未读消息和回执。需要核对宿主实时状态时另用 `status`。

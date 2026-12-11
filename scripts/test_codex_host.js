@@ -341,7 +341,11 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
    if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:userAgent()};}
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
    else if(x.method==='thread/turns/list')result={data:t.turns || [],nextCursor:null};
-   else if(x.method==='thread/backgroundTerminals/list')result={data:[],nextCursor:null};
+   else if(x.method==='thread/backgroundTerminals/list'){
+    t.onBackgroundTerminals?.();
+    if(t.backgroundError)error={message:'terminal inventory unavailable'};
+    else result=t.backgroundTerminals ?? {data:[],nextCursor:null};
+   }
    else if(x.method==='thread/items/list')result={data:t.items || [],nextCursor:null};
    else if(x.method==='thread/name/set'){}
    else if(x.method==='thread/settings/update'){if(rejectPersistence)error={message:'native reviewer persistence rejected'};else t.savedReviewer=t.reviewer=p.approvalsReviewer;}
@@ -618,9 +622,9 @@ test('portable workflow result presents the same evidence on either adapter', as
   const role = 'reviewer-worker';
   const before = fs.readFileSync(registry);
   const requestIndex = host.requests.length;
-  const read = async (repo = host.dir, record = id) => {
+  const read = async (repo = host.dir, record = id, flags = []) => {
     const result = await run(['result', '--repo', repo, '--role', role,
-      '--record', record, '--json'], 'workflow');
+      '--record', record, '--json', ...flags], 'workflow');
     assert.equal(result.code, 0, 'portable workflow result command: ' + result.err);
     const observed = JSON.parse(result.out);
     assert.equal(observed.record, record);
@@ -688,6 +692,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(await read(agy), available);
   assert.deepEqual(await read(agy), available);
   assert.equal(fs.readFileSync(saved, 'utf8'), agyBefore);
+  assert.deepEqual(await read(agy, id, ['--observe']), {...available, backgroundTerminals: 'unknown'});
   save({state: 'delivered'});
   assert.deepEqual(await read(agy), empty);
   save({state: 'permission-blocked', permissionRequests: [{toolCall: 'fixture'}]});
@@ -701,6 +706,60 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(uncertain.execution, {state: 'unknown'});
   assert.deepEqual(uncertain.result, {state: 'unknown', reason: 'submission-unknown'});
   assert.equal(fs.readFileSync(saved, 'utf8'), pending);
+});
+
+test('portable background observation leaves completed results and native tools independent', async t => {
+  const {host, native, registry, deliver} = await workflowResultFixture(t);
+  const record = 'background.a1';
+  const role = 'reviewer-worker';
+  const sent = await deliver(record, '--expect-result');
+  assert.equal(sent.code, 0, sent.err);
+  const delivery = JSON.parse(sent.out);
+  native.turns = [{id: delivery.turn, status: 'completed'}];
+  const result = {state: 'available', text: 'Verified fixture'};
+  native.items = [{turnId: delivery.turn, item: {type: 'agentMessage', phase: 'final_answer',
+    text: JSON.stringify({attemptId: record, result: result.text})}}];
+  const available = {record, role, delivery: {state: 'acknowledged'}, execution: {state: 'completed'}, result};
+  const before = fs.readFileSync(registry);
+  const requestIndex = host.requests.length;
+  const read = async (observe = true) => {
+    const queried = await run(['result', '--repo', host.dir, '--role', role, '--record', record, '--json',
+      ...(observe ? ['--observe'] : [])], 'workflow');
+    assert.equal(queried.code, 0, 'portable background observation: ' + queried.err);
+    return JSON.parse(queried.out);
+  };
+
+  native.backgroundTerminals = {data: [{id: 'fixture-bg'}], nextCursor: 'another-page'};
+  assert.deepEqual(await read(false), available);
+  assert.ok(!host.requests.slice(requestIndex).some(({method}) => method === 'thread/backgroundTerminals/list'));
+  const observedAt = host.requests.length;
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'present'});
+  const calls = host.requests.slice(observedAt).filter(({method}) => method === 'thread/backgroundTerminals/list');
+  assert.deepEqual(calls.map(({params}) => params), [{threadId: native.id, limit: 1}]);
+
+  native.backgroundTerminals = {data: [], nextCursor: null};
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'none-observed'});
+  native.backgroundTerminals.nextCursor = 'another-page';
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'unknown'});
+  native.backgroundError = true;
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'unknown'});
+  assert.deepEqual(fs.readFileSync(registry), before);
+
+  native.backgroundError = false;
+  native.backgroundTerminals = {data: [{id: 'fixture-bg'}], nextCursor: null};
+  native.onBackgroundTerminals = () => {
+    fs.writeFileSync(registry, JSON.stringify({...JSON.parse(before), handover: {fixture: true}}));
+  };
+  const drift = await read();
+  assert.equal(drift.backgroundTerminals, 'unknown');
+  assert.deepEqual(drift.result, {state: 'unknown', reason: 'ownership-unverified'});
+  fs.writeFileSync(registry, before);
+  fs.unlinkSync(host.sock);
+  assert.equal((await read()).backgroundTerminals, 'unknown');
+  assert.deepEqual(fs.readFileSync(registry), before);
+  assert.ok(host.requests.slice(requestIndex).every(({method}) =>
+    ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list',
+      'thread/backgroundTerminals/list'].includes(method)));
 });
 
 test('portable workflow delivery uses the managed Codex role and original claim', async t => {
