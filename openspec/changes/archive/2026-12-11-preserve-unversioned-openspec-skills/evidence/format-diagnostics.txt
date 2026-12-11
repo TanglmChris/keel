@@ -1,0 +1,3 @@
+OpenSpec surfaces: warning - unversioned OpenSpec project skills use the shared layout introduced in 2.1.0; Keel runs 1.14.0; keel --init skips the forced OpenSpec rewrite; keel --install --target codex refreshes the Keel protocol and overlays
+keel: OpenSpec surfaces: unversioned OpenSpec project skills use the shared layout introduced in 2.1.0; Keel runs 1.14.0; skipped `openspec init --force` and `openspec update --force` (#168). The protocol and Keel's overlays are still refreshed.
+keel: OpenSpec apply/archive/sync overlay refreshed=0 current=4 missing=0
