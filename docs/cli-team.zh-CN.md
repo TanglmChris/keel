@@ -149,7 +149,9 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
 
 - `delivery.state` 表示投递回执，取值为 `acknowledged`、`unobserved` 或 `unknown`。
 - `execution.state` 按已有证据报告 `running`、`completed`、`failed`、`blocked` 或 `unknown`。
-  对明确的 Codex 额度耗尽或 AGY 权限阻塞，同时返回原因。
+  Codex 明确报额度耗尽，或 AGY ACP 返回 `max_tokens`、`max_turn_requests` 时，均报告
+  `blocked`，原因为 `resource-exhausted`。AGY 权限阻塞返回 `permission-blocked`。
+  已记录的回合上限可离线查询。该回合的部分输出不会作为结果返回。
 - `result.state` 取值为 `available`、`pending`、`unavailable` 或 `unknown`。
   只有 `available` 携带 `text`。
 

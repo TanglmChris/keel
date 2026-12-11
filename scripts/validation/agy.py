@@ -1516,10 +1516,11 @@ function handleMessage(msg) {
       return;
     }
 
-    let replyText = 'STANDIN_OK';
-    if (st.nextBehavior && typeof st.nextBehavior.replyText === 'string') {
-      replyText = st.nextBehavior.replyText;
+    const replyText = st.nextBehavior?.replyText ?? 'STANDIN_OK';
+    const stopReason = st.nextBehavior?.stopReason ?? 'end_turn';
+    if (st.nextBehavior) {
       delete st.nextBehavior.replyText;
+      delete st.nextBehavior.stopReason;
       writeState(st);
     }
     send({
@@ -1530,7 +1531,7 @@ function handleMessage(msg) {
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: replyText } },
       },
     });
-    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn', usage: { totalTokens: 42 } } });
+    send({ jsonrpc: '2.0', id, result: { stopReason, usage: { totalTokens: 42 } } });
     return;
   }
 
@@ -1828,10 +1829,16 @@ def validate_agy_workflow_result_scenario() -> int:
                 raise RuntimeError(f"{label} offline lookup failed: {found.stderr}")
             return json.loads(found.stdout)
 
-        def next_reply(text: str) -> None:
+        def next_reply(text: str, stop_reason: str = "end_turn") -> None:
             state = json.loads(state_file.read_bytes())
-            state["nextBehavior"] = {"replyText": text}
+            state["nextBehavior"] = {"replyText": text, "stopReason": stop_reason}
             state_file.write_text(json.dumps(state), encoding="utf-8")
+
+        def observe_portable(record: str) -> dict:
+            found = run_keel(repo, "workflow", "result", "--role", "worker", "--record", record, "--json", env=offline)
+            if found.returncode:
+                raise RuntimeError(f"{label} portable lookup failed: {found.stderr}")
+            return json.loads(found.stdout)
 
         record = "external-attempt-44"
         next_reply(json.dumps({"attemptId": record, "result": "measured fixture result"}))
@@ -1885,6 +1892,70 @@ def validate_agy_workflow_result_scenario() -> int:
             return 1
 
         registry_file = repo / ".git/keel-chat/agy-roles/worker.json"
+        for stop_reason in ("max_tokens", "max_turn_requests"):
+            limited_record = f"turn-limit-{stop_reason}"
+            next_reply(json.dumps({"attemptId": limited_record, "result": "partial text"}), stop_reason)
+            count_before = sum(call["method"] == "session/prompt" for call in json.loads(state_file.read_bytes())["calls"])
+            submitted = portable(limited_record)
+            acknowledged = {"role": "worker", "record": limited_record, "submission": {"state": "acknowledged"}}
+            if submitted != acknowledged:
+                report(f"{label} portable turn limit did not acknowledge: {stop_reason}: {submitted}")
+                return 1
+            before = (state_file.read_bytes(), registry_file.read_bytes())
+            calls = [call for call in json.loads(before[0])["calls"] if call["method"] == "session/prompt"]
+            observed = observe_portable(limited_record)
+            if len(calls) != count_before + 1:
+                report(f"{label} a limited submission did not send one native prompt: {stop_reason}")
+                return 1
+            if calls[-1]["params"]["sessionId"] != original_session:
+                report(f"{label} a limited submission sent its prompt to another session: {stop_reason}")
+                return 1
+            if observe(limited_record)["sessionId"] != original_session:
+                report(f"{label} the limit receipt lost the original native session: {stop_reason}")
+                return 1
+            if observed != {
+                "role": "worker", "record": limited_record, "delivery": {"state": "acknowledged"},
+                "execution": {"state": "blocked", "reason": "resource-exhausted"},
+                "result": {"state": "unavailable", "reason": "turn-failed"},
+            }:
+                report(f"{label} portable query lost the native limit or exposed partial text: {observed}")
+                return 1
+            for delivery_env in (offline, env):
+                if portable(limited_record, env_for_call=delivery_env) != acknowledged:
+                    report(f"{label} the same limit record no longer acknowledged its original prompt.")
+                    return 1
+            if (state_file.read_bytes(), registry_file.read_bytes()) != before:
+                report(f"{label} a limit lookup or repeat changed the original claim or ACP trace.")
+                return 1
+
+        for stop_reason in ("refusal", "unrecognized"):
+            unknown_record = f"other-stop-{stop_reason}"
+            next_reply("Do not treat this as a limit", stop_reason)
+            unknown = {"state": "unknown", "reason": "submission-unverified"}
+            if portable(unknown_record)["submission"] != unknown:
+                report(f"{label} an unsupported outcome was promoted to an acknowledgement.")
+                return 1
+            before = (state_file.read_bytes(), registry_file.read_bytes())
+            if observe_portable(unknown_record)["execution"] != {"state": "unknown"}:
+                report(f"{label} an unsupported outcome was promoted to a known execution state.")
+                return 1
+            if portable(unknown_record)["submission"] != unknown:
+                report(f"{label} repeating an unsupported outcome changed its acknowledgement.")
+                return 1
+            if (state_file.read_bytes(), registry_file.read_bytes()) != before:
+                report(f"{label} an unsupported outcome changed its claim or caused a new ACP call.")
+                return 1
+
+        next_reply("ordinary partial output", "max_tokens")
+        plain_limit = run_keel(repo, "agy", "deliver", "--role", "worker", "--record", "plain-limit",
+                               "--text", "ordinary fixture", "--json", env=env)
+        if plain_limit.returncode == 0:
+            report(f"{label} a plain delivery gained workflow resource acknowledgement: {plain_limit.stdout}")
+            return 1
+        if "pending claim retained" not in plain_limit.stderr:
+            report(f"{label} a plain delivery failed without preserving its earlier diagnostic: {plain_limit.stderr}")
+            return 1
+
         state = json.loads(state_file.read_bytes())
         state["nextBehavior"] = {"requestPermission": {"title": "fixture approval"}}
         state_file.write_text(json.dumps(state), encoding="utf-8")
@@ -1945,10 +2016,12 @@ def validate_agy_workflow_result_scenario() -> int:
         # Each fixture keeps the exact pre-refusal bytes. Only the result
         # source changes, so the original native session cannot be inferred.
         intact = registry_file.read_text(encoding="utf-8")
-        for cause in ("missing original session", "null delivery map"):
+        for cause in ("missing original session", "limit with a result", "null delivery map"):
             damaged = json.loads(intact)
             if cause == "missing original session":
                 del damaged["deliveries"][record]["sessionId"]
+            elif cause == "limit with a result":
+                damaged["deliveries"][record]["stopReason"] = "max_tokens"
             else:
                 damaged["deliveries"] = None
             registry_file.write_text(json.dumps(damaged), encoding="utf-8")
