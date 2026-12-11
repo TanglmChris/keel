@@ -136,7 +136,8 @@ Codex Desktop 的 Worktree 模式和 Handoff 在 `$CODEX_HOME/worktrees` 管理�
 keel workflow deliver --repo /path/to/role-worktree --role worker --record package-42.a1 --text 'Review the fixed candidate' --json
 ```
 
-`submission.state` 返回确认、等待、阻塞、未知或拒绝。提交结果未知时，先查询原执行，再决定是否恢复。
+`submission.state` 返回确认、等待、阻塞、未知或拒绝。原执行归属仍可核实的重复提交支持离线确认。
+提交结果未知时，先查询原执行，再决定是否恢复。
 审批沿用角色已登记的宿主策略。要求单宿主限定契约的调用方继续使用原派工契约。
 
 用同一角色和原执行编号读取结果。

@@ -26,6 +26,9 @@ async function deliver(where, role, record, text) {
   const {host, reason} = route(where, role);
   if (!host) return report(reason === "ownership-unverified" ? "unknown" : "refused", reason);
   const adapter = host === "codex" ? require("./codex-host") : require("./agy-host");
+  if (host === "codex" && adapter.hasWorkflowAcknowledgement(where, role, record)) {
+    return report("acknowledged");
+  }
   const response = await adapter.deliverRecord(where.worktree, role, record, text, {expectResult: true});
   switch (response.state) {
     case "delivered":

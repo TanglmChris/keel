@@ -147,7 +147,9 @@ keel workflow deliver --repo /path/to/role-worktree --role worker --record packa
 ```
 
 `submission.state` reports `acknowledged`, `waiting`, `blocked`, `unknown`, or `refused`.
-A receipt records the original submission. Query the same attempt before recovery when the
+A receipt records the original submission. A repeated delivery can confirm its original receipt
+while the endpoint is offline if the recorded execution owner still verifies. Query the same
+attempt before recovery when the
 outcome is unknown. Approvals follow the managed role's existing host policy. Qualified
 single-host clients use their existing delivery contract.
 
