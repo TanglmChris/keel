@@ -5,16 +5,7 @@ Define what Keel guarantees about the output it writes for a program to read.
 ## Requirements
 ### Requirement: Output written for a program arrives complete
 
-Keel MUST deliver everything it writes to standard output to the consumer reading it,
-whatever the size of the payload and whatever the capacity of the channel. Keel MUST NOT
-end the process in a way that discards output the operating system has not yet accepted.
-
-A truncated payload MUST NOT be indistinguishable from a complete one: because Keel cannot
-report a loss it did not observe, the guarantee is that no loss occurs, not that a loss is
-announced.
-
-Keel MUST continue to report its result through the process exit code, and the exit codes a
-command returns MUST NOT change.
+Keel MUST deliver every byte written to stdout, regardless of payload size or channel capacity. It MUST let the operating system accept all output before exit. The guarantee is complete delivery even when Keel could not detect a truncation. Keel MUST still report its result through the process exit code and preserve every command's exit codes.
 
 #### Scenario: A payload larger than the channel still arrives
 

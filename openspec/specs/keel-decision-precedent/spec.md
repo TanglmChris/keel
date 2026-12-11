@@ -88,12 +88,7 @@ any other automatic threshold.
 
 ### Requirement: A precedent answers a recurrence and never reclassifies a decision
 
-A precedent MUST NOT move a decision out of the materiality categories that require asking the
-owner. It MAY shorten a decision within its category by supplying the recorded answer and its
-rationale; it MAY NOT cause a decision in that category to stop being asked when its own status is
-`recorded`, and MAY NOT cause a category to stop being material at all. In particular, a precedent
-MUST NOT admit work into an unattended run: whether an issue becomes work is a materiality decision,
-and only an owner declaration may authorize it.
+A precedent MAY supply a recorded answer and rationale within the same materiality category. It MUST NOT reclassify a decision, bypass the owner question while the precedent is `recorded`, or make any category nonmaterial. Admission of an issue to unattended work MUST come from an owner declaration and MUST NOT come from a precedent.
 
 #### Scenario: A precedent shortens a question without removing it
 - **WHEN** a decision falls in a materiality category and a matching precedent exists
