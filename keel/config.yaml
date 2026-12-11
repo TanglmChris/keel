@@ -169,11 +169,10 @@ authorize:
 triage:
   - auto
 
-# full_mode_paths (optional): the paths whose change always routes Full,
-# whatever the diff size says. Routing is the first decision of a session, and
-# the size heuristic — roughly three files or a hundred lines — is a proxy for
-# risk rather than risk itself. Where a repository's risk does not track diff
-# size, this is where it says so:
+# full_mode_paths (optional): paths whose change always routes Full.
+# Ordinary, reversible work defaults to Lite when its impact is locally
+# verifiable. Size and module spread prompt review. Declare paths whose
+# project-specific risk always requires Full:
 #
 #   full_mode_paths:
 #     - results/experiments.jsonl: append-only; a one-field diff is not revertible
@@ -201,7 +200,7 @@ triage:
 # every change Full until it is corrected: the other blocks here fail toward
 # more scrutiny, and for this one more scrutiny is more Full mode.
 #
-# This repository declares none. Its risk does track diff size.
+# This repository declares no additional Full paths.
 
 # executor_tier (optional): `standard` or `high` (#135). A skill's stepwise
 # guidance lives in a `guidance.md` beside its `SKILL.md`; `high` skips reading

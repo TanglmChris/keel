@@ -1254,15 +1254,7 @@ def validate_authored_scenario_names_scenario() -> int:
 
 
 def validate_the_routing_rule_reaches_the_decision_scenario() -> int:
-    """Issue #131: routing is the one durable rule with nowhere to reach the agent.
-
-    The block `keel --init` installs is five bullets and says nothing about Full
-    or Lite; routing has no implementation at all, only four lines of prose in
-    Keel's own README. So the first decision of every session is taken without
-    the rule, and a project whose risk does not track diff size has no way to say
-    so. The declaration is one-directional on purpose: it can raise the process
-    floor and there is no key that lowers it.
-    """
+    """Verify the installed routing policy and the context/doctor path rules."""
     label = "the-routing-rule-reaches-the-decision"
     declared = "results/experiments.jsonl"
     reason = "append-only; a one-field diff is not revertible"
@@ -1422,25 +1414,35 @@ def validate_the_routing_rule_reaches_the_decision_scenario() -> int:
                 report(out)
                 return 1
 
-    # 1.3 — the rule itself, in the artifact `keel --init` installs. Asserted on
-    # the shipped block rather than on a fixture: this is the file a consuming
-    # repository receives, and its two budgets are what keep it resident.
-    bootstrap_path = ROOT / "assets/bootstrap/AGENTS.md"
-    bootstrap = bootstrap_path.read_text(encoding="utf-8")
-    for needle, why in (
-        ("Full", "the block must name the complete flow"),
-        ("Lite", "the block must name the local flow"),
-        ("100 lines", "the block must carry the size heuristic it is correcting"),
-        ("full_mode_paths", "the block must say a project can declare exceptions"),
-    ):
-        if needle not in bootstrap:
-            report(
-                f"{label}: bootstrap states no routing rule — {why}; "
-                f"{needle!r} is absent. Routing is the first decision of a "
-                "session and the block a consuming repository receives is "
-                "where it has to arrive."
-            )
+        # A fresh project reads the installed rule.
+        consumer = fixture("consumer", None)
+        env = {**os.environ, "CODEX_HOME": str(root / "codex-home")}
+        initialized = run_keel(consumer, "--init", "--target", "codex", env=env)
+        if initialized.returncode != 0:
+            report(f"{label}: consumer init failed: {initialized.stderr or initialized.stdout}")
             return 1
+        bootstrap = (consumer / "AGENTS.md").read_text(encoding="utf-8")
+        rule = next(
+            (line for line in bootstrap.splitlines() if "`full_mode_paths:`" in line),
+            "",
+        )
+        for clause in (
+            "Default to Lite for reversible, locally verifiable work",
+            "Size only prompts review",
+            "Full (OpenSpec) for high risk",
+            "permissions/data boundaries",
+            "public contracts",
+            "protocols",
+            "migrations",
+            "irreversible actions",
+            "or by request",
+            "Follow selected task contracts",
+        ):
+            if clause not in rule:
+                report(f"{label}: installed bootstrap lacks the risk-based rule: {clause!r}")
+                report(rule)
+                return 1
+
     # Both budgets. The line one runs the check the suite enforces rather than
     # counting here; the byte one is asserted at its raised value.
     budget_errors: list[str] = []

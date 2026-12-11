@@ -9,8 +9,8 @@
 - `keel/HANDOFF.md` is an optional validated override for otherwise ambiguous human intent; an absent file is normal. Native memory, transcripts, and Git state may inform you; `keel context` decides the current task.
 
 ## Full/Lite routing
-- Use Full mode for new features, external interface changes, cross-module work, changes over 3 files or 100 lines, architecture decisions, protocol or state-machine changes, and user-requested complete flow.
-- Use Lite mode only for local fixes, small scripts, docs edits, or test additions with no interface change, no new dependency, no new design decision, and locally provable impact.
+- Default to Lite for ordinary, reversible work with locally verifiable impact. Scope the work and check its behavior. Diff size and module spread prompt review of the impact.
+- Use Full for material permission, security or data boundaries, public contract or architecture changes, protocol or state-machine changes, migrations, and irreversible external actions. Use Full when the user requests it or a project routing rule requires it. Work already covered by a selected task follows its existing contract and gates.
 - hardware escalation: hardware work moves to Full mode before implementation when it changes signals, state machines, CSRs, protocol fields, reset, valid-ready, backpressure, ordering, CDC, security, permissions, random, keys, or authentication semantics.
 
 ## Full mode
