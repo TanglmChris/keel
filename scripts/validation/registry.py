@@ -565,6 +565,7 @@ SCENARIOS: tuple = (
     ("init-never-downgrades-openspec", install.validate_init_never_downgrades_openspec_scenario),
     ("native-plugin-marketplaces", hosts.validate_native_plugin_marketplaces_scenario),
     ("native-plugin-install-matrix", hosts.validate_native_plugin_install_matrix_scenario),
+    ("git-status-unavailable", guard.validate_git_status_unavailable_scenario),
     ("touch-write-guard", guard.validate_touch_write_guard_scenario),
     ("push-branch-guard", guard.validate_push_branch_guard_scenario),
     ("guard-refuses-push-to-held-branch", guard.validate_guard_refuses_push_to_held_branch_scenario),
