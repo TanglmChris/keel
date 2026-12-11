@@ -128,9 +128,18 @@ codex -C /path/to/project-worktrees/review
 Codex Desktop 的 Worktree 模式和 Handoff 在 `$CODEX_HOME/worktrees` 管理其工作树。
 这里创建的 Git 工作树用于 CLI 流程。
 
-## 读取工作流原执行结果
+## 派工并读取工作流结果
 
-已启用结果回执的 Codex 或 AGY 执行使用同一条命令。传角色的工作树、角色名和原执行编号。
+托管 Codex 和 AGY 角色使用相同的命令。传角色工作树、角色名和唯一执行编号，重查和重复提交使用原编号。
+
+```sh
+keel workflow deliver --repo /path/to/role-worktree --role worker --record package-42.a1 --text 'Review the fixed candidate' --json
+```
+
+`submission.state` 返回确认、等待、阻塞、未知或拒绝。提交结果未知时，先查询原执行，再决定是否恢复。
+审批沿用角色已登记的宿主策略。要求单宿主限定契约的调用方继续使用原派工契约。
+
+用同一角色和原执行编号读取结果。
 
 ```sh
 keel workflow result --repo /path/to/role-worktree --role worker --record package-42.a1 --json

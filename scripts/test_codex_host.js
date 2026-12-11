@@ -703,6 +703,55 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.equal(fs.readFileSync(saved, 'utf8'), pending);
 });
 
+test('portable workflow delivery uses the managed Codex role and original claim', async t => {
+  let loseReply = false;
+  const {host, native, registry} = await workflowResultFixture(t, {
+    onTurnStart: send => loseReply ? send({turn: {}}) : send(),
+  });
+  const id = 'portable-dispatch.a1';
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const submit = async (record = id) => {
+    const call = await run(['deliver', ...args, '--record', record, '--text', 'Review once'], 'workflow');
+    assert.equal(call.code, 0, 'portable workflow delivery: ' + call.err);
+    const result = JSON.parse(call.out);
+    assert.equal(result.record, record);
+    assert.equal(result.role, 'reviewer-worker');
+    return result.submission;
+  };
+  const turns = () => host.requests.filter(({method}) => method === 'turn/start');
+  native.status = 'active';
+  assert.deepEqual(await submit(), {state: 'waiting'});
+  assert.equal(turns().length, 0);
+  native.status = 'idle';
+  assert.deepEqual(await submit(), {state: 'acknowledged'});
+  assert.deepEqual(await submit(), {state: 'acknowledged'});
+  assert.equal(turns().length, 1);
+  assert.match(turns()[0].params.input[0].text, /"attemptId":"portable-dispatch.a1"/);
+  assert.equal(turns()[0].params.approvalsReviewer, 'auto_review');
+  const turn = 'reviewer-turn-1';
+  native.turns = [{id: turn, status: 'completed'}];
+  native.items = [{turnId: turn, item: {type: 'agentMessage', phase: 'final_answer',
+    text: JSON.stringify({attemptId: id, result: 'Verified once'})}}];
+  const observation = await run(['result', ...args, '--record', id], 'workflow');
+  assert.equal(observation.code, 0, observation.err);
+  assert.deepEqual(JSON.parse(observation.out).result, {state: 'available', text: 'Verified once'});
+
+  loseReply = true;
+  assert.deepEqual(await submit('uncertain.a1'), {state: 'unknown', reason: 'submission-unverified'});
+  const reserved = fs.readFileSync(registry);
+  assert.deepEqual(await submit('uncertain.a1'), {state: 'unknown', reason: 'submission-unverified'});
+  assert.deepEqual(fs.readFileSync(registry), reserved);
+  assert.equal(turns().length, 2);
+
+  const competing = path.join(path.dirname(path.dirname(registry)), 'agy-roles', 'reviewer-worker.json');
+  fs.mkdirSync(path.dirname(competing));
+  fs.writeFileSync(competing, '{}');
+  const calls = host.requests.length;
+  assert.deepEqual(await submit('conflicting.a1'), {state: 'refused', reason: 'ownership-conflict'});
+  assert.equal(host.requests.length, calls);
+  assert.deepEqual(fs.readFileSync(registry), reserved);
+});
+
 test('workflow result ownership remains verified until text is returned', {timeout: 12000}, async t => {
   let holdFinal;
   const {host, native, thread, registry, deliver, read} = await workflowResultFixture(t, {

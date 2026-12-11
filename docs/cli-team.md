@@ -137,10 +137,21 @@ bindings to removed worktrees in this repository.
 Codex Desktop's Worktree mode and Handoff manage their own checkouts under
 `$CODEX_HOME/worktrees`. The command above creates a Git checkout for the CLI workflow.
 
-## Read a workflow attempt result
+## Submit and read a workflow attempt
 
-Use the same query for an opted-in Codex or AGY attempt. Pass the role worktree, role name,
-and original attempt ID.
+Use the same commands with a managed Codex or AGY role. Pass the role worktree, role name,
+and a unique attempt ID. Keep the ID for repeated submission and result lookup.
+
+```sh
+keel workflow deliver --repo /path/to/role-worktree --role worker --record package-42.a1 --text 'Review the fixed candidate' --json
+```
+
+`submission.state` reports `acknowledged`, `waiting`, `blocked`, `unknown`, or `refused`.
+A receipt records the original submission. Query the same attempt before recovery when the
+outcome is unknown. Approvals follow the managed role's existing host policy. Qualified
+single-host clients use their existing delivery contract.
+
+Read the original result with the same role and attempt ID.
 
 ```sh
 keel workflow result --repo /path/to/role-worktree --role worker --record package-42.a1 --json

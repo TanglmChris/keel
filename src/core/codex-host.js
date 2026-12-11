@@ -786,12 +786,13 @@ async function run(args) {
     if (sharedRegistrationLock) require("node:fs").rmSync(sharedRegistrationLock, {force: true});
   }
 }
-function deliverRecord(worktree, role, record, prompt) {
+function deliverRecord(worktree, role, record, prompt, {expectResult = false} = {}) {
   const {execFile} = require('node:child_process');
   return new Promise(resolve => {
     execFile(process.execPath, [
       path.resolve(__dirname, '../../bin/keel.js'), 'codex', 'deliver',
       '--repo', worktree, '--role', role, '--record', record, '--text', prompt, '--json',
+      ...(expectResult ? ['--expect-result'] : []),
     ], {encoding: 'utf8', timeout: 40000}, (error, stdout, stderr) => {
       if (error) {
         // The child error's command includes the addressed message.
@@ -844,4 +845,4 @@ async function wakeManaged(where, onlyRole = null) {
   }));
   return results.flat();
 }
-module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult, observeWorkflowResult};
+module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult, observeWorkflowResult, deliverRecord};

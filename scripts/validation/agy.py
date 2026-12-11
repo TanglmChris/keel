@@ -1815,6 +1815,13 @@ def validate_agy_workflow_result_scenario() -> int:
             return run_keel(repo, "agy", "deliver", "--role", "worker", "--record", record,
                             "--expect-result", "--text", "fixture input", "--json", env=env_for_call)
 
+        def portable(record: str, *, env_for_call: dict[str, str] = env) -> dict:
+            called = run_keel(repo, "workflow", "deliver", "--role", "worker", "--record", record,
+                              "--text", "fixture input", "--json", env=env_for_call)
+            if called.returncode:
+                raise RuntimeError(f"{label} portable workflow delivery failed: {called.stderr}")
+            return json.loads(called.stdout)
+
         def observe(record: str) -> dict:
             found = run_keel(repo, "agy", "result", "--role", "worker", "--record", record, "--json", env=offline)
             if found.returncode:
@@ -1828,9 +1835,10 @@ def validate_agy_workflow_result_scenario() -> int:
 
         record = "external-attempt-44"
         next_reply(json.dumps({"attemptId": record, "result": "measured fixture result"}))
-        first = deliver(record)
-        if first.returncode:
-            report(f"{label} first explicit delivery failed: {first.stderr}")
+        first = portable(record)
+        expected = {"role": "worker", "record": record, "submission": {"state": "acknowledged"}}
+        if first != expected:
+            report(f"{label} portable workflow delivery did not acknowledge: {first}")
             return 1
         state = json.loads(state_file.read_bytes())
         prompts = [call for call in state["calls"] if call["method"] == "session/prompt"]
@@ -1860,6 +1868,9 @@ def validate_agy_workflow_result_scenario() -> int:
         if json.loads(duplicate.stdout)["state"] != "already-delivered":
             report(f"{label} repeated attempt was not deduplicated: {duplicate.stdout}")
             return 1
+        if portable(record, env_for_call=offline) != expected:
+            report(f"{label} portable offline duplicate did not use the recorded acknowledgement.")
+            return 1
         if state_file.read_bytes() != before:
             report(f"{label} an offline query or duplicate reached ACP.")
             return 1
@@ -1874,6 +1885,45 @@ def validate_agy_workflow_result_scenario() -> int:
             return 1
 
         registry_file = repo / ".git/keel-chat/agy-roles/worker.json"
+        state = json.loads(state_file.read_bytes())
+        state["nextBehavior"] = {"requestPermission": {"title": "fixture approval"}}
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        denied = portable("portable-blocked")
+        if denied.get("submission") != {"state": "blocked", "reason": "permission-blocked"}:
+            report(f"{label} portable permission blockage was not preserved: {denied}")
+            return 1
+        observed = run_keel(repo, "workflow", "result", "--role", "worker", "--record",
+                            "portable-blocked", "--json", env=offline)
+        if observed.returncode:
+            report(f"{label} portable query failed: {observed.stderr}")
+            return 1
+        if json.loads(observed.stdout)["execution"] != {
+            "state": "blocked", "reason": "permission-blocked",
+        }:
+            report(f"{label} portable query lost the original permission evidence: {observed.stdout}")
+            return 1
+
+        plain = run_keel(repo, "agy", "deliver", "--role", "worker", "--record", "plain-attempt",
+                         "--text", "ordinary fixture", "--json", env=env)
+        if plain.returncode:
+            report(f"{label} plain fixture could not submit: {plain.stderr}")
+            return 1
+        before = (state_file.read_bytes(), registry_file.read_bytes())
+        direct = deliver("plain-attempt", env_for_call=offline)
+        if direct.returncode == 0:
+            report(f"{label} result opt-in unexpectedly accepted an ordinary claim: {direct.stdout}")
+            return 1
+        if "without a workflow result" not in direct.stderr:
+            report(f"{label} result opt-in refusal did not name the ordinary claim: {direct.stderr}")
+            return 1
+        after = portable("plain-attempt", env_for_call=offline)
+        if after.get("submission") != {"state": "unknown", "reason": "submission-unverified"}:
+            report(f"{label} plain delivery was misreported as a portable acknowledgement: {after}")
+            return 1
+        if (state_file.read_bytes(), registry_file.read_bytes()) != before:
+            report(f"{label} plain delivery was changed or reached ACP during result opt-in.")
+            return 1
+
         claims = json.loads(registry_file.read_bytes())
         claims["deliveries"]["damaged-attempt"] = None
         registry_file.write_text(json.dumps(claims), encoding="utf-8")

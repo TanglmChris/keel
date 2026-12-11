@@ -23,7 +23,9 @@ original ID, open/closed chat state and any closure record. The sibling
 `unknown` for an ambiguous submission or `unobserved` when no local evidence
 is available. An acknowledgement confirms delivery to the execution host.
 Work, completion and acceptance each require their own evidence.
-For an explicit workflow attempt, run `keel workflow result --role <role> --record <attempt-id> --json`.
+Submit an explicit attempt to a managed Codex or AGY role with
+`keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`.
+For its result, run `keel workflow result --role <role> --record <attempt-id> --json`.
 The same command reports delivery, execution, and the original result for Codex or AGY.
 See the [team runbook](docs/cli-team.md).
 
