@@ -911,6 +911,7 @@ module.exports = {
   listManagedRoles,
   recordedDelivery,
   collectTaskResult,
+  workflowResult,
   connectAcp,
   VALID_MODES,
 };

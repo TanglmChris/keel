@@ -286,6 +286,14 @@ async function workflowCapabilities(where, role, recorded, timeout) {
   }
 }
 
+function nativeTurnState(turn) {
+  if (turn?.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded") {
+    return "resource-exhausted";
+  }
+  return ["inProgress", "completed", "failed", "interrupted"].includes(turn?.status)
+    ? turn.status : "unknown";
+}
+
 async function observeDelivery(receipt, role, timeout) {
   const observation = {state: "unknown", backgroundTerminals: "unknown"};
   if (receipt.state !== "delivered" || !receipt.thread || !receipt.turn) return observation;
@@ -297,11 +305,7 @@ async function observeDelivery(receipt, role, timeout) {
     const { thread } = await client.call("thread/read", {threadId: receipt.thread, includeTurns: false});
     if (thread?.id !== receipt.thread || thread.cwd !== role.worktree) return observation;
     const turn = await findObservedTurn(client, receipt, timeout).catch(() => null);
-    if (turn?.status === "failed" && turn.error?.codexErrorInfo === "usageLimitExceeded") {
-      observation.state = "resource-exhausted";
-    } else if (["inProgress", "completed", "failed", "interrupted"].includes(turn?.status)) {
-      observation.state = turn.status;
-    }
+    observation.state = nativeTurnState(turn);
     const terminals = await client.call("thread/backgroundTerminals/list", {threadId: receipt.thread});
     if (Array.isArray(terminals?.data)) {
       if (terminals.data.length) observation.backgroundTerminals = "present";
@@ -323,7 +327,12 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
   const file = path.join(where.root, "codex-roles", roleName + ".json");
   let receipt = {role: roleName, record, state: "unrecorded", thread: null, turn: null};
   const field = view ? "viewObservation" : "resultObservation";
-  const report = (state, reason) => ({...receipt, [field]: {state, reason}});
+  let execution = {state: "unknown"};
+  const report = (state, reason) => ({
+    ...receipt,
+    execution: reason === "ownership-unverified" ? {state: "unknown"} : execution,
+    [field]: {state, reason},
+  });
   let role, snapshot;
   try {
     snapshot = fs.readFileSync(file, "utf8");
@@ -376,14 +385,26 @@ async function observeWorkflowResult(where, roleName, record, timeout, view = fa
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
     if (view) return Array.isArray(turn?.items) ? {...receipt, viewObservation: {state: "available", turn}}
       : report("unknown", "observation-unavailable");
-    if (turn?.status === "inProgress") return report("pending", "turn-in-progress");
-    if (turn?.status === "failed" || turn?.status === "interrupted") return report("unavailable", "turn-failed");
-    if (turn?.status !== "completed") return report("unknown", "observation-unavailable");
+    const state = nativeTurnState(turn);
+    if (state === "inProgress") {
+      execution = {state: "running"};
+      return report("pending", "turn-in-progress");
+    }
+    if (state === "resource-exhausted") {
+      execution = {state: "blocked", reason: state};
+      return report("unavailable", "turn-failed");
+    }
+    if (state === "failed" || state === "interrupted") {
+      execution = {state: "failed", reason: state};
+      return report("unavailable", "turn-failed");
+    }
+    if (state !== "completed") return report("unknown", "observation-unavailable");
+    execution = {state: "completed"};
     const {text} = receipt.workflow?.contract === WORKFLOW_CONTRACT
       ? await readE1FinalResult(client, receipt, timeout)
       : await readFinalResult(client, receipt, "attemptId");
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
-    return {...receipt, resultObservation: {state: "available", text}};
+    return {...receipt, execution, resultObservation: {state: "available", text}};
   } catch (error) {
     if (!ownsAttempt()) return report("unknown", "ownership-unverified");
     if (error instanceof InvalidFinalResult) return report("unavailable", "no-valid-final-result");
@@ -493,7 +514,7 @@ async function run(args) {
       if (!options.role || !options.record) throw Error(`${action} needs --role and --record`);
       store.checkName(options.role, "Role");
       const where = store.requireLocation(path.resolve(options.repo));
-      const result = await observeWorkflowResult(where, options.role, options.record, ms, action === "view");
+      const {execution, ...result} = await observeWorkflowResult(where, options.role, options.record, ms, action === "view");
       if (action === "view") {
         process.stdout.write(JSON.stringify(result) + "\n");
         return 0;
@@ -823,4 +844,4 @@ async function wakeManaged(where, onlyRole = null) {
   }));
   return results.flat();
 }
-module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult};
+module.exports = {connect, run, wakeManaged, recordedDelivery, collectTaskResult, observeWorkflowResult};
