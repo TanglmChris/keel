@@ -53,7 +53,8 @@ keel workflow result --repo /path/to/role-worktree --role worker --record packag
 - `execution.state` 按已有证据报告 `running`、`completed`、`failed`、`blocked` 或 `unknown`。
   Codex 明确报额度耗尽，或 AGY ACP 返回 `max_tokens`、`max_turn_requests` 时，均报告
   `blocked`，原因为 `resource-exhausted`。AGY 权限阻塞返回 `permission-blocked`。
-  已记录的回合上限可离线查询。该回合的部分输出不会作为结果返回。
+  显式 AGY 工作流的原生 `refusal`、`cancelled` 分别显示 `failed`，原因为
+  `refused`、`interrupted`。已保存的终止事实可离线查询，部分输出不会作为结果返回。
 - `result.state` 取值为 `available`、`pending`、`unavailable` 或 `unknown`。
   只有 `available` 携带 `text`。
 
