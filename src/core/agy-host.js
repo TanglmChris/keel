@@ -719,16 +719,6 @@ async function run(rawArgs) {
           throw Error(`AGY session cwd mismatch (${matched.cwd} !== ${recorded.worktree}); delivery refused before resume`);
         }
 
-        const claim = {
-          record: options.record,
-          state: 'pending',
-          sessionId: recorded.sessionId,
-          ...(options.expectResult ? { expectResult: true } : {}),
-        };
-        const deliveries = { ...recorded.deliveries, [options.record]: claim };
-        recorded.deliveries = deliveries;
-        store.writeJsonAtomic(where, file, recorded);
-
         await client.call('session/resume', {
           sessionId: recorded.sessionId,
           cwd: recorded.worktree,
@@ -746,6 +736,17 @@ async function run(rawArgs) {
         }
 
         client.resetTurnCapture(recorded.sessionId);
+        // Setup failures remain retryable until the prompt can reach the host.
+        const claim = {
+          record: options.record,
+          state: 'pending',
+          sessionId: recorded.sessionId,
+          ...(options.expectResult ? { expectResult: true } : {}),
+        };
+        const deliveries = { ...recorded.deliveries, [options.record]: claim };
+        recorded.deliveries = deliveries;
+        store.writeJsonAtomic(where, file, recorded);
+
         const promptRes = await client.call('session/prompt', {
           sessionId: recorded.sessionId,
           prompt: [{ type: 'text', text: prompt }],

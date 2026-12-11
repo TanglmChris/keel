@@ -1079,6 +1079,12 @@ function handleMessage(msg) {
   }
 
   if (method === 'session/resume') {
+    if (st.nextBehavior?.failResume) {
+      delete st.nextBehavior.failResume;
+      writeState(st);
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'fixture resume failed' } });
+      return;
+    }
     const sess = st.sessions[params.sessionId];
     if (!sess) {
       send({ jsonrpc: '2.0', id, error: { code: -32603, message: `Failed to read session ${params.sessionId}; retry, or load it with session/load` } });
@@ -1098,6 +1104,12 @@ function handleMessage(msg) {
   }
 
   if (method === 'session/set_config_option') {
+    if (st.nextBehavior?.failConfig) {
+      delete st.nextBehavior.failConfig;
+      writeState(st);
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'fixture configuration rejected' } });
+      return;
+    }
     const sess = st.sessions[params.sessionId];
     if (!sess) {
       send({ jsonrpc: '2.0', id, error: { code: -32002, message: `Session not found: ${params.sessionId}` } });
@@ -1450,6 +1462,41 @@ def validate_agy_workflow_result_scenario() -> int:
             return 1
 
         registry_file = repo / ".git/keel-chat/agy-roles/worker.json"
+        for failure, method in (("failResume", "session/resume"), ("failConfig", "session/set_config_option")):
+            rejected_record = f"pre-prompt-{failure}"
+            original_claims = registry_file.read_bytes()
+            state = json.loads(state_file.read_bytes())
+            call_start = len(state["calls"])
+            state["nextBehavior"] = {failure: True}
+            state_file.write_text(json.dumps(state), encoding="utf-8")
+            if portable(rejected_record)["submission"]["state"] != "unknown":
+                report(f"{label} a failed {method} was reported as accepted.")
+                return 1
+            trace = json.loads(state_file.read_bytes())["calls"][call_start:]
+            methods = {call["method"] for call in trace}
+            if method not in methods or "session/prompt" in methods:
+                report(f"{label} did not fail during native preparation: {trace!r}")
+                return 1
+            unsubmitted = observe_portable(rejected_record)
+            if registry_file.read_bytes() != original_claims or unsubmitted["delivery"]["state"] != "unobserved":
+                report(f"{label} pre-prompt failure reserved the attempt: {unsubmitted!r}")
+                return 1
+            next_reply(json.dumps({"attemptId": rejected_record, "result": "original session recovered"}))
+            if portable(rejected_record)["submission"] != {"state": "acknowledged"}:
+                report(f"{label} the original record could not be submitted after recovery.")
+                return 1
+            if portable(rejected_record, env_for_call=offline)["submission"] != {"state": "acknowledged"}:
+                report(f"{label} the recovered record was not deduplicated offline.")
+                return 1
+            trace = json.loads(state_file.read_bytes())["calls"][call_start:]
+            prompts = [call for call in trace if call["method"] == "session/prompt"]
+            if len(prompts) != 1 or prompts[0]["params"]["sessionId"] != original_session:
+                report(f"{label} recovery did not produce one prompt to the original session: {prompts!r}")
+                return 1
+            if observe_portable(rejected_record)["result"] != {"state": "available", "text": "original session recovered"}:
+                report(f"{label} the recovered result was unavailable.")
+                return 1
+
         for stop_reason in ("max_tokens", "max_turn_requests"):
             limited_record = f"turn-limit-{stop_reason}"
             next_reply(json.dumps({"attemptId": limited_record, "result": "partial text"}), stop_reason)
