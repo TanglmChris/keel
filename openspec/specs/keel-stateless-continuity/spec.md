@@ -171,11 +171,7 @@ Keel MUST replace only its known managed full-protocol block with the minimal v4
 
 ### Requirement: The context projection names the Keel that produced it
 
-`keel context` MUST state the Keel version that produced its answer, on the surface the protocol already requires an agent to read. The resident protocol MUST ask the agent to report that version beside the protocol version the repository declares, so a disagreement reaches the human without depending on any runtime component being current.
-
-This placement is required rather than incidental. A version check that lives only inside the plugin cannot report its own absence: when the installed plugin predates the check, its silence is indistinguishable from three versions agreeing. The repository is the only participant that cannot be stale, because the working tree is what every runtime reads.
-
-Keel MUST NOT install, update, or select a version. It reports.
+Context MUST print the Keel version that produced the projection. The resident protocol asks the receiving agent to report it beside the repository’s declared version even if the installed plugin has no version check. Keel does not install, update or select a version as part of this report.
 
 #### Scenario: The context answer carries its own version
 - **WHEN** `keel context` reports a status
@@ -189,9 +185,7 @@ Keel MUST NOT install, update, or select a version. It reports.
 
 ### Requirement: A recorded commit identifier is recognized by what makes it one
 
-Keel's project state check MUST refuse a commit identifier recorded in an active `tasks.md`, and MUST recognize it by the property that makes a token hexadecimal rather than by the length of a digit run. A run carrying no hexadecimal letter MUST NOT be reported as a contextual commit identifier, because a phone number, timestamp, order number, port, or numeric fixture is ordinary evidence prose and refusing it asks an author to reword something that was true.
-
-Keel MUST keep refusing recorded commit, merge, and dirty state by its wording, independently of any digit run on the line, so that narrowing what counts as a hash does not narrow the rule. This holds for every line an author writes as a statement, and what makes a line a statement is bounded by three other requirements rather than left to be inferred: a `Covers` field is a citation of a name that exists elsewhere, a quoted span is material the author cites, and inside a task field only a bound state claim is read for a hash or dirty state. None of the cited material is a record of state.
+The project-state check MUST refuse contextual hexadecimal commit identifiers only when the token contains a hexadecimal letter. Numeric evidence passes the hash rule. Independently reject prose that records commit, merge or dirty state, subject to Covers, quoted-span and task-field rules.
 
 #### Scenario: A decimal number in evidence prose is not an identifier
 - **WHEN** an active `tasks.md` line holds a run of decimal digits beside a word such as `commit` or `提交`
@@ -207,13 +201,8 @@ Keel MUST keep refusing recorded commit, merge, and dirty state by its wording, 
 - **THEN** `keel --check` still refuses it
 
 ### Requirement: A context word is a word and not a substring
-The project-state check MUST treat the ASCII context words that make a hash-shaped token a recorded commit identifier — `commit`, `master`, `main`, `HEAD`, `hash` — as whole words. A word that merely contains one of them, such as `remaining`, `heading`, `domain`, or `maintains`, MUST NOT supply the context, because a word inside another word is not that word and refusing the line asks an author to reword something that was true.
 
-The inflected forms an author actually writes MUST keep supplying the context: `commits`, `committed`, `committing`, and `hashes` name the act the rule exists to catch.
-
-The Chinese context words MUST keep matching wherever they appear when they supply context to a hash-shaped token, because a word boundary is not defined between two characters that are both word characters, and requiring one would stop `已提交` and `未提交` from matching at all.
-
-Where a Chinese state word is the whole of what the rule matches, with no hash-shaped token on the line, the check MUST distinguish the two families. `未合入`, `待合入`, `已合入`, and `合入` before `master` or `main` MUST be refused on their own, because 合入 names the Git act and carries no ordinary-prose reading. `已提交`, `未提交`, `待提交`, and `尚未提交` MUST be refused only when the same line also carries a word naming Git or a Git object, because 提交 is an ordinary transitive verb — 提交资料, 提交审核, 提交申请 — and refusing it bare makes the check reject a Chinese sentence whose English translation it accepts.
+Recognize commit, master, main, HEAD and hash as whole ASCII words, including commits, committed, committing and hashes. Reject substring matches in ordinary words. The contextual hash rule MUST match its Chinese context words without ASCII word boundaries.
 
 #### Scenario: A word that merely contains a context word supplies no context
 - **WHEN** an active `tasks.md` line carries a hexadecimal token beside a word such as `remaining` or `heading`, and no context word of its own
@@ -241,12 +230,14 @@ Where a Chinese state word is the whole of what the rule matches, with no hash-s
 - **WHEN** an active `tasks.md` line records `已提交` beside a word such as `main`, `分支`, or `代码`
 - **THEN** `keel --check` reports `keel state: failed` and names the line
 
+#### Scenario: Chinese merged and submitted wording carry distinct state meaning
+
+- **WHEN** Chinese wording appears without a hash
+- **THEN** refuse 未合入, 待合入, 已合入, and 合入 before master or main. Refuse 已提交, 未提交, 待提交 and 尚未提交 only when that line also names Git or a Git object.
+
 ### Requirement: A Covers citation is not a record of what it cites
-A `Covers` field in an active `tasks.md` MUST be exempt from the rules that read prose for recorded commit, merge, and dirty state, and from the contextual commit-hash rule. A Covers entry is a citation whose segments must resolve to a requirement or scenario that exists in a spec, or to a design reference in the change's own design; naming a requirement about dirty state is not recording dirty state, and refusing it leaves an author no repair except renaming the requirement.
 
-The exempt region MUST be the whole `Covers` field as the task contract compiler bounds it — the label line and every line under it up to the next field label — and not the label line alone, because every citation is written on a line below the label.
-
-Every line outside a `Covers` field MUST still be read by both rules, within the bound that the task-field requirement sets, so that exempting a citation does not exempt the evidence around it.
+Exempt the whole Covers field as bounded by the task compiler, from the label through the lines before the next field, from hash, commit, merge and dirty-state checks. A Covers entry MUST resolve to a requirement, scenario or design reference. Check the remaining lines normally under the task-field rule.
 
 #### Scenario: A citation naming a requirement about dirty state is accepted
 - **WHEN** an active `tasks.md` cites a published requirement whose name contains `dirty`, `uncommitted`, or `commit hash`
@@ -263,13 +254,7 @@ Every line outside a `Covers` field MUST still be read by both rules, within the
 
 ### Requirement: A quoted span is a citation and not a claim
 
-The project-state check MUST read a `tasks.md` line for recorded commit, merge, and dirty state, and for a contextual commit identifier, only outside its quoted spans. A quoted span is an inline code span, a fenced code block, or a quotation span delimited by `"…"`, `“…”`, `「…」`, or `《…》`. Quoted material is content an author cites — a command that was run, an excerpt of output, a branch base, the name of a requirement — and citing a thing is not recording it.
-
-A line whose every match lies inside a quoted span MUST pass. Text outside the quoted spans on the same line MUST still be read by both rules, so quoting one token does not exempt the sentence around it.
-
-The ASCII single quote MUST NOT delimit a quotation span, because an apostrophe is not a quotation mark and treating it as one would silence the remainder of any line containing a contraction.
-
-This requirement bounds what the rules read for every line. It is independent of the `Covers` field exemption, which bounds which lines the rules read at all.
+Check task lines for contextual commit identifiers and recorded commit, merge and dirty state only outside inline code, fenced code or spans quoted as "…", “…”, 「…」 or 《…》. Pass a line whose every match lies inside such spans. Read unquoted text on the same line. ASCII single quotes MUST NOT delimit a span. Covers independently exempts the whole field.
 
 #### Scenario: A command quoted in evidence is not a recorded state claim
 - **WHEN** an active `tasks.md` line records that a Scope check ran `git status --short`, written inside an inline code span
@@ -294,19 +279,7 @@ This requirement bounds what the rules read for every line. It is independent of
 
 ### Requirement: A reported drift names where the covered authority was read from
 
-When Keel reports a task contract fingerprint drift, it MUST name the authority sources the
-capsule resolved its text from, and MUST state that Evidence, Review, and the task checkbox are
-not covered by the fingerprint.
-
-Having directed the reader to re-record the anchor, the report MUST also name the declaration
-that re-record accepts for a check whose assertion did not move, and MUST state that the reason
-belongs in `Reauthorizations`.
-
-Keel MUST continue to report both the recorded and the current fingerprint. Naming the sources
-MUST NOT change what the fingerprint covers, when drift is detected, or that drift blocks.
-
-Keel MUST NOT claim which field moved, because the previous capsule is not retained and only its
-digest is. For the same reason it MUST NOT name which checks a declaration would apply to.
+On task fingerprint drift, report recorded and current fingerprints and the capsule’s authority sources. State that Evidence, Review and the checkbox are excluded. Name the re-record declaration for checks with stable assertions and put the reason in Reauthorizations. Drift still blocks and MUST NOT claim which field changed or which check qualifies.
 
 #### Scenario: Drift names its authority sources
 
@@ -331,20 +304,7 @@ digest is. For the same reason it MUST NOT name which checks a declaration would
 
 ### Requirement: A change its owner paused is not inferred as the next action
 
-A change MAY declare itself paused in its own OpenSpec change configuration, under a Keel-owned
-key, together with a reason.
-
-`keel context` MUST NOT infer a paused change as the next action. It MUST name each paused change
-it skipped and report that change's reason, and MUST NOT skip one silently. When every active
-change is paused, Keel MUST report that there is nothing to infer and list each paused change with
-its reason, rather than reporting that no change exists.
-
-Explicit selection MUST still reach a paused change, reporting that it is paused.
-
-Pausing MUST NOT change what any gate, the write guard, or completion does. Keel MUST NOT pause a
-change on its own.
-
-A declaration Keel cannot read MUST leave the change unpaused and MUST be reported.
+An owner MAY mark a change paused with a reason in its Keel OpenSpec configuration. Context MUST skip it during inference and name it with its reason, listing them all when every change is paused. Explicit selection can reach it and reports the pause. Unreadable declarations warn and leave the change unpaused. Pausing leaves gates, guard and completion behavior intact and Keel never pauses on its own.
 
 #### Scenario: Inference passes over a paused change
 
@@ -402,7 +362,7 @@ Keel MUST NOT run the reported command.
 
 ### Requirement: Context names the refresh of an older managed protocol
 
-`keel context` MUST read the protocol version stamped in the repository's managed block. When that version is strictly older than the running Keel, it MUST report both versions, the refresh command with the repository's inferred target, and one of three states: standing-authorized, not authorized, or deferred because a task's write guard is active. A `keel/guard.json` that `keel guard status` reads as `archived` enforces nothing and MUST NOT defer the refresh. It MUST carry the same fields in its JSON result. It MUST report nothing when the stamp is equal, newer, or unreadable, or when the repository is Keel's own source. The report MUST NOT change `status`, `nextAction`, or selection.
+For an older managed protocol only, context MUST report both versions, the inferred-target refresh command and standing-authorized, unauthorized or deferred status in text and JSON. An active guard defers refresh and an archived guard does not. Omit when the stamp agrees, is newer or unreadable, or the repo is Keel source. Keep status, selection and nextAction unchanged.
 
 #### Scenario: An older protocol names its refresh
 - **WHEN** the managed block is stamped older than the running Keel and no authorization is declared
@@ -430,11 +390,7 @@ Keel MUST NOT run the reported command.
 
 ### Requirement: A task field refuses a state claim and not its provenance
 
-Inside a task field of an active `tasks.md` — the region from a two-space `- Name:` label up to the next non-blank line indented less than two spaces — the project-state check MUST refuse a hash-shaped token only where a state claim binds it. That means a context word naming the token directly (`commit a1b2c3d`, `HEAD is at a1b2c3d`, `已提交 a1b2c3d`), or the token followed by `committed`, `merged`, or `pushed`. A token that a context word elsewhere on the line does not bind MUST pass, because a field cites the base a comparison ran against, the commit a result ran on, and the inputs a hash identifies, and `review-checklist` asks a Scope check to name that base.
-
-Inside a task field, the check MUST refuse `dirty` and `uncommitted` only as a claim about the work's state: predicative after a copula (`is still uncommitted`, `was dirty`), or as the value of a `Status` or `State` label. An attributive use (`no dirty groups`, `pre-existing dirty paths`) and a negated one MUST pass, because the word names the design under test or another checkout as often as this repository's worktree. `not committed` and `pending commit` MUST stay refused.
-
-Lines outside every task field MUST keep the line-wide rules, and the commit-hash wording, merge, and submission rules MUST be unchanged everywhere.
+Within a task field from a two-space - Name: label to the next nonblank line with less than two-space indentation, the state check MUST refuse hash tokens only when bound by a state claim. Use line-wide rules outside fields and retain all commit, merge and submission wording refusals.
 
 #### Scenario: A cited base in a Review field is evidence
 - **WHEN** a task's Evidence `Scope check` names the base it compared against and an `Acceptance check` names the commit a result ran on, on lines that also carry `hashes` or `HEAD` elsewhere
@@ -456,9 +412,14 @@ Lines outside every task field MUST keep the line-wide rules, and the commit-has
 - **WHEN** a task title line or a notes section carries a context word and a hash-shaped token apart, or the word `dirty`
 - **THEN** `keel --check` reports `keel state: failed` and names the line
 
+#### Scenario: Bound hashes and worktree state are claims
+
+- **WHEN** a task field includes a hash, dirty or uncommitted
+- **THEN** refuse a hash named directly by a context word, including commit, HEAD is at, or 已提交, and a hash followed by committed, merged or pushed. Refuse dirty or uncommitted after a copula or as a Status or State value. A context word elsewhere, an attributive use or a negated state passes. Continue refusing not committed and pending commit.
+
 ### Requirement: A change that belongs to another worktree does not set this session's status
 
-A change MAY declare its owner role as `owner: <role>` under the Keel-owned key of its OpenSpec change configuration. Inference MUST count a change as belonging to this worktree unless it belongs elsewhere: when it declares an owner role and this worktree is not bound to that role, or, when it declares none, when another worktree's branch has commits touching the change's directory beyond the default branch and this worktree's `HEAD` has none. Dirty state MUST NOT decide it. Inference MUST run over the changes that belong to this worktree as it would over all of them, and MUST report each change that belongs elsewhere with its status and its owner role or worktree and branch, without letting it make this session `blocked`, `ambiguous`, or `ready`. When every active change belongs elsewhere the status MUST be `idle`. Explicit selection MUST still reach a change that belongs elsewhere.
+Context MUST infer only local changes. A declared OpenSpec owner role belongs elsewhere if this worktree lacks that role. Without a declared owner, count a change elsewhere if another worktree branch touched its directory beyond default and this HEAD did not. Ignore dirty state. Report each other change’s status and owner or worktree and branch, without changing inferred status. If all are elsewhere, idle. Explicit selection still reaches them.
 
 #### Scenario: Another worktree's blocked change is context, not a block
 - **WHEN** worktree `review` has no change of its own and worktree `rtl` has committed a change on its branch that fails to compile
@@ -475,7 +436,7 @@ A change MAY declare its owner role as `owner: <role>` under the Keel-owned key 
 
 ### Requirement: A read-only role infers nothing
 
-`keel/config.yaml` MAY declare `read_only_roles:`, a list of chat role names whose sessions own no change. When this worktree's bound role is listed, `keel context` without explicit selection or a HANDOFF MUST report `idle` with one reason naming the role, MUST NOT list candidates, and MUST carry a `readOnly` field naming the role; the session-start and post-compaction note MUST report that no change is selected for a read-only session instead of asking to select an owner. An entry that is not a role name MUST be reported and ignored. Explicit selection and HANDOFF MUST keep their precedence.
+When the bound role is listed in read_only_roles and no explicit selection or HANDOFF applies, context MUST report idle with one reason, the readOnly role and no candidates. SessionStart and compaction report no selected change for the read-only session. Report and ignore invalid role names. Explicit selection and HANDOFF take precedence.
 
 #### Scenario: A review session is quiet
 - **WHEN** `read_only_roles:` lists `review`, the worktree is bound to `review`, and two active changes exist
@@ -488,7 +449,7 @@ A change MAY declare its owner role as `owner: <role>` under the Keel-owned key 
 
 ### Requirement: An idle result points at the issues the branch was working on
 
-When `keel context` reports `idle`, it MUST carry a `recent` field listing up to five issue numbers that this branch's commits beyond the default branch reference as `#<n>`, newest commit first and without repeats, together with the range read. It MUST derive them from Git alone, MUST NOT add them to the result's reasons or select anything from them, and MUST omit the field when there is no default branch, the branch adds no commit, or no commit references an issue. The SessionStart and compaction projection MUST print the list on one line marked as a pointer.
+Idle context MUST derive a recent field and the inspected range solely from Git: up to five distinct #<n> references in commits beyond default, newest commits first. Omit it if the default branch, extra commits or issue references are absent. Leave reasons and selection intact. SessionStart and compaction show one pointer line.
 
 #### Scenario: An idle branch names its recent issues
 - **WHEN** a worktree's branch has commits beyond `main` mentioning `#162`, then `#182`, then `#162` again, and no change is active
@@ -522,7 +483,7 @@ The block MUST stay within its documented byte budget, and Keel MUST NOT read or
 
 ### Requirement: Context warns when work exists only on this machine
 
-By default, `keel context` MUST add one warning, read from local refs without touching the network, when the repository holds a local-only branch, a worktree with uncommitted or unpushed work, or a stash, as `keel sync status` defines them. It MUST give the count of each kind and name `keel sync status`, MUST add nothing when there is none or when the repository has no remote, and MUST change neither `status`, the selection nor `nextAction`. The SessionStart projection MUST defer this repository-wide scan. The existing current-worktree uncommitted-paths warning is unchanged.
+By default context MUST warn once with local-only branch, worktree and stash counts from local refs using keel sync status semantics and name that command. Omit the warning without a remote or matching work. Preserve status, selection, nextAction and the current-worktree uncommitted-path warning. SessionStart defers the repository-wide scan.
 
 #### Scenario: A stash and a local-only branch are warned about
 

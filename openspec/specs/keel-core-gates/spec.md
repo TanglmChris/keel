@@ -60,13 +60,7 @@ Keel MUST NOT claim that deterministic gate structure proves product intent, beh
 
 ### Requirement: Dirty-worktree attribution is conservative
 
-Keel MUST NOT attribute dirty paths to a selected task unless a trustworthy comparison base exists. A base supplied by the caller is one; a dirty-path set Keel itself recorded when the task started is another, and `keel gate task-complete` MUST use that recorded set when the caller supplies no base, refusing a path that is dirty now, was not dirty when the task started, and lies outside the selected task's Touch. When no base is supplied and no set was recorded, scope attribution remains semantic review evidence, because an absent record is not a record that nothing was dirty. An explicitly supplied base MUST take precedence over the recorded set, since the two answer different questions and the caller asked the broader one.
-
-A path that was already dirty when the task started is exempt from attribution only while its content stays the one recorded at task start; the requirement text MUST say so, so a reader learns the limit from the specification rather than from a write that was never reported. A path whose content changed since task start MUST be attributed even though the path itself was already dirty, because the comparison Keel MUST make is content, not name — a bare path is not what the task changed, its content is. The disposable guard manifest `keel/guard.json` — the one artifact the gate contract itself permits a gate to write — MUST NOT be attributed as an outside-Touch scope failure, and changed paths under the selected change's own `openspec/changes/<change>/` directory — the authoring artifacts the gate is completing against — MUST NOT be attributed as outside-Touch scope failures either. A changed path that a **completed** task of the same change declares in its own Touch MUST NOT be attributed to the selected task, and that exclusion MUST be reported rather than applied silently, because a base comparison cannot establish which task wrote a path. A renamed path reported by the worktree as a single `old -> new` entry MUST be attributed as its two independent endpoints, so a rename whose old and new paths are both in Touch is not a false outside-Touch failure.
-
-A guard start that asks Git to record a worktree baseline MUST refuse a Git status failure without replacing the existing manifest or task anchor. In an ordinary directory without Git metadata, the guard MAY enforce Touch without recording Git attribution.
-
-Task completion MUST report `git-status-unavailable` if the current Git worktree status is unavailable and the caller supplied an explicit base or the guard recorded a dirty set. A failure without either comparison input MUST be reported without claiming a clean worktree.
+Task-complete MUST attribute dirty paths only from a trustworthy base. An explicit base takes precedence over the recorded start snapshot. Compare content for paths already dirty, exempting only unchanged ones. Attribute both rename endpoints. Without either base, leave scope attribution to semantic Review evidence.
 
 #### Scenario: Dirty worktree without base or record needs review
 - **WHEN** task completion runs in a dirty worktree with no explicit trustworthy base and no recorded task-start dirty set
@@ -150,6 +144,16 @@ Task completion MUST report `git-status-unavailable` if the current Git worktree
 - **WHEN** a guard starts in an ordinary directory without Git metadata
 - **THEN** it records its Touch rules without a dirty baseline
 
+#### Scenario: Scope attribution preserves its documented exemptions
+
+- **WHEN** a known comparison attributes changed paths
+- **THEN** ignore the disposable keel/guard.json and the selected change’s own record directory as outside-Touch failures. Exclude paths in a completed sibling task’s Touch and report that exclusion. Refuse attributed paths outside the selected task’s Touch.
+
+#### Scenario: Unavailable Git evidence cannot be recorded as clean
+
+- **WHEN** Git status fails while starting or completing a selected task
+- **THEN** a guard requesting a Git baseline refuses without replacing the existing manifest or anchor. Completion reports git-status-unavailable when a base or snapshot was declared. Without either, report failure without claiming cleanliness. A non-Git directory may enforce Touch without Git attribution.
+
 ### Requirement: All gate stages consume one normalized task contract
 Keel Core MUST parse and compile a selected task once through the shared task-capsule module. `context`, `task-start`, `task-complete`, `change-close`, projection, adapters, and validators MUST consume that normalized result and MUST NOT derive independent field defaults or task completion rules.
 
@@ -181,7 +185,7 @@ Keel Core MUST parse and compile a selected task once through the shared task-ca
 
 ### Requirement: Gate results expose capsule and fingerprint evidence
 
-The versioned machine-readable `task-start` result MUST include the capsule schema, normalized capsule, fingerprint, and diagnostics needed for the current agent to record a durable start anchor. When the caller explicitly passes `--record`, a passing `task-start` MUST write that anchor itself by replacing the selected task's `- Contract:` Evidence line with the compiled fingerprint line, whatever value that line currently holds, and, before anchoring, MUST add to the selected task's Evidence every record slot its compiled capsule implies and the Evidence lacks — `Contract`, each bare `M<n>`, `.red` and `.green` for each red-green check not tagged `(regression)`, `.detects` for each check declaring `Detects:`, a Review block with `Status`, `Acceptance check`, `Scope check`, and `Findings`, `Blocker: none`, and `Reauthorizations: none` — each reading `pending` unless named otherwise, placing each added slot directly after the nearest slot that precedes it in that order and that the Evidence already holds, or first in the Evidence when none precedes it, so a partly written Evidence block comes out in that order, without rewriting an existing line or touching any other task or field. When the task does not compile apart from its missing slots, the gate MUST refuse and write nothing. The result MUST report which outcome occurred, and a re-record that replaces a different recorded fingerprint MUST warn that execution evidence produced under the previous contract is stale. Later task gates MUST report recorded-versus-current fingerprint status.
+The versioned task-start result MUST expose the capsule schema, normalized capsule, fingerprint and diagnostics. With explicit --record and a passing compile, replace only the selected Contract anchor and add required missing Evidence slots in canonical order. Refuse without writing if the task cannot compile apart from missing slots. Report the action, warn on stale evidence after a changed anchor and report recorded versus current status at later task gates.
 
 #### Scenario: Passing start exposes recording data
 - **WHEN** `task-start` passes
@@ -236,19 +240,14 @@ The versioned machine-readable `task-start` result MUST include the capsule sche
 - **THEN** it stays read-only toward task authority: it does not clear evidence, repair the task, or accept new authority, and it does not write the start anchor unless the caller explicitly passed `--record`
 - **AND THEN** the disposable guard manifest and the explicit `--record` anchor replacement, each written only by a passing `task-start`, are the only artifacts any gate may write
 
+#### Scenario: Recording adds only implied slots to the selected evidence block
+
+- **WHEN** a passing task-start --record finds an incomplete Evidence block
+- **THEN** insert Contract, bare M<n>, required red and green except for tagged regressions, detects for checks with Detects, Review Status/Acceptance check/Scope check/Findings, Blocker and Reauthorizations where missing. Use pending except for defaults of none. Insert each near its predecessor in the declared order or first if none exists. Preserve old lines except for the Contract anchor and leave every other task and field untouched.
+
 ### Requirement: task-start refuses an undeclared strategy and an unjustified evidence-first
 
-`keel gate task-start` MUST refuse a task that declares a verification form but names no
-verification strategy, and MUST name the supported strategies in the refusal. It MUST refuse a
-task whose strategy is `evidence-first` and that states no reason, or states a placeholder, that a
-meaningful red-green loop does not apply.
-
-The reason MUST be declared beside the strategy under the task's verification field, MUST compile
-into the capsule as part of the verification block, and MUST NOT be parsed as a check. Keel MUST
-validate that the reason is present and concrete and MUST NOT judge whether it is true; the stated
-reason is reviewed by the semantic Review, not by the gate.
-
-No mode, tag, or other field MUST exempt a task from stating the reason.
+Task-start MUST refuse a Verify declaration without a strategy, naming the accepted strategies. Evidence-first always requires a concrete Reason beside Strategy. Compile it into Verify rather than recognizing it as a check. The gate checks shape and Review judges substance. No mode, tag or other field exempts it.
 
 #### Scenario: A task names no strategy
 
@@ -274,16 +273,7 @@ No mode, tag, or other field MUST exempt a task from stating the reason.
 
 ### Requirement: A quoted disposition marker is not a disposition
 
-When Keel reads `Review Findings` for a finding's disposition, a marker written inside an
-inline-code span MUST NOT be read as a disposition. This applies to every disposition marker
-Keel recognizes, not only to the one a given refusal names.
-
-A quoted marker MUST NOT change what the real dispositions in the same field report. In
-particular, Keel MUST NOT report a block as carrying a resolution with unusable evidence when
-the only resolution marker in it is quoted.
-
-When Keel refuses a resolution because its evidence is unusable, the refusal MUST name what
-Keel read as that evidence.
+Ignore every inline-code disposition marker when reading Review Findings. A quoted marker MUST leave real dispositions unchanged and alone cannot produce a resolution with unusable evidence. A genuine rejection for unusable resolution evidence MUST report the value read.
 
 #### Scenario: A finding discusses the marker and owns its finding
 
@@ -360,28 +350,7 @@ The machine-readable result MUST carry the explanation with every problem it bel
 
 ### Requirement: A re-record may carry what the author declares survived it
 
-`keel gate task-start --record` MUST accept a declaration naming the checks whose evidence the
-author states the contract change did not affect.
-
-When a re-record lands a different fingerprint, Keel MUST report which checks remain stale and,
-when a declaration is given, which were declared unaffected and that the narrowing came from that
-declaration. Keel MUST NOT report the declared checks as stale.
-
-When a re-record lands a different fingerprint and **no** declaration is given, the report MUST
-name the declaration as available, MUST state the condition under which it applies — that the
-check's assertion did not move — and MUST state that the reason belongs in `Reauthorizations`.
-Keel MUST NOT name which checks are unaffected, because it cannot know which assertions moved,
-unless the drift is diagnosed as a compiler change (see "Drift names its cause when Git ties the
-anchor to a commit"): then the report MUST say the evidence stands, name the commit it was verified
-against, and name no check as stale. The report given **with** a declaration MUST NOT carry the suggestion, its
-reader having already acted on it.
-
-Keel MUST refuse a declaration naming anything that is not a check of the compiled contract, and
-MUST refuse a declaration given without a re-record.
-
-Keel MUST NOT verify that the declaration is true, and MUST NOT present it as verified: it does not
-retain the previous capsule and cannot compare a check's former text to its current one. The
-declaration MUST NOT change what completion requires.
+Task-start --record MUST accept declared retained evidence only for checks in the compiled contract whose assertions the author says survived. Report declared unaffected checks separately from stale checks after a changed fingerprint. Keel does not verify an author’s declaration and completion requirements still apply.
 
 #### Scenario: The warning names only what is still stale
 
@@ -420,6 +389,11 @@ declaration MUST NOT change what completion requires.
 - **WHEN** a task's drift is diagnosed as a compiler change and `task-start --record` re-records it with no declaration
 - **THEN** the report says the evidence stands, names the recording commit and both Keel versions, and names no check as stale
 
+#### Scenario: Re-record explains unchanged evidence only where appropriate
+
+- **WHEN** a different fingerprint is recorded
+- **THEN** without a declaration name the option for an unchanged assertion and require the reason in Reauthorizations. Do not guess which checks survived. If diagnosed as a compiler change, name the verified commit, say the evidence stands and report no stale checks. With a declaration, omit the invitation to use it. Reject a declaration outside --record or for nonexistent checks.
+
 ### Requirement: Completion evidence follows verification strategy
 `task-complete` MUST validate that every required `M<n>` label has concrete strategy-appropriate Evidence and that the existing semantic Review covers the resolved Acceptance and Touch scope.
 
@@ -433,7 +407,7 @@ declaration MUST NOT change what completion requires.
 
 ### Requirement: Gate execution is deterministic and write-bounded
 
-Core gates MUST run locally without network access or model calls, except that a repository declaring `sync: lock: true` lets `task-start` and `change-close`, and only those, make one read-only `git ls-remote` for the checked-out branch and its lock ref. The only permitted project writes are the disposable `keel-write-guard/v1` manifest written by a passing `task-start` on the Claude target when `--no-guard` is absent, and the single-line replacement of the selected task's `- Contract:` Evidence anchor performed by a passing `task-start` when the caller explicitly passes `--record` and the anchor does not already hold the compiled fingerprint line. `task-complete`, `change-close`, and every failing or `needs-review` outcome MUST NOT write project state. Gates MUST return `pass`, `fail`, or `needs-review` through one versioned machine-readable result.
+Core gates MUST run without model calls or network. With sync: lock: true, only task-start and change-close may make one read-only git ls-remote for the current branch and lock. A passing task-start on Claude may write the disposable guard unless --no-guard. Explicit --record may write the selected Evidence anchor as specified. Task-complete, change-close, fail and needs-review write no project state. Return pass, fail or needs-review in one versioned result.
 
 #### Scenario: Passing gate is process success
 - **WHEN** every deterministic requirement for a gate is satisfied
@@ -519,19 +493,7 @@ MUST enforce that the template's anchor stays in this record-compatible form.
 
 ### Requirement: A contract anchor is reverifiable while its change is live
 
-A recorded fingerprint is described as recompiled and compared at resume,
-projection, and completion. That guarantee holds while the change is live and
-stops holding when it is archived: the compiled capsule records each authority's
-`source` as a path under the change directory, and archiving renames that
-directory, so an archived task recompiles to a different value. Nothing is
-broken by this — an archived task is never resumed or completed — but an
-unstated boundary reads as no boundary, and a reader who recompiles an archived
-anchor to check it will conclude the contract drifted.
-
-Keel MUST state that a contract anchor is reverifiable for as long as its change
-is live, and becomes a historical record once the change is archived. Keel MUST
-NOT claim or imply that an archived anchor can be recompiled to the value it
-records.
+Keel MUST state that contract fingerprints can be recompiled and compared at resume, projection and completion while a change is live. Once archived the anchor becomes historical and Keel MUST NOT claim the archived task recompiles to the recorded digest.
 
 #### Scenario: A live anchor recompiles to its recorded value
 
@@ -580,11 +542,7 @@ When no task is named explicitly, `task-complete` MUST NOT infer a task whose Ev
 
 ### Requirement: A recorded anchor is compared against the recompiled fingerprint
 
-`task-complete` MUST recompile the selected task's capsule and compare the result with the fingerprint recorded in its Evidence `Contract` anchor. A difference MUST fail the gate. It MUST NOT be reported as a warning or as `needs-review`, because drift returns the task to authoring rather than to the judgment of the agent recording its own Review.
-
-The diagnostic MUST name the recorded value, the recompiled value, and the command that reauthorizes the task, and MUST state that execution evidence produced under the previous contract is stale, unless the drift is diagnosed as a compiler change, where it MUST instead state that the evidence stands. Having named that command, it MUST also name the declaration that command accepts for a check whose assertion did not move.
-
-Keel MUST NOT require the anchor to carry a capsule schema prefix. A fingerprint is a digest over the canonical capsule serialization, so a value that matches could only have come from the schema that produced it; the prefix is diagnostic detail, not a gate condition.
+Task-complete MUST recompile the selected capsule and fail when its fingerprint differs from the recorded Contract anchor. Report both values and the reauthorization command and its unchanged-check declaration. Old evidence is stale except for diagnosed compiler changes, where it stands. An optional schema prefix does not control matching.
 
 #### Scenario: A contract edited after recording is refused
 - **WHEN** a task's Touch, Verify, Covers, or a boundary is changed after its anchor was recorded, and `task-complete` evaluates it
@@ -601,9 +559,7 @@ Keel MUST NOT require the anchor to carry a capsule schema prefix. A fingerprint
 
 ### Requirement: change-close compares the anchor of every checked task
 
-`change-close` MUST compare each checked task's recorded anchor against its recompiled fingerprint, and MUST fail on a difference, except a difference diagnosed as a standing-authorization change, which MUST pass with a warning naming the task, because the task completed under the authorization it recorded. A checked task that records no anchor MUST also fail, because an absent record and a drifted one are the same absence of proof at the gate that closes a live change.
-
-The close diagnostic MUST identify the task and MUST NOT direct the reader to complete a task that is already checked.
+Change-close MUST recompile each checked task and compare its anchor. A missing or different anchor fails except for diagnosed standing-authorization drift, where it passes and warns with the task name. Identify the task and give a remedy other than completing it again.
 
 #### Scenario: Drift introduced after completion is caught at the close
 - **WHEN** every task is checked, a task's contract is then edited without reauthorizing, and `change-close` runs
@@ -626,13 +582,7 @@ The close diagnostic MUST identify the task and MUST NOT direct the reader to co
 
 ### Requirement: Drift names its cause when Git ties the anchor to a commit
 
-`task-start --record` MUST write the running Keel version beside the fingerprint in the `Contract` anchor, as `(keel <version>)`; every reader MUST still accept an anchor without it. When a recorded anchor differs from the recompiled fingerprint, the gates and `keel context` MUST find the newest commit whose `tasks.md` for the change contains the recorded digest, compile that commit's task sources with the running compiler, and report the cause:
-
-- when that compile reproduces the recorded digest, the capsule fields that changed since that commit, naming the commit;
-- when it does not, the anchor names a Keel version other than the running one, and the commit compiles to today's fingerprint, a compiler change, naming the commit and both versions, and stating that no `--keep-evidence` is needed;
-- otherwise the drift message without any cause, claiming nothing.
-
-A compiler change MUST still fail the gate and name `keel gate task-start --record`. A Git or compile failure during diagnosis MUST yield no cause and MUST NOT turn into a gate error.
+Task-start --record MUST append (keel <version>) to the anchor and readers still accept anchors without it. On drift, gates and context look for the newest commit containing the task’s recorded digest and compile its sources with the current compiler. Git or compile errors leave the cause unspecified. Diagnosed compiler drift still fails and names task-start --record.
 
 #### Scenario: A compiler change is named as one
 - **WHEN** a task's committed sources compile to today's fingerprint, its anchor holds another digest, and the anchor names `keel 5.0.0`
@@ -645,6 +595,11 @@ A compiler change MUST still fail the gate and name `keel gate task-start --reco
 #### Scenario: An anchor no commit explains claims nothing
 - **WHEN** a task's anchor holds a digest its committed sources do not compile to, and names the running Keel version
 - **THEN** `task-complete` fails with contract drift that names no cause and no changed field
+
+#### Scenario: Historical compilation distinguishes contract and compiler changes
+
+- **WHEN** Git finds the anchor and the current compiler can compile that commit
+- **THEN** if the digest matches the old anchor, name the commit and changed fields. If the commit compiles to today’s digest and the anchor names a different Keel version, name a compiler change, the commit and both versions and state that --keep-evidence is unnecessary. Otherwise report drift without attributing a cause.
 
 ### Requirement: Git path output is read in a form that carries no escaping
 
@@ -669,13 +624,7 @@ A path a task declares in Touch MUST be attributed to Touch whatever characters 
 
 ### Requirement: A finding resolved in its own task is recorded as resolved
 
-`keel gate task-complete` MUST require a durable owner only for a finding that is still unresolved, which is what this capability and `review-checklist` already state. A finding that was found and fixed inside the task recording it MUST have an accepted form of its own, so that no author has to record a repair as a discard in order to pass the gate.
-
-The resolved disposition MUST carry evidence. Keel MUST accept an `M<n>` check label of the same task, or a repo-relative path that exists, and MUST NOT accept the marker alone — a disposition that asserts its own conclusion is weaker than the two it joins. Keel MUST NOT accept an `http` or `https` reference as evidence of resolution, because an external tracker means the work is owned elsewhere, which is the durable-owner state.
-
-Every form accepted before this requirement MUST still be accepted, and `keel/HANDOFF.md` MUST still be refused in all of them.
-
-The `finding-owner` diagnostic MUST state its actionable instruction — name a path after `Durable owner:` — immediately after its opening sentence, before it enumerates the three accepted disposition forms. A reader who has forgotten to name a path is looking for what to do, and a menu of three forms read before the one instruction that applies to all of them makes the reader parse the menu to find it.
+Task-complete MUST accept Resolved here for work fixed in the selected task, with an existing repo-relative path or its M<n> label. Reject a marker without evidence, HTTP(S) as resolution evidence, and keel/HANDOFF.md as any disposition owner. Preserve prior forms and require durable ownership for unresolved work needing follow-up. The finding-owner diagnostic puts its Durable owner path instruction before the list of accepted forms.
 
 #### Scenario: A finding fixed in the task passes without a discard reason
 - **WHEN** Review `Findings` records a finding as resolved in this task and names an `M<n>` check of the same task as the evidence
@@ -699,11 +648,7 @@ The `finding-owner` diagnostic MUST state its actionable instruction — name a 
 
 ### Requirement: Two tasks shaped like one behavior are named at task-start
 
-`keel gate task-start` MUST warn when another task in the same change declares an identical Touch set and the selected task's strategy is red-green, naming the other task so the author compares two things rather than being told something is wrong.
-
-Keel MUST NOT fail or return `needs-review` for this shape. A genuine vertical split can share files, the judgment is semantic, and there is no mechanism to acknowledge a `needs-review` — turning a signal into a verdict would leave a legitimate split unstartable. The warning MUST NOT change the gate's status or exit code.
-
-`review-checklist` MUST ask the same question at completion, when the evidence that settles it exists.
+For a red-green task, task-start MUST warn if a sibling task has identical Touch and name that sibling. Keep gate status and exit code unchanged. Review asks the same question at completion, when evidence can show whether the split is vertical.
 
 #### Scenario: An identical Touch set under a red-green strategy is named
 - **WHEN** `task-start` selects a task whose Touch set matches another task in the same change and whose strategy is red-green
@@ -716,23 +661,7 @@ Keel MUST NOT fail or return `needs-review` for this shape. A genuine vertical s
 
 ### Requirement: A declared path is extracted by where it ends, not by what it is made of
 
-Keel MUST extract a path declared in free prose — a `Durable owner:`, a `Resolved here:`, or a `keel/archive/…` reference inside `Findings` — by locating a run of non-whitespace, and MUST NOT restrict which characters that run may hold. A path whose directories are named in any script is nameable, because the check being performed is whether the file exists and a path that exists is a path the author may name.
-
-The declaration is what the value opens with. A value that begins with a backticked path MUST be read as declaring that path, because that is how a path containing whitespace is declared. Otherwise the first bare run MUST be taken. A backticked span elsewhere in the value MUST be used only when neither of those produced a path, so that a value naming its owner and then citing another file is not read as declaring the citation. A `Findings` value is free prose in which naming the owner and then quoting a file is ordinary, and an extractor that preferred the quotation would answer with a file the author never declared — a file that usually exists, so the gate would accept rather than refuse.
-
-A run containing a path separator MUST be extracted as a path. A run containing no separator MUST also be extracted when it has the shape of a filename — a trailing dot followed by a short run of letters or digits beginning with a letter — because a file at the repository root has no separator and is a legitimate owner. `AGENTS.md`, `README.md`, and `package.json` are nameable without being spelled `./AGENTS.md`, which is a concession to the extractor rather than a path the author meant.
-
-A run with neither a separator nor a filename shape MUST stay unrecognized, and the refusal MUST continue to say so. A value such as `pending` reported as a file that does not exist would send the author to create one; and the filename shape MUST NOT match a version string such as `5.44.0`, which authors write in prose beside an owner.
-
-Existence MUST still decide. A named file that does not exist MUST be refused, and wherever a reader names the missing path it MUST name a separator-free filename the same way, because naming the file the gate looked for is what makes the refusal repairable. This changes nothing about which readers name a path: `Findings` reports one owner refusal for every unusable owner and continues to.
-
-Keel MUST trim punctuation trailing a bare path, in both ASCII and CJK forms, so that a path ending a sentence names the file rather than a sibling that does not exist. The trim MUST happen before the filename shape is judged, so a root file ending a sentence is still recognized.
-
-A bare run MUST end at whitespace **or** at a sentence terminator of a script that does not separate words with whitespace. In such a script a path is followed immediately by its terminator, so a run bounded only by whitespace swallows the rest of the sentence and yields a path that cannot exist. ASCII punctuation MUST keep its existing treatment — permitted inside the run and trimmed from its end — because `a.b/c-d.e` and `f(1)/g` are paths and ASCII prose does supply the whitespace that ends them. The asymmetry follows from the writing system and is not an inconsistency.
-
-Adding terminators MUST NOT narrow the alphabet. A directory named in any script stays nameable, so a path whose segments are CJK words is extracted in full and only its punctuation ends it.
-
-Every gate reader of a declared path MUST use one extractor. A defect in extraction repaired in one reader and left in the others is how a fixed defect reappears.
+Every gate reader MUST use one extractor for paths declared in Findings. Prefer a leading backticked path, including spaces, or the first valid bare run. Only if neither works may a later backticked path supply the value. Require the selected path to exist. Unrecognized and nonexistent paths have distinct diagnostics, including root filenames.
 
 #### Scenario: A path with non-ASCII directories is accepted
 - **WHEN** a `Durable owner:` names an existing file whose directory names are not ASCII
@@ -777,13 +706,14 @@ Every gate reader of a declared path MUST use one extractor. A defect in extract
 - **THEN** the gate refuses it and names the path it looked for
 - **AND THEN** a reader that names the missing path names a repository-root name as it names one carrying a separator
 
+#### Scenario: Bare paths preserve Unicode and sentence boundaries
+
+- **WHEN** a Findings path is declared as a bare run
+- **THEN** end the run at whitespace or punctuation that terminates a sentence in scripts without word separators. Keep ASCII punctuation inside and trim trailing ASCII and CJK punctuation before classifying. Accept any script in path segments and no character whitelist. Recognize a separator or short alphanumeric extension beginning with a letter. Reject tokens such as pending or version numbers. Report each unusable owner and name a missing filename uniformly whether or not it has a separator.
+
 ### Requirement: A gate whose contract failed to compile derives no problem from a schema fallback
 
-When a contract carries diagnostics and is therefore unusable, `task-complete` MUST report those diagnostics and MUST NOT additionally report a problem derived by falling back to a field of the other task schema. A compact v4 task declares no `Commands`, so a fallback that reads `Commands` reports the absence of a field the author never chose to declare, alongside — and ahead of — the diagnostic that actually explains the failure.
-
-Suppressing that derived problem MUST NOT change any gate verdict. The compiler's diagnostics are reported whenever the contract is unusable, so a gate that would have failed on the derived problem alone cannot exist.
-
-Per-check evidence validation MUST remain unaffected, because a genuine expanded v3 task still yields real check labels from that field.
+For an unusable contract, task-complete MUST report its compiler diagnostics without deriving problems from a fallback schema such as Commands on v4. Preserve gate verdicts and evidence checks for the real labels in valid v3 contracts.
 
 #### Scenario: An unusable contract reports its diagnostics alone
 - **WHEN** `task-complete` runs on a compact task whose contract carries a diagnostic
@@ -800,11 +730,8 @@ Per-check evidence validation MUST remain unaffected, because a genuine expanded
 - **AND THEN** no problem names `Commands` as a field that must define checks
 
 ### Requirement: A Review entry is the text written under its label
-A Review entry inside a task's `Evidence` — `Status`, `Acceptance check`, `Scope check`, `Findings` — MUST be read as the whole text the author wrote under its label: the label line plus every following line, ending at the next Review entry at the same or shallower indentation. A gate MUST NOT judge a Review entry by its first line alone, because the text below the first line is text the author recorded and the gate did not read.
 
-The bound MUST be the sibling entry. A Review entry MUST NOT absorb the entry that follows it, nor any evidence line outside the Review block, so that reading the author's whole entry cannot let one entry be satisfied by another's text.
-
-Widening the read MUST NOT widen what is accepted. The disposition markers, the durable-owner forms, the accepted `Status` vocabulary, the concreteness rule, and every diagnostic code and message MUST be exactly what they were; the only verdicts that may change are those that turn on text the gate previously discarded.
+Read each Review entry from its label and through its continuation lines, stopping at the next sibling with the same or shallower indentation and at the end of Review. The gate MUST preserve evidence concreteness, status vocabulary, owner forms, dispositions and diagnostic codes and wording. Verdict changes only when previously omitted text now applies.
 
 #### Scenario: A durable owner below the first line is read
 - **WHEN** a Review `Findings` wraps across several lines and names its durable owner on a line below the first
@@ -826,13 +753,8 @@ Widening the read MUST NOT widen what is accepted. The disposition markers, the 
 - **THEN** each entry's value, and every resulting verdict, problem code, and message, is what it was before the bound gained its continuation lines
 
 ### Requirement: A rejection becomes a Reauthorizations entry the author writes, not a gate write
-A task's `Evidence` MAY carry a `Reauthorizations` entry, sibling to `Blocker`, in which the author records in their own words what a gate rejected during this task and what changed in response. No gate MAY write this entry on any outcome, passing or failing; recording a rejection MUST remain solely the task author's act, on the same trust boundary as `Findings` and the rest of Evidence.
 
-`task-complete` MUST validate only the entry's shape. An absent entry, `none`, or `pending` MUST NOT produce a problem. Any other content MUST be concrete: not empty, and carrying no unfilled slot as the concreteness test defines it — an angle-bracket `<slot>`, or `TODO`, `TBD`, or `PLACEHOLDER` written in capitals. `task-complete` MUST NOT judge whether a rejection factually occurred, and MUST NOT require the entry's presence or its count to match any other record, because no gate writes on a failing outcome and nothing else records how many times one occurred.
-
-A concrete `Reauthorizations` entry MUST NOT by itself fail or block `task-complete`, unlike a concrete `Blocker`. Presence is a log entry, not a stop condition; a task that recorded real rejections and resolved them MUST still be able to complete.
-
-A `Reauthorizations` entry that spans more than one line MUST be read from its label line to the next sibling Evidence entry at the same or shallower indentation, the same extent `reviewValue()` already computes for the four Review entries, so a wrapped entry is not truncated at its first line.
+Only the author MAY write Reauthorizations beside Blocker in Evidence. No gate writes it. Task-complete MUST read the whole value through the next sibling at same or shallower indentation. Absent, none or pending are allowed. Other values must be concrete, with no empty text, <slot>, TODO, TBD or PLACEHOLDER. Do not verify events or counts. A concrete log entry does not block task completion.
 
 #### Scenario: An absent entry needs nothing
 - **WHEN** a task's `Evidence` declares no `Reauthorizations` entry at all
@@ -856,7 +778,8 @@ A `Reauthorizations` entry that spans more than one line MUST be read from its l
 - **THEN** `task-complete` still passes, unlike a concrete `Blocker` entry
 
 ### Requirement: A change declares checks that run once for the whole change
-`tasks.md` MAY declare a `## Change Verify` section (a `Strategy:` line plus one or more `C<n>: <check>` entries, contiguous and ordered from `C1`) and a matching `## Change Evidence` section (one `C<n>: <result>` entry per declared check). A `(regression)`-tagged `M<n>` check's bare Evidence MAY read `deferred to C<n>` in place of its own result. `task-complete` MUST require that a referenced `C<n>` is declared in `## Change Verify`. `change-close` MUST require every declared `C<n>` to carry concrete `## Change Evidence`. Neither section is required for a change no task's Evidence defers to.
+
+Change Verify MAY declare Strategy and contiguous ordered C<n> checks from C1, with matched Change Evidence entries. A regression-tagged M<n> may use deferred to C<n> as its bare Evidence. Task-complete MUST resolve that reference and change-close MUST require concrete evidence for every declared C<n>. No section is mandatory if no task defers.
 
 #### Scenario: A regression check defers to a change-level check
 - **WHEN** a `(regression)`-tagged `M<n>` check's bare Evidence reads `deferred to C1` and `## Change Verify` declares `C1`
@@ -889,16 +812,7 @@ A `Reauthorizations` entry that spans more than one line MUST be read from its l
 
 ### Requirement: A declared failure signature is enforced against the recorded red
 
-When a check declares a failure signature, `keel gate task-complete` MUST require
-the check's `.red` Evidence to contain that literal string, and MUST name the
-check and the string it did not find when it does not.
-
-A check that declares no signature MUST be completed exactly as it is today.
-
-`keel gate task-start` MUST report, alongside the red-green obligation, which of
-the checks owing a red declared a signature and which did not.
-
-Keel MUST NOT judge whether a declared signature is an adequate one.
+Task-complete MUST find each declared failure literal in that check’s .red Evidence and name the check and missing string on refusal. Checks without a signature keep normal completion. Task-start reports which red-green checks owing red declare a signature. Adequacy remains unjudged.
 
 #### Scenario: A red that does not show the declared failure is refused
 
