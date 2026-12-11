@@ -454,7 +454,9 @@ async function observeWorkflowResult(where, roleName, record, timeout, {view = f
       return report("unavailable", "turn-failed");
     }
     if (state === "failed" || state === "interrupted") {
-      execution = {state: "failed", reason: state};
+      const reason = state === "failed" && turn.error?.codexErrorInfo === "modelNotFound"
+        ? "model-unavailable" : state;
+      execution = {state: "failed", reason};
       return report("unavailable", "turn-failed");
     }
     if (state !== "completed") return report("unknown", "observation-unavailable");
