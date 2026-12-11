@@ -1,0 +1,8 @@
+{"case": "fresh", "existing_spec_preserved": null, "four_managed_overlays": true, "openspec": "2.3.0", "target": "claude"}
+{"case": "fresh", "existing_spec_preserved": null, "four_managed_overlays": true, "openspec": "2.3.0", "target": "codex"}
+{"case": "fresh", "existing_spec_preserved": null, "four_managed_overlays": true, "openspec": "2.3.0", "target": "agy"}
+{"case": "fresh", "existing_spec_preserved": null, "four_managed_overlays": true, "openspec": "2.3.0", "target": "opencode"}
+{"case": "upgrade", "existing_spec_preserved": true, "four_managed_overlays": true, "openspec": "2.3.0", "target": "claude"}
+{"case": "upgrade", "existing_spec_preserved": true, "four_managed_overlays": true, "openspec": "2.3.0", "target": "codex"}
+{"case": "upgrade", "existing_spec_preserved": true, "four_managed_overlays": true, "openspec": "2.3.0", "target": "agy"}
+{"case": "upgrade", "existing_spec_preserved": true, "four_managed_overlays": true, "openspec": "2.3.0", "target": "opencode"}

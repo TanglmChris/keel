@@ -987,6 +987,22 @@ def validate_openspec_skills_only_scenario() -> int:
         before = config.read_bytes()
         env = dict(os.environ)
         env["XDG_CONFIG_HOME"] = str(tmp / "xdg")
+        env["OPENSPEC_SKILLS_SCOPE"] = "global"
+        scope_log = tmp / "openspec-scopes.jsonl"
+        observer = tmp / "observe-openspec-scope.js"
+        write_text(observer, r"""const fs = require("node:fs");
+const operation = process.argv[2];
+if (["init", "update", "config"].includes(operation)) {
+  const scope = process.env.OPENSPEC_SKILLS_SCOPE;
+  fs.appendFileSync(process.env.KEEL_FIXTURE_SCOPE_LOG, JSON.stringify({operation, scope}) + "\n");
+  if (operation !== "config" && scope !== "project") {
+    process.stderr.write("generation did not use project scope\n");
+    process.exit(63);
+  }
+}
+""")
+        env["KEEL_FIXTURE_SCOPE_LOG"] = str(scope_log)
+        env["NODE_OPTIONS"] = f'--require "{observer}"'
         stray = ".claude/commands/opsx/apply.md"
         upstream = "---\nname: OPSX: Apply\n---\n\nImplement tasks.\n"
 
@@ -1094,6 +1110,17 @@ def validate_openspec_skills_only_scenario() -> int:
         listed = keel(passthrough, "openspec", "config", "list")
         if "delivery: both" not in listed.stdout:
             report(f"{label} keel openspec config list no longer reports the user's own delivery: {listed.stdout!r}")
+            return 1
+
+        calls = [json.loads(line) for line in scope_log.read_text().splitlines()] if scope_log.exists() else []
+        generation = [item for item in calls if item["operation"] in ("init", "update")]
+        if {item["operation"] for item in generation} != {"init", "update"} or any(
+            item.get("scope") != "project" for item in generation
+        ):
+            report(f"{label} generation did not use project scope: {generation!r}")
+            return 1
+        if not any(item == {"operation": "config", "scope": "global"} for item in calls):
+            report(f"{label} ordinary configuration inspection did not retain the supplied scope: {calls!r}")
             return 1
 
     if "openspec-skills-only" not in {name for name, _ in registry.SCENARIOS}:
