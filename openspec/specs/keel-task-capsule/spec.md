@@ -62,7 +62,8 @@ Keel MUST validate task mode and conditional fields as behavior, not unchecked l
 - **AND THEN** the diagnostic does not imply that prose in `design.md` satisfies the check
 
 ### Requirement: Covers resolves durable authority and Acceptance
-Keel MUST resolve each `Covers` entry to a unique OpenSpec scenario or critical D/F/A statement and MUST derive the task's observable Acceptance from that authority plus any explicit task-specific delta. A reference whose first segment names an existing capability MUST NOT degrade into an unlinked free-text reference, whatever its segment count. When a candidate requirement or scenario name in the target capability itself contains the ` / ` hierarchy separator, the diagnostic MUST say so, because no spelling of the reference can resolve.
+
+Resolve each Covers entry to one OpenSpec scenario or critical D/F/A statement. Derive observable Acceptance from that authority and any explicit task delta. A first segment naming an existing capability MUST NOT degrade to free text at any segment count. Name an unresolvable candidate containing the literal hierarchy separator ` / ` in its own name.
 
 #### Scenario: Scenario reference derives Acceptance
 - **WHEN** `Covers` uniquely names an OpenSpec scenario
@@ -90,7 +91,8 @@ Keel MUST resolve each `Covers` entry to a unique OpenSpec scenario or critical 
 - **AND THEN** a free-text reference whose first segment names no existing capability is still accepted unchanged
 
 ### Requirement: An unresolved reference into an existing capability names what failed
-When a `Covers` reference does not resolve, Keel MUST report which segment failed rather than the reference alone. When the reference's second segment names no Requirement but does name a Scenario the capability declares, the diagnostic MUST name the Requirement that Scenario belongs to and MUST state the corrected `capability / requirement / scenario` reference. When the capability declares no spec at all, the diagnostic MUST say so rather than describing the name inside it. Reporting what a spec contains is not heuristic matching: the reference still fails, with the same diagnostic code, and Keel MUST NOT resolve it to a near match.
+
+An unresolved Covers reference MUST report the failed segment. If its second segment names a scenario instead of a requirement, state the owning requirement and full corrected reference. If the capability has no spec, report that fact. Keep the failure code and never choose a near match.
 
 #### Scenario: A Scenario offered as a Requirement is named as one
 - **WHEN** a `Covers` reference's second segment names a Scenario the capability declares rather than a Requirement
@@ -118,7 +120,8 @@ When a `Covers` reference does not resolve, Keel MUST report which segment faile
 - **AND THEN** no diagnostic is added to a reference that resolves
 
 ### Requirement: Verification strategy and evidence labels are connected
-Every executable task capsule MUST contain one supported verification strategy and one or more unique, ordered `M<n>` checks that can prove the resolved Acceptance through a public interface or an explicitly authorized evidence alternative. The strategy MUST be declared by the task: Keel MUST NOT supply one from a default, because the strategy is not among the defaults the capsule inherits and the weakest of them would be what an omission selects. A capsule whose strategy is `evidence-first` MUST also carry the task's stated reason that a meaningful red-green loop does not apply. A check MAY carry an optional `(fast)` or `(full)` verification-layer tag written immediately after its `M<n>` label; an untagged check is `full`. The tag is declarative metadata that records which checks belong to the fast inner loop and MUST NOT change red-green evidence rules or what `change-close` requires — every `M<n>` still needs its Evidence.
+
+A task capsule MUST declare a supported strategy and one or more unique ordered M<n> checks proving Acceptance through a public interface or authorized alternative. No strategy default applies. Evidence-first carries the author’s reason. Optional fast or full after the label records the verification layer, with full as the default. Layer tags leave red-green, required evidence and change-close rules intact.
 
 #### Scenario: Behavioral strategy requires behavioral proof
 - **WHEN** a task uses vertical-tdd, regression-first, characterization, snapshot-characterization, or rendered-behavior
@@ -181,7 +184,8 @@ Keel MUST compute a SHA-256 fingerprint over a canonical representation of the e
 - **AND THEN** reauthorization requires returning to authoring, explaining the change, clearing stale execution evidence, and recording a newly passing start fingerprint
 
 ### Requirement: Expanded v3 tasks normalize through the same compiler
-Keel v4 MUST accept compatible expanded v3 task fields through the same parser and compiler used for compact tasks. It MUST NOT maintain a separate legacy parser or emit expanded v3 tasks from the v4 template. When a task declares `Verify` but that field is judged non-concrete, Keel MUST report that judgment as its own diagnostic naming the matched placeholder token, and MUST NOT silently apply the expanded v3 required-field set instead. When a task declares neither `Verify` nor `Commands` it has declared no verification form at all, and Keel MUST report the missing verification declaration alone. The expanded v3 required-field set MUST be the compact set with `Commands` in place of `Verify`: Keel MUST NOT require a field whose value the compiler supplies from a documented default, whose value it derives from other authority, whose value it consumes nowhere, or that another check requires under the condition that needs it.
+
+Keel MUST compile compatible expanded v3 and compact v4 through one parser and emit compact templates. V3 requires the same fields with Commands replacing Verify. Omit fields already defaulted, derived, unused or checked conditionally. Nonconcrete Verify diagnoses its own placeholder rather than switching schemas. With neither Verify nor Commands report only the missing verification declaration.
 
 #### Scenario: Compatible expanded and compact tasks agree
 - **WHEN** an expanded v3 task and compact v4 task express the same executable authority
@@ -215,24 +219,7 @@ Keel v4 MUST accept compatible expanded v3 task fields through the same parser a
 
 ### Requirement: A regression check declares itself and is exempt from red-green
 
-A red-green strategy proves a behavior by failing before the implementation and
-passing after. A regression check makes the opposite claim — that something
-already green is still green — and has no honest red. Requiring one of it leaves
-an author two options, fabricating a red or folding the guard into the behavior
-check, and both are worse than the check they replace: the first is the
-dishonesty the evidence rule exists to prevent, and the second lets the gate's
-shape decide how the task is decomposed.
-
-An `M<n>` check MAY therefore carry a `(regression)` tag after its label. A
-tagged check MUST still record concrete Evidence for its bare label; the
-exemption is from `.red` and `.green`, not from proof. A task whose strategy is
-red-green MUST retain at least one untagged check, so a strategy cannot be
-emptied out by tagging every check in it.
-
-The tag MUST be part of the compiled capsule, so the exemption is a declared
-term of the contract that review and the fingerprint both see rather than a
-silent skip. A check that carries no tag MUST compile exactly as it does today,
-so no existing task's fingerprint moves.
+A regression-tagged M<n> MUST provide its bare evidence and is exempt from red and green slots. Red-green strategies retain at least one untagged check. Compile the tag into the capsule and fingerprint. Untagged checks compile as before.
 
 #### Scenario: A regression guard stands as its own check
 
@@ -271,7 +258,8 @@ Keel MUST recognize an unresolved `Q<n>` reference only where it opens a `Covers
 - **AND THEN** the task is not required to declare a pre-authorized fallback for it
 
 ### Requirement: A critical-statement Covers entry may carry a trailing annotation
-Keel MUST resolve a `Covers` entry that opens with a `D<n>`/`F<n>`/`A<n>`/`Q<n>` identifier followed by a dash and trailing text as a reference to that critical statement, and MUST NOT degrade it into an unlinked free-text reference. The annotation is not authority: the statement text still comes from `design.md`, and the annotation is not compared against it. An identifier followed by anything other than whitespace or an em dash — `D2-compatible`, `D2:` — is not such an entry, and colon-form and free-text references are unchanged.
+
+Resolve a Covers entry opening with D<n>, F<n>, A<n> or Q<n> and a dash annotation to its design statement. The annotation MUST NOT count as authority or be compared. Require whitespace or an em dash immediately after the identifier for this form. Leave colon forms and free-text references unchanged.
 
 #### Scenario: An annotated critical-statement entry resolves as the statement
 - **WHEN** a task's Covers entry reads `D2 — an annotation` and `design.md` carries D2 in an accepted shape
@@ -299,11 +287,7 @@ Keel MUST name the matched unfilled-slot token when a `M<n>` check is judged non
 
 ### Requirement: A non-concrete required field names the token that made it non-concrete
 
-Keel MUST name the matched unfilled-slot token when a required task field — `Covers`, `Verify`, `Evidence`, or the expanded v3 `Commands` — is judged non-concrete because of one, and MUST state that the token may be fenced in inline code when it is literal text rather than an unfilled slot. Keel MUST keep the unqualified diagnostic only when the field is empty or explicitly `none`/`pending`, where there is no token to name.
-
-This is the same rule already required of a non-concrete `M<n>` check, and the diagnostics MUST NOT be phrased as two different events.
-
-Naming the token MUST NOT change the verdict or the reported diagnostic code. A field carrying an unfilled token is not concrete both before and after; only the explanation changes.
+For required Covers, Verify, Evidence and v3 Commands, a matched unfilled-slot token MUST be named, with advice to wrap literal tokens in inline code. Empty, none and pending retain the generic diagnostic. Match the nonconcrete M<n> check diagnostic style and keep verdict and code unchanged.
 
 #### Scenario: An unfilled slot in a required field is named
 - **WHEN** a required task field carries an unfilled-slot token outside inline code
@@ -337,9 +321,8 @@ Keel's concreteness test MUST judge a field, check, or Evidence entry unfilled w
 - **THEN** the gate reports it non-concrete and names `<value>`
 
 ### Requirement: A task body ends at the next task or the next heading
-Task parsing MUST end a task's body at the next task or at the next `##` heading, whichever comes first, so that a change-level section is never read as a field of the preceding task. Every consumer of a task's extent MUST use that same boundary rather than recomputing one.
 
-A heading is a line that begins with `##` at column zero. An indented `##` line is not a heading: inside a task body it is text of the field that is open, and it MUST NOT end the task or drop any field declared after it. The task body and the change-level section MUST decide what a heading is through one shared test.
+Every consumer MUST use one task boundary ending at the next task or the next column-zero ## heading, whichever comes first. An indented heading remains field text and preserves later task fields. Share heading recognition with change-level sections.
 
 #### Scenario: A change-level section is not the last task's Evidence
 - **WHEN** a tasks file declares `## Invalidates` or `## Expectation Coverage` after its last task
@@ -364,11 +347,8 @@ A heading is a line that begins with `##` at column zero. An indented `##` line 
 - **THEN** the task compiles with every field declared after that line
 
 ### Requirement: A change-level section ends at the next heading or the next task
-A change-level section of tasks.md — `## Invalidates`, `## Expectation Coverage` — MUST end at the next `##` heading or at the next task, whichever comes first. A tasks file's dominant structure is a list, so a section bounded only by the next heading extends over the task list whenever it is not the file's last section. The task half of this bound MUST be the task list already parsed for the same file, so that it cannot drift from the boundary applied to a task's own body, and both change-level sections MUST be bounded by one shared computation rather than by two that agree today.
 
-The position of a change-level section MUST NOT affect any verdict. Keel MUST NOT require a section to sit in the file's tail, and MUST report the same problems for the same section content wherever the author placed it.
-
-A line inside a task body MUST NOT close, satisfy, or contribute an entry to a change-level section. In particular a task field entry of `none` MUST NOT be read as the section's `- None.`, and an `E<n>` or `I<n>` line a task declares under its `Covers` MUST NOT be read as a section entry.
+Bound Invalidates and Expectation Coverage by the next column-zero ## heading or parsed task, using one shared computation. A section’s position MUST NOT affect its verdict. Task lines never close, satisfy, or add section entries, including none and Covers E<n> or I<n>.
 
 #### Scenario: A section above the task list is read as written
 - **WHEN** `## Expectation Coverage` sits above the task list and every entry it declares is closed
@@ -428,24 +408,7 @@ Keel MUST refuse a declaration on a check that can have no red, and MUST refuse 
 
 ### Requirement: A check may declare the defect it detects
 
-A check MAY close with `Detects:` followed by two inline-code literals separated by `->`: the
-mutation that puts a defect in, and the failure that mutation must produce. `keel gate
-task-complete` MUST require the second literal in a `.detects` Evidence entry for the same check.
-The clause MUST be part of the check text, so it enters the contract fingerprint and an injection
-edited after the fact reports as drift.
-
-This covers what a red cannot. A `.red` proves the check failed before the implementation existed
-and a declared failure signature predicts the red of an **absent** feature; neither says anything
-about the red of a **broken** one, and the two can be unrelated. A check whose assertion is immune
-to the defect it exists to catch passes both.
-
-Keel MUST NOT judge the injection, and MUST NOT run it. An author may declare a mutation any check
-would catch. Keel records the claim and places it where Review can see it, which is the standing
-every other check result has.
-
-A `(regression)`-tagged check MUST be permitted to declare one. A regression check has no honest red
-by construction and is exempt from `.red`/`.green`, so an injection is the only mechanism that can
-show it is not vacuous — refusing the clause there would remove it from where it is worth most.
+Detects: MAY end a check with two inline-code literals separated by ->, a mutation and its expected failure. Task-complete MUST find the failure in that check’s .detects Evidence. Include the clause in the fingerprint and allow it for regression checks. Keel records the claim for Review without running or judging the mutation.
 
 #### Scenario: A declared injection requires its failure in evidence
 - **WHEN** a check closes with `Detects:` naming a mutation and the failure it must produce
@@ -466,15 +429,7 @@ show it is not vacuous — refusing the clause there would remove it from where 
 
 ### Requirement: A check may bind a number to the measurement behind it
 
-A check MAY close with `Measured:` followed by one inline-code literal, and `keel gate
-task-complete` MUST require that literal in the check's own `M<n>` Evidence — the entry where the
-command and its output are recorded. A literal the recorded output does not contain is either
-unpasted or not measured.
-
-The clause MUST be optional. A universal rule over every number in Evidence MUST NOT be imposed:
-measured against this repository's archive it would reach 847 inline-code spans, a majority of them
-version strings, counts the author computed, and quoted references that legitimately appear in no
-command output, and each would be a false stop.
+A check MAY end with Measured: and one inline-code literal. Task-complete MUST require that literal in the same check’s bare M<n> Evidence. Apply only to checks that declare it, leaving other numbers unbound.
 
 #### Scenario: A declared measurement must appear in the check's own output
 - **WHEN** a check closes with `Measured:` naming a literal

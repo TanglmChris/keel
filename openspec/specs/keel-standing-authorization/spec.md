@@ -6,27 +6,7 @@ Define how a repository declares standing authorization for named repository act
 
 ### Requirement: A repository declares standing authorization in a closed vocabulary
 
-Keel MUST read an optional `authorize:` declaration from `keel/config.yaml` naming repository
-actions the owner has authorized to proceed without a per-occurrence confirmation. The accepted
-action names MUST be a closed set — `commit`, `push`, `release`, `archive`, `continuation`,
-`issue`, `protocol-refresh`, `chat-reply`, `issue-close`, `cleanup`, `push-protected`,
-`shift-restore`, `self-shift`, `delete-branch`, `push-tag`, `device-sync` — and an absent, empty, or undeclared block MUST leave every action unauthorized.
-
-An action whose credential reaches further than the action itself MUST be declared with the
-resource it may reach, and MUST be refused in its bare form. `issue`, `issue-close`, `cleanup`, `chat-reply`, `push-protected`, `delete-branch`, and `push-tag` are such actions — `chat-reply` because a reply in a Slack-enabled group leaves the machine — and `issue`'s case is the model: the
-credentials that open one are account-wide, while `commit`, `push`, `release`, and `archive` are
-bounded by the checkout the declaration sits in, and so is `protocol-refresh`. Accepting a bare `issue` would make the narrow
-form optional and the wide one the default, so the bare entry MUST be reported with the required
-form rather than granted.
-
-When the unrecognized entries include `sync`, the reported error MUST also name `sync` as a value
-of `change-close --action` rather than an `authorize:` name, and point at `archive` as the name to
-declare if the intent was to authorize that gate — `sync` and `archive` appear together in the
-CLI's own `--action sync|archive` vocabulary, and a reader who copies from it reasonably copies
-both, only one of which this declaration accepts. Keel MUST report the same configuration error
-through `keel context`'s warnings, not only through `keel --doctor`, so a session that runs `keel
-context` first learns the declaration authorizes nothing without a separate, explicitly-invoked
-diagnostic call.
+Keel MUST read optional authorize in keel/config.yaml as the owner’s standing permission. The closed names are commit, push, release, archive, continuation, issue, protocol-refresh, chat-reply, issue-close, cleanup, push-protected, shift-restore, self-shift, delete-branch, push-tag, device-sync. Absent, empty or invalid declarations authorize nothing. Issue, issue-close, cleanup, chat-reply, push-protected, delete-branch and push-tag require a resource.
 
 #### Scenario: A declared action is authorized for the whole repository
 - **WHEN** `keel/config.yaml` declares `authorize:` listing `commit` and `push`
@@ -82,6 +62,11 @@ diagnostic call.
 - **THEN** Keel resolves it as standing-authorized without a resource, and a session's own `git push` is neither authorized nor refused by it
 - **AND THEN** it authorizes Keel's commands to push only lock refs under `refs/keel/lock/`, and a work branch still needs `push` or a matching `push:<glob>`
 
+#### Scenario: Invalid names report their accepted form on both surfaces
+
+- **WHEN** an authorization entry is invalid
+- **THEN** doctor and context both report the error. A bare resource-scoped entry names its required form. For sync, explain that it is a change-close action and archive is the authorization name for the archive gate.
+
 ### Requirement: A task inherits standing authorization only where it authored none
 
 Keel MUST apply a standing authorization as the default a task did not author. A task that
@@ -131,17 +116,7 @@ decision to proceed with a named action once its own checks have passed.
 
 ### Requirement: Continuing to the next approved task needs no authorization
 
-Moving from a durably complete task to the next unchecked task of the same change, inside a change
-whose `tasks.md` the owner approved, MUST need no confirmation and no declaration. Each next task
-MUST still start through `keel gate task-start` with its own recorded fingerprint, and every gate,
-evidence requirement, semantic Review, and write-guard step MUST run unchanged. A stop with its own
-trigger — a blocker, fingerprint drift, an out-of-scope need, a material choice escalated by
-alignment, an unresolved `Q<n>`, a task's own Stop Rules — MUST halt. Continuing MUST NOT select work
-outside the change or outside the approved `tasks.md` order, and MUST NOT authorize any repository
-action — `commit`, `push`, `release`, and `archive` each still require their own name.
-
-A declared `continuation` MUST remain accepted, because repositories declare it today, and MUST change
-no behavior.
+After durable completion in an approved change, start the next unchecked task in order without confirmation or authorization. Record its own task-start fingerprint and retain all gates, evidence, Review and write guard. Every stop condition still stops, including blocker, drift, out-of-scope need, material choice, unresolved Q<n> and Stop Rules. Continuation grants no repository action. The legacy scope MUST remain accepted without effect.
 
 #### Scenario: Continuation authorizes no repository action
 - **WHEN** `keel/config.yaml` declares `authorize:` listing only `continuation`
@@ -167,12 +142,7 @@ no behavior.
 
 ### Requirement: A scope is a declaration Keel carries, and only a push scope is enforced
 
-Keel MUST NOT represent a scoped authorization as a boundary it enforces, except a `push:<glob>` scope, which the Claude write guard enforces on `git push` as the write-guard capability requires. Keel invokes no tracker
-client, observes none that an agent runs, and cannot prevent a write to a repository the scope
-does not name. The scope MUST therefore be carried to the surfaces the agent and the owner read —
-the doctor line and the compiled capsule's inherited autonomy entry — and the shape of the scope
-MUST be checked without checking that the named repository exists, because a check that reached
-the network would trade the local, offline, deterministic evaluation the verdict rests on.
+Keel MUST report scoped authorization in doctor and the capsule’s inherited autonomy. Validate declaration shape locally without checking repository existence. The Claude write guard enforces push:<glob> under its own rules. Keel does not run or observe tracker clients and MUST NOT claim to enforce the other scopes.
 
 #### Scenario: The doctor reports the scope beside the action
 - **WHEN** `keel --doctor` runs against a repository declaring a scoped tracker authorization
@@ -201,7 +171,7 @@ the network would trade the local, offline, deterministic evaluation the verdict
 
 ### Requirement: A push authorization may name the branches it reaches
 
-`push` MUST accept an optional scope: a bare `push` MUST keep its meaning, and `push:<glob>` MUST limit the authorization to pushes whose target branch matches one of the declared globs, where `*` matches within one `/`-separated segment and `**` across segments. `push:<glob>` MAY be declared more than once. A glob MUST be drawn from branch-name characters and `*`, and any other scope MUST be refused as malformed. A declaration holding both a bare `push` and a `push:<glob>` MUST be refused, naming both, because the bare form would silently widen the scoped one. `keel --doctor` MUST report the globs beside `push` and state that the Claude write guard enforces them.
+Keel MUST accept bare push or one or more push:<glob> entries. A scoped push reaches only matching targets. Use branch-name characters and * where one star stays in a segment and two cross segments. Refuse malformed scopes and a declaration mixing bare and scoped push, naming both. Doctor reports globs and names Claude write-guard enforcement.
 
 #### Scenario: A push scope is reported with its enforcement
 - **WHEN** `authorize:` lists `push:claude/*` and `push:worktree-*`
@@ -213,7 +183,7 @@ the network would trade the local, offline, deterministic evaluation the verdict
 
 ### Requirement: Closing an issue and cleaning the scratchpad are named and carried
 
-`issue-close:<owner>/<repo>` MUST be an accepted `authorize:` name with the `issue:` form, covering closing an issue on that repository with a comment naming the work that resolved it, and a bare `issue-close` MUST be refused with the form it needs. `cleanup:scratch` MUST be an accepted name whose only scope is `scratch`, covering removal of temporary worktrees and run output under the session's own scratchpad after checking that they are merged and that no process uses them, and never a branch or another session's files; any other scope MUST be refused. Both MUST be carried to `keel --doctor` and the capsule's inherited autonomy entry, and neither is enforced.
+Accept issue-close:<owner>/<repo> for closing with a resolution comment. Bare issue-close MUST be refused with the required form. Accept only cleanup:scratch for a session’s own temporary output and worktrees after verifying they are merged and unused. It grants no branch deletion or access to another session’s files. Carry both to doctor and inherited autonomy without claiming enforcement.
 
 #### Scenario: The new names are carried with their scope
 - **WHEN** `authorize:` lists `issue-close:acme/widgets` and `cleanup:scratch`
@@ -225,7 +195,7 @@ the network would trade the local, offline, deterministic evaluation the verdict
 
 ### Requirement: Every line of the authorize block is read
 
-Keel MUST read every indented, non-comment, non-blank line under `authorize:` as an entry, ending the block only at a line at column zero. A list item MUST contribute its text after `- ` with any trailing ` #` comment removed, and any other indented line MUST contribute its trimmed text. Each entry MUST then be classified like any other, so a line Keel cannot read is reported by name and the declaration authorizes nothing, never shortened silently. The Claude write guard MUST read `push:` entries with the same comment rule.
+Read each indented nonblank, noncomment authorize line and end the block only at column zero. A list item supplies text after - with a trailing space-hash comment removed. Other entries supply trimmed text. Classify every entry and name malformed or unknown lines. Any invalid entry MUST invalidate the entire declaration. The Claude push guard uses the same comment rule.
 
 #### Scenario: An item with a space is refused, not dropped
 - **WHEN** `authorize:` lists `commit`, then `push:main branch`, then `release`
@@ -249,7 +219,7 @@ Keel MUST read every indented, non-comment, non-blank line under `authorize:` as
 
 ### Requirement: A scoped authorization may name the roles it applies to
 
-Every scoped `authorize:` entry — `issue:`, `issue-close:`, `cleanup:`, `chat-reply:`, `push:<glob>`, `push-protected:` and `push-tag:` — MAY end in `@<pattern>`, where the pattern uses chat-role characters and `*`. Such an entry MUST apply only to a session whose chat role matches the pattern, and an entry without one MUST apply as before. What a session reads as authorized — the capsule's inherited autonomy, `keel context`, its chat-reply groups, and `keel --doctor`'s per-action lines — MUST leave out entries for other roles, except `push-protected`, which stays listed with its pattern because the guard refuses other roles by name. A session bound to no role MUST get no role-limited entry. The Claude write guard MUST keep the push check on while any push entry is declared for any role, and MUST allow a branch only through an entry that matches the session's role, refusing a branch that another role's entry covers by naming that pattern. `keel --doctor` MUST list, for each role bound in the repository, the scoped entries that apply to it. A malformed pattern MUST be refused like a malformed scope.
+Issue, issue-close, cleanup, chat-reply, scoped push, push-protected and push-tag MAY suffix @<pattern> using role characters and *. Apply a role-limited entry only to a matching session and keep unqualified behavior. Reject malformed patterns as invalid scopes. Doctor MUST list the scopes that apply to each bound role.
 
 #### Scenario: Grants follow the role
 - **WHEN** `authorize:` lists `push:design-*@rtl`, `push:review-*@ver*`, `issue:acme/widgets@rtl` and `chat-reply:soc@verify`, with `rtl` and `verify` bound
@@ -258,6 +228,11 @@ Every scoped `authorize:` entry — `issue:`, `issue-close:`, `cleanup:`, `chat-
 #### Scenario: A malformed role pattern is refused
 - **WHEN** `authorize:` lists `issue:acme/widgets@Not A Role`
 - **THEN** `keel --doctor` exits non-zero naming the entry
+
+#### Scenario: Effective scopes and protected push diagnostics reflect the session role
+
+- **WHEN** a session reads scoped authority or invokes git push
+- **THEN** context, capsule autonomy, chat-reply groups and doctor action lines omit other-role scopes and all restricted scopes for an unbound session, except push-protected stays listed with its pattern. Claude activates push checks if any role has a push scope, allows only matching-role entries and names the pattern when another role holds the branch grant.
 
 ### Requirement: A tag push is granted by its own scoped name
 
