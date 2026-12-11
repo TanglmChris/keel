@@ -43,14 +43,17 @@ async function deliver(where, role, record, text) {
   }
 }
 
-async function observe(where, role, record, observeBackground) {
+async function observe(where, role, record, observeNative) {
   const identity = {record, role};
-  const background = terminals => observeBackground ? {backgroundTerminals: terminals ?? "unknown"} : {};
+  const nativeEvidence = (receipt = {}) => observeNative ? {
+    backgroundTerminals: receipt.backgroundTerminals ?? "unknown",
+    approval: receipt.approval ?? "unknown",
+  } : {};
   const unknownExecution = {state: "unknown"};
   const unresolved = (state, reason, delivery = "unknown") => ({
     ...identity, delivery: {state: delivery}, execution: unknownExecution,
     result: {state, reason},
-    ...background(),
+    ...nativeEvidence(),
   });
 
   const {host, reason} = route(where, role);
@@ -59,7 +62,7 @@ async function observe(where, role, record, observeBackground) {
 
   const codex = host === "codex";
   const receipt = codex
-    ? await require("./codex-host").observeWorkflowResult(where, role, record, 5000, {observeBackground})
+    ? await require("./codex-host").observeWorkflowResult(where, role, record, 5000, {observeNative})
     : require("./agy-host").workflowResult(where, role, record);
   const result = receipt.resultObservation;
   const delivered = receipt.state === "delivered" || receipt.state === "permission-blocked";
@@ -73,7 +76,7 @@ async function observe(where, role, record, observeBackground) {
       execution = {state: "completed"};
     }
   }
-  return {...identity, delivery, execution, result, ...background(receipt.backgroundTerminals)};
+  return {...identity, delivery, execution, result, ...nativeEvidence(receipt)};
 }
 
 async function run(args) {
@@ -108,9 +111,9 @@ async function run(args) {
     const response = await observe(where, values.role, values.record, values.observe);
     const {delivery, execution, result} = response;
     const detail = result.text ? `\n${result.text}` : result.reason ? ` (${result.reason})` : "";
-    const background = response.backgroundTerminals ? `, background terminals ${response.backgroundTerminals}` : "";
+    const native = values.observe ? `, background terminals ${response.backgroundTerminals}, approval ${response.approval}` : "";
     process.stdout.write((values.json ? JSON.stringify(response)
-      : `Workflow result ${response.record}: delivery ${delivery.state}, execution ${execution.state}, result ${result.state}${background}${detail}`) + "\n");
+      : `Workflow result ${response.record}: delivery ${delivery.state}, execution ${execution.state}, result ${result.state}${native}${detail}`) + "\n");
     return 0;
   } catch (error) {
     process.stderr.write(`keel workflow: ${error.message}\n`);

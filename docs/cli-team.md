@@ -76,7 +76,11 @@ receipts. The workflow still verifies and accepts its own deliverables.
 Add `--observe` to the result command to read `backgroundTerminals` on the owned native thread.
 `present` signals outstanding terminal activity, even with a completed execution and available result.
 `none-observed` reflects an empty final inventory page. Unavailable evidence and AGY report `unknown`.
-Establish actual writer exit or isolation through the deployment before granting a successor write access.
+The same opt-in returns `approval`. `waiting` is a native approval flag on the verified original
+turn while it is in progress. `none-observed` means the active thread reported flags without an
+approval wait. Historical turns, unavailable evidence, and AGY report `unknown`. Approval decisions
+remain with the host. Establish actual writer exit or isolation through the deployment before
+granting a successor write access.
 
 ## Managed Codex roles
 

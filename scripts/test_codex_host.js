@@ -403,7 +403,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
   let buf=Buffer.alloc(0), experimentalApi=false;s.on('end',()=>{for(const t of threads.values()){t.loaded=false;t.reviewer=t.savedReviewer;}});
   s.on('data',chunk=>{buf=Buffer.concat([buf,chunk]);while(buf.length>=6){let n=buf[1]&127,off=2;if(n===126){if(buf.length<8)return;n=buf.readUInt16BE(2);off=4;}else if(n===127){if(buf.length<14)return;n=Number(buf.readBigUInt64BE(2));off=10;}if(buf.length<off+4+n)return;const mask=buf.subarray(off,off+4),data=Buffer.from(buf.subarray(off+4,off+4+n));buf=buf.subarray(off+4+n);for(let i=0;i<data.length;i++)data[i]^=mask[i%4];const x=JSON.parse(data);requests.push(x);if(!x.id)continue;
    let result={},error;const p=x.params||{};let t=threads.get(p.threadId);
-   const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,status:{type:t.status||(t.loaded?'idle':'notLoaded')}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
+   const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,status:{type:t.status||(t.loaded?'idle':'notLoaded'),activeFlags:t.activeFlags}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
    if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:userAgent()};}
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
    else if(x.method==='thread/turns/list')result={data:t.turns || [],nextCursor:null};
@@ -633,7 +633,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(await read(agy), available);
   assert.deepEqual(await read(agy), available);
   assert.equal(fs.readFileSync(saved, 'utf8'), agyBefore);
-  assert.deepEqual(await read(agy, id, ['--observe']), {...available, backgroundTerminals: 'unknown'});
+  assert.deepEqual(await read(agy, id, ['--observe']), {...available, backgroundTerminals: 'unknown', approval: 'unknown'});
   save({state: 'delivered'});
   assert.deepEqual(await read(agy), empty);
   save({state: 'permission-blocked', permissionRequests: [{toolCall: 'fixture'}]});
@@ -649,7 +649,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.equal(fs.readFileSync(saved, 'utf8'), pending);
 });
 
-test('portable background observation leaves completed results and native tools independent', async t => {
+test('portable approval and background observations preserve original workflow evidence', async t => {
   const {host, native, registry, deliver} = await workflowResultFixture(t);
   const record = 'background.a1';
   const role = 'reviewer-worker';
@@ -670,20 +670,36 @@ test('portable background observation leaves completed results and native tools 
     return JSON.parse(queried.out);
   };
 
+  native.status = 'active';
+  native.activeFlags = ['waitingOnApproval'];
+  native.turns = [{id: delivery.turn, status: 'inProgress'}];
+  const waiting = await read();
+  assert.equal(waiting.approval, 'waiting', 'portable approval observation');
+  assert.deepEqual(waiting.execution, {state: 'running'});
+  assert.deepEqual(waiting.result, {state: 'pending', reason: 'turn-in-progress'});
+  assert.equal((await read(false)).approval, undefined);
+  native.activeFlags = ['waitingOnUserInput'];
+  assert.equal((await read()).approval, 'none-observed');
+  delete native.activeFlags;
+  assert.equal((await read()).approval, 'unknown');
+
+  native.activeFlags = ['waitingOnApproval'];
+  native.turns = [{id: 'newer-turn', status: 'inProgress'}, {id: delivery.turn, status: 'completed'}];
   native.backgroundTerminals = {data: [{id: 'fixture-bg'}], nextCursor: 'another-page'};
+  const defaultReadAt = host.requests.length;
   assert.deepEqual(await read(false), available);
-  assert.ok(!host.requests.slice(requestIndex).some(({method}) => method === 'thread/backgroundTerminals/list'));
+  assert.ok(!host.requests.slice(defaultReadAt).some(({method}) => method === 'thread/backgroundTerminals/list'));
   const observedAt = host.requests.length;
-  assert.deepEqual(await read(), {...available, backgroundTerminals: 'present'});
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'present', approval: 'unknown'});
   const calls = host.requests.slice(observedAt).filter(({method}) => method === 'thread/backgroundTerminals/list');
   assert.deepEqual(calls.map(({params}) => params), [{threadId: native.id, limit: 1}]);
 
   native.backgroundTerminals = {data: [], nextCursor: null};
-  assert.deepEqual(await read(), {...available, backgroundTerminals: 'none-observed'});
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'none-observed', approval: 'unknown'});
   native.backgroundTerminals.nextCursor = 'another-page';
-  assert.deepEqual(await read(), {...available, backgroundTerminals: 'unknown'});
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'unknown', approval: 'unknown'});
   native.backgroundError = true;
-  assert.deepEqual(await read(), {...available, backgroundTerminals: 'unknown'});
+  assert.deepEqual(await read(), {...available, backgroundTerminals: 'unknown', approval: 'unknown'});
   assert.deepEqual(fs.readFileSync(registry), before);
 
   native.backgroundError = false;
@@ -693,10 +709,13 @@ test('portable background observation leaves completed results and native tools 
   };
   const drift = await read();
   assert.equal(drift.backgroundTerminals, 'unknown');
+  assert.equal(drift.approval, 'unknown');
   assert.deepEqual(drift.result, {state: 'unknown', reason: 'ownership-unverified'});
   fs.writeFileSync(registry, before);
   fs.unlinkSync(host.sock);
-  assert.equal((await read()).backgroundTerminals, 'unknown');
+  const offline = await read();
+  assert.equal(offline.backgroundTerminals, 'unknown');
+  assert.equal(offline.approval, 'unknown');
   assert.deepEqual(fs.readFileSync(registry), before);
   assert.ok(host.requests.slice(requestIndex).every(({method}) =>
     ['initialize', 'initialized', 'thread/read', 'thread/turns/list', 'thread/items/list',
