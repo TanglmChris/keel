@@ -1,5 +1,54 @@
 # Keel Changelog
 
+## 6.0.0 - Update Keel in an open Codex thread
+
+- Use `keel codex skill` to list current skills or `keel codex skill <name>` to read instructions directly from the installed CLI between operations (#625).
+- This release brings the 6.0 retirement changes to npm latest. Check [retired commands and migration](../docs/updating.md#updating-to-a-release-that-retires-coordination) before upgrading consumers.
+- Separate Codex hook approval from routine skills releases. Bundled Codex installs require [manual migration](../docs/updating.md#codex-hook-migration). The independent `keel-hooks` plugin starts at 1.0.0.
+
+### 6.0.0-rc.6 - Upgrade existing managed Codex roles in place
+
+- Inspect and approve E1 registration on the original quiescent thread, including after a completed endpoint migration (#624).
+- Preserve policy, history and receipts. Withdraw an unused upgrade with the original plan.
+- This prerelease uses the opt-in `retirement` npm channel.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.6; the OpenSpec dependency pin stays `1.14.0`.
+
+### 6.0.0-rc.5 - Codex model availability and approval recovery
+
+- Report typed Codex model unavailability independently from generic failures on the original acknowledged workflow attempt (#544).
+- Document native approval recovery across listener loss and the interrupted outcome after App Server process loss (#544).
+- This prerelease remains on the opt-in `retirement` npm alias.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.5; the OpenSpec dependency pin stays `1.14.0`.
+
+### 6.0.0-rc.4 - Durable AGY results and native terminal evidence
+
+- Preserve a confirmed AGY result before native cleanup, so a controller exit at that point leaves the original result available (#544).
+- Observe native AGY refusal and cancellation as terminal for an explicit workflow attempt, with the original acknowledgement and no partial result (#544).
+- This prerelease is available through the opt-in `retirement` npm alias.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.4; the OpenSpec dependency pin stays `1.14.0`.
+
+### 6.0.0-rc.3 - Predictable initialization and native AGY dispatch recovery
+
+- Use the initially selected OpenSpec for Keel-driven project generation. Native version checks remain available to explicit OpenSpec updates (#589).
+- Preserve an unsubmitted AGY attempt when native session resume or configuration fails. Retrying an original attempt after recovery can submit its first prompt, while previously recorded uncertain prompts remain guarded (#544).
+- The prerelease is available through the opt-in `retirement` npm alias.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.3; the OpenSpec dependency pin stays `1.14.0`.
+
+### 6.0.0-rc.2 - Native approval observation and OpenSpec compatibility
+
+- The portable result query exposes read-only native Codex approval waits when callers opt in with `--observe` (#544).
+- Keep OpenSpec skill generation project-local and preserve newer project skills when an older OpenSpec runner initializes the repository. The real release checks verify the installed dependency graph during clean install and upgrade (#589).
+- This prerelease remains available through the `retirement` npm alias. Existing stable installations can keep their current version.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.2; the OpenSpec dependency pin stays `1.14.0`.
+
+### 6.0.0-rc.1 - Retire chat, shifts, and local resource coordination
+
+- Remove Keel chat and mailbox commands, chat-driven dispatch, and session shift scheduling (#606).
+- Remove advisory resource leases, disk checks, and weekly quota checks. Existing coordination records stay on disk, and branch locks remain available (#606).
+- Keep explicit native workflow delivery and result lookup, registered role identity, and original attempt receipts (#544, #606).
+- The npm package is opt-in through the `retirement` distribution tag. Select the exact version with `npm pack @christang/keel@6.0.0-rc.1`. Keep existing consumer pins until the consumer's cutover is ready.
+- Require Node.js 22.20.0 or newer. OpenSpec remains pinned at 1.14.0 while the upgrade is tracked in #589.
+
 ## 5.235.0 - Bounded session startup and portable workflow execution
 
 - Keep SessionStart focused on task continuity. Defer the repository-wide local-only inventory, reserve time within the host deadline, and distinguish timeout, nonzero exit and empty output (#600).

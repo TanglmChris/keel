@@ -206,6 +206,57 @@ loss leaves that inventory unknown. A real workflow must verify writer release
 or isolation and reconcile pending effects before transferring execution.
 Leave the attempt blocked when either proof is missing.
 
+### Upgrade a managed Codex role in place
+
+Available from `@christang/keel@6.0.0-rc.6` on the opt-in `retirement` channel.
+Pin the exact build and a local Codex 0.173.0 App Server. Check `keel codex list`
+and `capabilities` first. Keep an already supported registration. Existing roles
+cannot register twice. If changing endpoints, complete the separate migration
+and resolve any pending outcome first. Migration alone does not qualify E1.
+
+Freeze input from clients, timers and frontends. Verify writer quiescence and
+outstanding effects. Pin an independently controlled endpoint process and
+absolute Unix socket, persistent Codex home, original rollout, policy, checkout
+and Git common directory. Verify the original ID after a controlled idle restart.
+A new socket path alone cannot prove independent ownership. Missing persistent
+history blocks this route. Use a new private plan file outside the checkout.
+
+```sh
+keel codex inspect-upgrade --repo "$tree" --role "$role" --thread "$thread" \
+  --socket "$socket" --authority "$approval_reference" --json > "$plan"
+```
+
+Inspection can load the original without starting a turn. Approve the plan ID,
+role, worktree, thread, endpoint, version, sandbox, workspace roots, approval
+policy, reviewer and history count and digest. The reference records the owner's
+authorization. Then apply and check the original receipt.
+
+```sh
+keel codex upgrade --plan "$plan" --json
+keel codex capabilities --repo "$tree" --role "$role" --json
+keel codex status --repo "$tree" --role "$role" --record "$old_record" --json
+```
+
+Require supported E1 and `registration` equal to the approved ID. Use that ID
+with a fresh attempt below. A later migration requires a new plan. After a lost
+reply, check capabilities first. The same committed plan returns `already-upgraded`.
+Keep uncertain claims without replay. After restart, recheck process ownership,
+original identity, policy and capabilities before admitting work.
+
+Before any further registry or history change, while still frozen, use
+`keel codex rollback-upgrade --plan "$plan" --json` to withdraw the upgrade
+and verify capabilities and old receipts again. After subsequent activity freeze
+writes, retain the registry and reconcile original attempts. Downgrading the
+CLI for readback cannot undo an upgrade. Reversing an endpoint move requires
+a separate approved migration.
+
+For a fresh same-name role after handoff, use an independent clone with its
+own Git common directory, persistent Codex home and dedicated endpoint.
+Reauthorize the new identity. Retain old evidence in its original store.
+Linked worktrees share registration, independent clones do not share deduplication.
+
+Run the isolated two-restart check with `KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 python3 -B scripts/test_codex_workflow_e1_native.py --upgrade`.
+
 ### Single-host workflow contract (E1)
 
 Use a candidate that advertises `keel-codex-workflow/v1`. Its baseline is Keel
@@ -214,7 +265,7 @@ Pin the Keel candidate build and the native executable in deployment. The origin
 5.234.1 release continues to serve legacy receipts and results; it does not accept
 the v1 delivery flags.
 
-First register an approved existing thread as described below. Before dispatch,
+Upgrade existing roles as above or register an approved unregistered thread as described below. Before dispatch,
 check `capabilities --json` for `state: "supported"`, the exact contract, native
 version, registration plan ID, role, worktree, thread and socket. The deployment
 pins the effective native profile/configuration and endpoint process separately.

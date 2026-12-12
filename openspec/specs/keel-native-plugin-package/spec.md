@@ -6,12 +6,12 @@ Define how Keel ships as one native plugin for Codex and Claude: one canonical p
 ## Requirements
 
 ### Requirement: Keel has one canonical dual-runtime plugin source
-Keel MUST package one plugin at `plugins/keel` with native Codex and Claude manifests, one canonical portable skill/reference tree, and default-discovered hook assets. It MUST NOT generate per-target copies of the same skill or protocol authority.
+Keel MUST package the skills plugin at `plugins/keel` with native Codex and Claude manifests, one canonical portable skill/reference tree, and a separate Codex hook plugin with its own manifest and release lifecycle. It MUST NOT generate per-target copies of the same skill or protocol authority.
 
 #### Scenario: Codex manifest is native
 - **WHEN** the plugin source is inspected or installed by the supported Codex baseline
 - **THEN** `plugins/keel/.codex-plugin/plugin.json` has valid native metadata, name `keel`, the package version, and the canonical skills path
-- **AND THEN** it explicitly selects `hooks/codex.json` with complete executable command strings
+- **AND THEN** the skills plugin disables hook discovery and the separate `keel-hooks` plugin selects `hooks/codex.json` with complete executable command strings
 
 #### Scenario: Claude manifest is native
 - **WHEN** the plugin source is validated or installed by the supported Claude baseline
@@ -23,11 +23,11 @@ Keel MUST package one plugin at `plugins/keel` with native Codex and Claude mani
 - **AND THEN** no `src/skills` or per-target skills copy is current authority
 
 ### Requirement: Native marketplaces install and update Keel in isolation
-Keel MUST provide valid repo marketplace catalogs for Codex and Claude. The Codex catalog MUST reference the `plugins/keel` source, and the Claude catalog MUST reference the `@christang/keel` npm package at the release version. Keel MUST prove fresh install, update/cache refresh, discovery in a fresh session, disable/remove, and reinstall without mutating the developer's personal marketplace during tests.
+Keel MUST provide valid repo marketplace catalogs for Codex and Claude. The Codex catalog MUST reference the `plugins/keel` source and a separately installable `keel-hooks` subtree, and the Claude catalog MUST reference the `@christang/keel` npm package at the release version. Keel MUST prove fresh install, update/cache refresh, discovery in a fresh session, disable/remove, and reinstall without mutating the developer's personal marketplace during tests.
 
 #### Scenario: Codex marketplace installs Keel
 - **WHEN** an isolated Codex home adds the repo marketplace and installs Keel
-- **THEN** Codex lists one Keel plugin with the expected version and skill inventory
+- **THEN** Codex lists the Keel skills plugin and independent hook plugin with their respective versions
 - **AND THEN** a fresh task can discover its skills and hook source
 
 #### Scenario: Claude marketplace installs Keel
@@ -239,7 +239,7 @@ For Claude setup, init and install MUST merge `extraKnownMarketplaces.keel-marke
 
 ### Requirement: Codex declares executable host-compatible hook commands
 
-The Codex plugin manifest MUST explicitly select a Codex hook configuration whose command strings include the executable, script path and arguments. It MUST retain continuity and existing guard declarations for SessionStart and PreToolUse. It MUST NOT register FileChanged, watchPaths or asyncRewake; Claude's existing manifest and hook declarations MUST remain unchanged by this Codex-specific adaptation.
+The Codex hook plugin manifest MUST explicitly select a Codex hook configuration whose command strings include the executable, script path and arguments. It MUST retain continuity and existing guard declarations for SessionStart and PreToolUse. It MUST NOT register FileChanged, watchPaths or asyncRewake; Claude's existing manifest and hook declarations MUST remain unchanged by this Codex-specific adaptation.
 
 #### Scenario: Native Codex discovery preserves script arguments
 - **WHEN** Codex discovers the installed plugin's hooks
@@ -249,14 +249,25 @@ The Codex plugin manifest MUST explicitly select a Codex hook configuration whos
 - **WHEN** the plugin is newly installed or a hook definition changes
 - **THEN** its non-managed hooks remain subject to Codex's trust review and Keel documents the manual review step
 
+#### Scenario: Product update preserves hook trust
+- **WHEN** a product release changes version stamps or skills without changing the installed hook bundle
+- **THEN** Codex still sees precisely one Keel context hook and one guard with the same independent identities and content hashes
+- **AND** changing a hook implementation requires a new native review even when its declaration stays identical
+
 ### Requirement: One owner-run update covers every installed Keel component
 
-`keel --update` MUST update the global CLI, then installed Claude and Codex Keel plugins using their native commands. Report one line per component with versions, activation and any remaining owner step. An absent host or plugin reports absent and succeeds. Exit nonzero only if a step that ran failed. Dry-run prints each planned command and runs none. Hooks and projections MUST NOT invoke this behavior.
+`keel --update` MUST update the global CLI, then installed Claude and separately packaged Codex Keel skills plugins using their native commands. Report one line per component with versions, activation and any remaining owner step. An absent host or plugin reports absent and succeeds. Exit nonzero only if a step that ran failed. Dry-run prints each planned command and runs none. Hooks and projections MUST NOT invoke this behavior.
+
+Bundled Codex installs MUST be preserved for manual migration. The following automatic Codex update scenarios apply to split installs.
+
+#### Scenario: A bundled installation is preserved
+- **WHEN** the installed Codex plugin still carries the original hooks, including during cache fallback
+- **THEN** the updater reports manual migration and native review without replacing the plugin or approving hooks
 
 #### Scenario: Both plugins are updated and each line says when it applies
 - **WHEN** `claude` and `codex` both report Keel installed at an older version, from a Git marketplace, and `keel --update` runs
 - **THEN** each host's documented update commands run once, in order, after the CLI update
-- **AND THEN** the output carries one line per component naming the old and new version, that the Claude plugin applies to running sessions at their next hook call with skills and agents after `/reload-plugins`, and that the Codex plugin applies at the next hook call
+- **AND THEN** the output carries one line per component naming the old and new version, that the Claude plugin applies to running sessions at their next hook call with skills and agents after `/reload-plugins`, and that the Codex skills refresh without replacing the independent hooks
 
 #### Scenario: An absent host is not a failure
 - **WHEN** `codex` does not resolve, or reports no Keel plugin
@@ -267,7 +278,7 @@ The Codex plugin manifest MUST explicitly select a Codex hook configuration whos
 - **THEN** the Codex line reads `manual`, names the source path and `codex plugin marketplace add TanglmChris/keel --ref main --sparse .agents/plugins --sparse plugins/keel`, and no marketplace command runs
 
 #### Scenario: Changed Codex hook definitions are named
-- **WHEN** the new Codex plugin's `hooks/codex.json` differs from the installed one
+- **WHEN** a new independently versioned hook bundle is available
 - **THEN** the Codex line says Codex will ask for review in `/hooks` before the changed hooks run
 
 #### Scenario: A failed host step fails the command and says which
@@ -291,7 +302,7 @@ The Codex plugin manifest MUST explicitly select a Codex hook configuration whos
 - **THEN** the Codex line reads `failed`, names `codex plugin list --json` and the limit, does not read `absent`, no Codex update command runs, the Claude line still reports, and `keel --update` exits nonzero
 
 #### Scenario: A hung query does not stop an update Codex's own state can carry
-- **WHEN** `codex plugin list --json` does not return within the query limit, Codex's `config.toml` declares `[marketplaces.keel-marketplace]` with `source_type = "git"`, and its plugin cache holds Keel 5.0.0
+- **WHEN** `codex plugin list --json` does not return within the query limit, Codex's `config.toml` declares `[marketplaces.keel-marketplace]` with `source_type = "git"`, and its plugin cache holds a skills-only Keel 5.0.0
 - **THEN** `codex plugin marketplace upgrade keel-marketplace` and `codex plugin add keel@keel-marketplace` each run once, and the Codex line reports `5.0.0 -> 5.1.0` read from the plugin cache and says `codex plugin list --json` did not answer
 - **AND THEN** `keel --update` exits 0
 
@@ -486,3 +497,11 @@ Keel's own repository `AGENTS.md` MUST stay at or below `24,000` bytes so AGY lo
 - **WHEN** validation inspects `AGENTS.md` in Keel's repository
 - **THEN** its UTF-8 byte length is at most `24,000` bytes
 - **AND THEN** all existing resident protocol checks pass
+
+### Requirement: Live Codex skill access
+Keel SHALL expose current portable skills to the existing Codex session through a new CLI call between completed operations. Reading SHALL leave the host thread, role, hook approval and task state intact.
+
+#### Scenario: Use updated instructions on the same thread
+- **WHEN** an operator upgrades the CLI and skills between turns of a migrated installation
+- **THEN** `keel codex skill` lists the current release and `keel codex skill <name>` reads that release's instructions without using old plugin paths
+- **AND** an unavailable name fails explicitly without executing anything or falling back to stale instructions

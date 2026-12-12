@@ -1,3 +1,3 @@
-<!-- keel:start version=5.235.0 -->
+<!-- keel:start version=6.0.0 -->
 @AGENTS.md
 <!-- keel:end -->

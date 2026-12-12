@@ -25,7 +25,7 @@ async function fixture(){
    s.on('data',chunk=>{buf=Buffer.concat([buf,chunk]);while(buf.length>=6){let len=buf[1]&127,offset=2;if(len===126){if(buf.length<8)return;len=buf.readUInt16BE(2);offset=4;}else if(len===127){if(buf.length<14)return;len=Number(buf.readBigUInt64BE(2));offset=10;}if(buf.length<offset+4+len)return;const mask=buf.subarray(offset,offset+4),body=Buffer.from(buf.subarray(offset+4,offset+4+len));buf=buf.subarray(offset+4+len);for(let i=0;i<body.length;i++)body[i]^=mask[i%4];const x=JSON.parse(body);requests.push({host:name,...x});if(!x.id)continue;
     const p=x.params||{};let result={},error;
     const metadata=()=>({id:(controls.wrongId||(name==='target'&&controls.targetWrongId))?'wrong-id':native.id,cwd:(controls.wrongCwd||(name==='target'&&controls.targetWrongCwd))?'/wrong-cwd':native.cwd,status:{type:native.loaded===name?native.status:'notLoaded'},turns:p.includeTurns?native.turns:[]});
-    if(x.method==='initialize')result={userAgent:'native-onboarding-boundary'};
+    if(x.method==='initialize')result={userAgent:controls.userAgent || 'native-onboarding-boundary'};
     else if(controls.beforeReply)controls.beforeReply(x,name);
     if(x.method==='thread/read')result={thread:metadata()};
     else if(x.method==='thread/resume'){
@@ -58,6 +58,133 @@ async function fixture(){
   savePlan(result){assert.equal(result.code,0,result.err);const file=path.join(dir,'plan-'+crypto.randomBytes(4).toString('hex')+'.json');fs.writeFileSync(file,result.out);return file;},
   close:async()=>{peers.forEach(p=>p.destroy());await Promise.all(servers.map(s=>new Promise(r=>s.close(r))));fs.rmSync(dir,{recursive:true,force:true});}};
 }
+
+test('upgrade managed original before and after migration without losing receipts', async t => {
+  const h = await fixture();
+  t.after(() => h.close());
+  h.controls.userAgent = 'keel/0.173.0';
+  h.native.policy.sandbox.type = 'workspaceWrite';
+  const scope = ['--repo', h.dir, '--role', h.role];
+  const oldKey = crypto.createHash('sha256').update('old').digest('hex');
+  const original = {
+    state: 'managed', role: h.role, worktree: h.dir, thread: h.thread, socket: h.source,
+    history: [{thread: 'former', note: 'keep this'}], approvalsReviewer: 'user',
+    deliveries: {[oldKey]: {record: 'old', state: 'delivered', thread: h.thread, turn: 'previous-turn'}},
+  };
+  fs.mkdirSync(path.dirname(h.record));
+  fs.writeFileSync(h.record, JSON.stringify(original));
+  const read = () => JSON.parse(fs.readFileSync(h.record));
+  async function ok(action, args) {
+    const response = await run(action, [...args, '--json']);
+    assert.equal(response.code, 0, response.err);
+    return JSON.parse(response.out);
+  }
+  const plan = h.savePlan(await run('inspect-upgrade', h.args));
+  const apply = ['--plan', plan];
+  assert.equal((await ok('upgrade', apply)).state, 'upgraded');
+  assert.equal((await ok('upgrade', apply)).state, 'already-upgraded');
+  assert.equal((await ok('capabilities', scope)).state, 'supported');
+  await ok('rollback-upgrade', apply);
+  assert.deepEqual(read(), original);
+  assert.equal((await ok('capabilities', scope)).state, 'unsupported');
+  const migration = h.savePlan(await run('inspect-migration', migrationArgs(h)));
+  await ok('migrate', ['--plan', migration]);
+  const migrated = read();
+  assert.equal((await ok('capabilities', scope)).state, 'unsupported');
+  assert.notEqual((await run('upgrade', apply)).code, 0);
+  const target = h.args.map(value => value === h.source ? h.target : value);
+  const second = h.savePlan(await run('inspect-upgrade', target));
+  const registration = JSON.parse(fs.readFileSync(second)).id;
+  await ok('upgrade', ['--plan', second]);
+  const cap = await ok('capabilities', scope);
+  assert.equal(cap.registration, registration);
+  assert.equal(cap.state, 'supported');
+  for (const [key, value] of Object.entries(migrated)) assert.deepEqual(read()[key], value);
+  assert.equal((await ok('status', [...scope, '--record', 'old'])).turn, 'previous-turn');
+  const deliver = [...scope, '--record', 'new', '--text', 'review', '--expect-result',
+    '--workflow-contract', 'keel-codex-workflow/v1', '--registration', registration,
+    '--request-digest', 'a'.repeat(64)];
+  const first = await ok('deliver', deliver);
+  assert.equal(first.thread, h.thread);
+  assert.equal((await ok('deliver', deliver)).turn, first.turn);
+  const used = read();
+  assert.notEqual((await run('rollback-upgrade', ['--plan', second])).code, 0);
+  assert.deepEqual(read(), used);
+  const back = h.savePlan(await run('inspect-migration', migrationArgs(h).map(v => v === h.target ? h.source : v)));
+  await ok('migrate', ['--plan', back]);
+  assert.equal((await ok('capabilities', scope)).state, 'unsupported');
+  assert.notEqual((await run('deliver', deliver.map(v => v === 'new' ? 'later' : v))).code, 0);
+  assert.equal(h.requests.filter(x => x.method === 'turn/start').length, 1);
+  assert.equal(h.requests.filter(x => ['thread/start', 'thread/settings/update'].includes(x.method)).length, 0);
+});
+
+test('upgrade refuses uncertain ownership, unsafe native state and stale evidence', async t => {
+  const h = await fixture();
+  t.after(() => h.close());
+  h.native.policy.sandbox.type = 'workspaceWrite';
+  const original = {state: 'managed', role: h.role, worktree: h.dir, thread: h.thread,
+    socket: h.source, approvalsReviewer: 'user'};
+  fs.mkdirSync(path.dirname(h.record));
+  fs.writeFileSync(h.record, JSON.stringify(original));
+  async function refuse(action, args, reason) {
+    const before = fs.readFileSync(h.record);
+    const response = await run(action, args);
+    assert.notEqual(response.code, 0);
+    assert.match(response.err, reason);
+    assert.deepEqual(fs.readFileSync(h.record), before);
+  }
+  await refuse('inspect-registration', h.args, /already exists/);
+  await refuse('inspect-upgrade', h.args, /requires Codex/);
+  h.controls.userAgent = 'keel/0.173.0';
+  const plan = h.savePlan(await run('inspect-upgrade', h.args));
+  const apply = ['--plan', plan];
+  await refuse('upgrade', [...apply, '--thread', h.thread], /only --plan/);
+  const altered = JSON.parse(fs.readFileSync(plan));
+  altered.authority = 'changed';
+  const tampered = path.join(h.dir, 'tampered.json');
+  fs.writeFileSync(tampered, JSON.stringify(altered));
+  await refuse('upgrade', ['--plan', tampered], /tampered/);
+  for (const [flag, reason] of [['wrongCwd', /worktree/], ['wrongId', /identity/],
+    ['queued', /queue/], ['goal', /Goal/], ['terminal', /tools/]]) {
+    h.controls[flag] = true;
+    await refuse('upgrade', apply, reason);
+    h.controls[flag] = false;
+  }
+  h.native.status = 'active';
+  await refuse('upgrade', apply, /active work/);
+  h.native.status = 'idle';
+  h.native.policy.approvalsReviewer = 'auto_review';
+  await refuse('upgrade', apply, /reviewer/);
+  h.native.policy.approvalsReviewer = 'user';
+  h.native.policy.runtimeWorkspaceRoots = [];
+  await refuse('upgrade', apply, /policy or history/);
+  h.native.policy.runtimeWorkspaceRoots = [h.dir];
+  h.native.turns[0].items[0].text = 'changed content';
+  await refuse('upgrade', apply, /policy or history/);
+  h.native.turns[0].items[0].text = 'original result';
+  h.controls.beforeReply = x => {
+    if (x.method === 'thread/goal/get') h.native.turns.push({id: 'other', status: 'completed', items: []});
+  };
+  await refuse('upgrade', apply, /history changed during upgrade/);
+  h.native.turns.pop();
+  delete h.controls.beforeReply;
+  const transitions = path.join(h.root, 'codex-transitions');
+  fs.mkdirSync(transitions);
+  const journal = path.join(transitions, 'pending.json');
+  fs.writeFileSync(journal, JSON.stringify({state: 'unknown', plan: {role: h.role}}));
+  await refuse('upgrade', apply, /pending/);
+  fs.unlinkSync(journal);
+  fs.writeFileSync(h.record + '.lock', '');
+  await refuse('upgrade', apply, /EEXIST/);
+  fs.unlinkSync(h.record + '.lock');
+  h.controls.beforeReply = x => {
+    if (x.method === 'thread/goal/get') fs.writeFileSync(h.record, JSON.stringify({...original, note: 'new'}));
+  };
+  const drift = await run('upgrade', apply);
+  assert.match(drift.err, /registry changed/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(h.record)), {...original, note: 'new'});
+  assert.ok(!h.requests.some(x => ['thread/start', 'turn/start', 'thread/settings/update'].includes(x.method)));
+});
 
 test('register original readonly frontend and deliver with unchanged policy',async()=>{
  const h=await fixture();try{

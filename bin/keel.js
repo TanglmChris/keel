@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker } = require("../plugins/keel/scripts/release-version");
 const {
   renderContext,
   resolveContext,
@@ -107,12 +108,16 @@ Usage:
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
+  keel codex skill [name]                            (list or read current skills in an open session)
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)
   keel codex result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read the original workflow attempt result)
   keel codex inspect-registration --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
   keel codex register --plan <json-file> [--json]
+  keel codex inspect-upgrade --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
+  keel codex upgrade --plan <json-file> [--json]
+  keel codex rollback-upgrade --plan <json-file> [--json]
   keel codex inspect-migration --repo <path> --role <role> --to-socket <path> --authority <reference>
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]
@@ -136,7 +141,8 @@ Defaults:
   repo defaults to the current working directory.
   target defaults to claude. dsh is DSH (DeepSeek Harness) and agy is Google Antigravity (AGY); both share Codex's repository surface (AGENTS.md and .agents/skills).
   --update refreshes the global keel CLI and the Claude and Codex plugins it
-  finds installed, not project protocol files.
+  finds installed, not project protocol files. Bundled Codex plugins need manual
+  migration. Independent Codex hooks stay at their reviewed version.
   update source defaults to ${DEFAULT_UPDATE_SOURCE}.
 
 Project layout:
@@ -1051,6 +1057,34 @@ function claudeKeel(executable) {
 const CODEX_SPARSE_PATHS = [".agents/plugins", "plugins/keel"];
 const CODEX_SPARSE_FLAGS = CODEX_SPARSE_PATHS.map((entry) => `--sparse ${entry}`).join(" ");
 
+// Resolve from this invocation's package. A running host may still have
+// plugin paths from a previous version in its conversation history.
+function codexSkill(args) {
+  const root = path.join(PACKAGE_ROOT, "plugins", "keel", "skills");
+  const names = fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, "SKILL.md")))
+    .map(entry => entry.name).sort();
+  const [name] = args;
+  if (args.length > 1 || (args.length && !names.includes(name))) {
+    process.stderr.write("Usage: keel codex skill [name]. Run keel codex skill to list available skills.\n");
+    return 2;
+  }
+  const version = "Keel " + PACKAGE_JSON.version;
+  if (!name) {
+    process.stdout.write([version, ...names].join("\n") + "\n");
+    return 0;
+  }
+  const dir = path.join(root, name);
+  const files = ["SKILL.md"];
+  if (fs.existsSync(path.join(dir, "guidance.md"))) files.push("guidance.md");
+  const contents = files.map(file => {
+    const source = path.join(dir, file);
+    return version + " — " + source + "\n" + fs.readFileSync(source, "utf8");
+  });
+  process.stdout.write(contents.join("\n"));
+  return 0;
+}
+
 function codexKeel(executable) {
   const queried = hostQuery(executable, ["plugin", "list", "--json"]);
   if (queried.failed) return { failed: `\`codex plugin list --json\` ${queried.failed}` };
@@ -1069,9 +1103,9 @@ function codexKeel(executable) {
   };
 }
 
-function readOrNull(file) {
+function codexManifest(root) {
   try {
-    return fs.readFileSync(file);
+    return JSON.parse(fs.readFileSync(path.join(root, ".codex-plugin", "plugin.json"), "utf8"));
   } catch {
     return null;
   }
@@ -1183,6 +1217,8 @@ function updateClaudePlugin(options, npm) {
 }
 
 function compareVersions(a, b) {
+  const order = compareReleaseVersions(a, b);
+  if (order !== null) return order;
   const parts = (value) => value.split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : part));
   const left = parts(a);
   const right = parts(b);
@@ -1252,7 +1288,7 @@ function updateCodexPlugin(options) {
   // update runs from that state, and every later read comes from the cache,
   // because a query that just hung would most likely hang again.
   let listFailure = null;
-  if (queried && queried.failed && !options.dryRun) {
+  if (queried && queried.failed) {
     const fromDisk = codexKeelFromDisk(codexHome, "keel-marketplace");
     if (fromDisk) {
       listFailure = queried.failed;
@@ -1263,6 +1299,18 @@ function updateCodexPlugin(options) {
   const id = installed ? installed.id : "keel@keel-marketplace";
   const market = installed ? installed.market : "keel-marketplace";
   const steps = [["plugin", "marketplace", "upgrade", market], ["plugin", "add", id]];
+  // Only the explicit empty inline declaration disables default hook discovery.
+  // Inspect the installed cache before any refresh, including the timeout path.
+  const cache = path.join(codexHome, "plugins", "cache", market);
+  const current = installed?.version && codexManifest(path.join(cache, "keel", installed.version));
+  const split = current?.name === "keel" && JSON.stringify(current.hooks) === '{"hooks":{}}';
+  if (installed && !split) {
+    updateLine(component, "manual",
+      "bundled or unverified Codex installation preserved. Pause writes, migrate manually to "
+      + "`keel-hooks@" + market + "` and `" + id + "`, then review both checks in /hooks. See docs/updating.md"
+      + (listFailure ? "; plugin list did not answer" : ""));
+    return true;
+  }
   if (options.dryRun) {
     for (const args of steps) process.stdout.write(`keel: would run codex ${args.join(" ")}\n`);
     return true;
@@ -1300,27 +1348,11 @@ function updateCodexPlugin(options) {
     );
     return false;
   }
-  // Codex re-reads hook definitions at every call and trusts them by hash, so
-  // a changed definition stops running until the owner reviews it. Compared
-  // before `plugin add`, which deletes the old install's directory.
-  const oldHooks = installed.version
-    ? readOrNull(path.join(codexHome, "plugins", "cache", market, "keel", installed.version, "hooks", "codex.json"))
-    : null;
-  let newHooks = null;
-  if (!listFailure) {
-    const upgraded = codexKeel(executable);
-    if (upgraded && upgraded.failed) {
-      updateLine(component, "failed", `${upgraded.failed} after the marketplace refresh`);
-      return false;
-    }
-    newHooks = upgraded && upgraded.path ? readOrNull(path.join(upgraded.path, "hooks", "codex.json")) : null;
-  }
   if (!runHostSteps(component, "codex", executable, [steps[1]])) return false;
   let after;
   if (listFailure) {
     const version = codexCacheVersion(installed.cacheDir);
     after = version ? { version } : null;
-    if (version) newHooks = readOrNull(path.join(installed.cacheDir, version, "hooks", "codex.json"));
   } else {
     after = codexKeel(executable);
     if (after && after.failed) {
@@ -1328,12 +1360,19 @@ function updateCodexPlugin(options) {
       return false;
     }
   }
-  const hooksChanged = oldHooks && newHooks && !oldHooks.equals(newHooks);
+  // A new hooks release is a separate owner decision. Never update it implicitly.
+  const hookCache = path.join(cache, "keel-hooks");
+  const version = codexCacheVersion(hookCache);
+  const hooks = version && codexManifest(path.join(hookCache, version));
+  const source = after?.path || (after?.version && path.join(cache, "keel", after.version));
+  const offered = source && codexManifest(path.join(source, "codex-hooks"));
+  const review = hooks?.name !== "keel-hooks" || !hooks.version
+    || (offered?.version && offered.version !== hooks.version);
   updateLine(
     component,
     versionChange(installed.version, after && after.version),
-    "running sessions use it at their next hook call"
-      + (hooksChanged ? "; its hook definitions changed, so Codex will ask you to review them in /hooks before they run" : "")
+    "use `keel codex skill [name]` for current skills in this session. Independent hooks unchanged"
+      + (review ? `; check keel-hooks@${market} manually and review changes in /hooks` : "")
       + (listFailure
         ? `; \`codex plugin list --json\` did not answer (${listFailure.replace(/^`codex plugin list --json` /, "")}), so versions were read from ${installed.cacheDir}`
         : "")
@@ -1824,19 +1863,8 @@ function declaredProtocolVersion(repo) {
   if (!fs.existsSync(agentsPath)) return null;
   const match = fs
     .readFileSync(agentsPath, "utf8")
-    .match(/<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/);
+    .match(protocolMarker);
   return match ? match[1] : null;
-}
-
-// Numeric, not lexical: "5.9.0" precedes "5.10.0" and string order says
-// otherwise. Returns a negative number when `a` is behind `b`.
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] !== right[i]) return left[i] - right[i];
-  }
-  return 0;
 }
 
 // Printed on every run, agreeing or not. A check that is silent when it passes
@@ -3546,6 +3574,7 @@ function main() {
     return 0;
   }
   if (process.argv[2] === "codex") {
+    if (process.argv[3] === "skill") return codexSkill(process.argv.slice(4));
     require("../src/core/codex-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }

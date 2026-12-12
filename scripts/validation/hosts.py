@@ -25,6 +25,7 @@ from validation.common import (
     archived_guard,
     portable_projection_bytes,
     HANDOFF_STUB,
+    MANAGED_START,
     OPENSPEC_CONFIG_PATH,
     OPENSPEC_SURFACE_OVERLAY_START,
     PACKAGE_VERSION,
@@ -241,7 +242,7 @@ def validate_version_alignment_scenario() -> int:
     # still somewhere in the file — which is exactly how 5.8.0 was written with
     # every manifest left at 5.7.1. The newest entry is the claim that matters.
     changelog = (ROOT / "keel/CHANGELOG.md").read_text(encoding="utf-8")
-    headings = re.findall(r"^## (\d+\.\d+\.\d+)\b", changelog, re.M)
+    headings = re.findall(r"^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)", changelog, re.M)
     if not headings:
         report("version-alignment scenario found no versioned changelog entry.")
         return 1
@@ -976,12 +977,16 @@ def validate_native_plugin_manifests_scenario() -> int:
             report(f"native-plugin-manifests {label} lacks description/author.name.")
             return 1
 
-    if codex_manifest.get("hooks") != "./hooks/codex.json":
-        report(
-            "native-plugin-manifests codex manifest must select its host-compatible "
-            "hooks/codex.json configuration."
-        )
+    # Explicitly opt out of the default Claude hooks/hooks.json discovery.
+    bundle = ROOT / PLUGIN_ROOT / "codex-hooks"
+    hooks = json.loads((bundle / ".codex-plugin/plugin.json").read_text(encoding="utf-8"))
+    if codex_manifest.get("hooks") != {"hooks": {}} or hooks.get("hooks") != "./hooks/codex.json" or hooks.get("name") != "keel-hooks":
+        report("native-plugin-manifests only keel-hooks may declare Codex hooks.")
         return 1
+    for relative in ("hooks/codex.json", "scripts/session-start.js", "scripts/pretooluse-guard.js", "scripts/release-version.js"):
+        if (bundle / relative).read_bytes() != (ROOT / PLUGIN_ROOT / relative).read_bytes():
+            report(f"native-plugin-manifests refresh the standalone hook bundle and review its version: {relative}")
+            return 1
     interface = codex_manifest.get("interface", {})
     if not interface.get("displayName"):
         report("native-plugin-manifests codex manifest lacks interface.displayName.")
@@ -1726,6 +1731,7 @@ def plant_session_start_plugin(
             encoding="utf-8"
         ),
     )
+    shutil.copy2(ROOT / PLUGIN_ROOT / "scripts/release-version.js", dest / "scripts/release-version.js")
     if version is not None:
         write_text(
             dest / manifest / "plugin.json",
@@ -2742,6 +2748,15 @@ if (joined === "plugin list --json") {
     process.stdout.write(JSON.stringify([{ id: "keel@keel-marketplace", version,
       installPath: `/fake/claude/cache/keel-marketplace/keel/${version}` }]));
   } else {
+    // Each isolated fixture defaults to a migrated installation.
+    const profile = process.env.CODEX_HOME;
+    if (profile && path.dirname(profile) === path.dirname(process.env.FAKE_LOG)) {
+      const manifest = path.join(profile, "plugins/cache/keel-marketplace/keel", version, ".codex-plugin/plugin.json");
+      if (!fs.existsSync(manifest)) {
+        fs.mkdirSync(path.dirname(manifest), {recursive:true});
+        fs.writeFileSync(manifest, JSON.stringify({name:"keel", hooks:{hooks:{}}}));
+      }
+    }
     process.stdout.write(JSON.stringify({ installed: [{ pluginId: "keel@keel-marketplace", name: "keel",
       marketplaceName: "keel-marketplace", version, installed: true,
       source: { source: "local", path: process.env.FAKE_CODEX_SOURCE },
@@ -2984,6 +2999,23 @@ def validate_update_covers_installed_hosts_scenario() -> int:
             found = [l for l in output.splitlines() if l.startswith(f"keel update: {component}:")]
             return found[0] if len(found) == 1 else ""
 
+        manifest = installed_hooks.parents[1] / ".codex-plugin/plugin.json"
+        legacy = json.dumps({"name": "keel", "hooks": "./hooks/codex.json"})
+        write_text(manifest, legacy)
+        write_text(codex_home / "config.toml", '[marketplaces.keel-marketplace]\nsource_type = "git"\n')
+        for options, overrides in [((), {}), (("--dry-run",), {}), (("--dry-run",), {"FAKE_LIST_EXIT_CODEX": "3"})]:
+            result, calls = update(*options, env_extra=overrides)
+            line = line_for(result.stdout, "codex plugin")
+            if (result.returncode or any(c[0] == "codex" for c in calls)
+                    or not all(word in line for word in ("manual", "keel-hooks@", "/hooks"))
+                    or manifest.read_text() != legacy):
+                report(f"{label} bundled installation was not preserved for manual migration: {line!r}")
+                return 1
+        write_text(manifest, json.dumps({"name": "keel", "hooks": {"hooks": {}}}))
+        hook_manifest = codex_home / "plugins/cache/keel-marketplace/keel-hooks/1.0.0/.codex-plugin/plugin.json"
+        write_text(hook_manifest, '{"name":"keel-hooks","version":"1.0.0"}')
+        target = source / "codex-hooks/.codex-plugin/plugin.json"
+        write_text(target, hook_manifest.read_text())
         result, calls = update()
         expected = [
             ["npm", "root", "-g"], ["npm", "pack"], ["npm", "install", "-g"], ["npm", "root", "-g"],
@@ -3003,7 +3035,7 @@ def validate_update_covers_installed_hosts_scenario() -> int:
         for name, line, needles in (
             ("cli", cli_line, ["next command"]),
             ("claude plugin", claude_line, ["5.0.0 -> 5.1.0", "next hook call", "/reload-plugins"]),
-            ("codex plugin", codex_line, ["5.0.0 -> 5.1.0", "next hook call"]),
+            ("codex plugin", codex_line, ["5.0.0 -> 5.1.0", "skills", "keel codex skill"]),
         ):
             missing = [n for n in needles if n not in line]
             if not line or missing:
@@ -3037,12 +3069,15 @@ def validate_update_covers_installed_hosts_scenario() -> int:
             report(f"{label} a local Codex marketplace still received commands: {calls!r}")
             return 1
 
-        write_text(source / "hooks/codex.json", hooks.replace('"timeout": 15', '"timeout": 16'))
+        write_text(target, '{"name":"keel-hooks","version":"1.1.0"}')
         result, calls = update()
-        write_text(source / "hooks/codex.json", hooks)
         if "/hooks" not in line_for(result.stdout, "codex plugin"):
-            report(f"{label} changed Codex hook definitions were not named: {result.stdout!r}")
+            report(f"{label} missing hook review prompt: {result.stdout!r}")
             return 1
+        if any("keel-hooks@keel-marketplace" in c for c in calls):
+            report(f"{label} independent hook upgrade was not left for review: {result.stdout!r}")
+            return 1
+        write_text(target, hook_manifest.read_text())
 
         result, calls = update(env_extra={"FAKE_FAIL_CLAUDE": "plugin update"})
         claude_line = line_for(result.stdout, "claude plugin")
@@ -3304,12 +3339,15 @@ def validate_update_codex_from_disk_scenario() -> int:
             launcher.chmod(0o755)
             launchers[host] = launcher
 
-        def update(source_type: str | None):
+        def update(source_type: str | None, bundled=False):
             codex_home = tmp / f"codex-home-{source_type}"
             if codex_home.exists():
                 shutil.rmtree(codex_home)
             cache = codex_home / "plugins/cache/keel-marketplace/keel"
             write_text(cache / "5.0.0/hooks/codex.json", "{}\n")
+            write_text(cache / "5.0.0/.codex-plugin/plugin.json", json.dumps({
+                "name": "keel", "hooks": "./hooks/codex.json" if bundled else {"hooks": {}},
+            }))
             if source_type:
                 write_text(codex_home / "config.toml",
                            "[features]\nx = true\n\n[marketplaces.keel-marketplace]\n"
@@ -3335,6 +3373,13 @@ def validate_update_codex_from_disk_scenario() -> int:
             line = next((l for l in result.stdout.splitlines() if l.startswith("keel update: codex plugin:")), "")
             return result, calls, line, cache
 
+        result, calls, line, cache = update("git", bundled=True)
+        if "manual" not in line or "/hooks" not in line:
+            report(f"{label} listing timeout omitted manual migration instructions: {line!r}")
+            return 1
+        if any(c in [upgrade, add] for c in calls):
+            report(f"{label} listing timeout replaced bundled installation: {line!r}")
+            return 1
         result, calls, line, cache = update("git")
         for args in (upgrade, add):
             runs = sum(1 for c in calls if c[:len(args)] == args)
@@ -4286,8 +4331,10 @@ def _installed_repo(tmp: Path, name: str, target: str, stamp: str) -> Path:
         raise RuntimeError((installed.stderr or installed.stdout).strip())
     agents = repo / "AGENTS.md"
     text = agents.read_text(encoding="utf-8")
+    if text.count(MANAGED_START) != 1:
+        raise RuntimeError(f"{agents} must contain exactly one installed protocol stamp")
     agents.write_text(
-        re.sub(r"<!-- keel:start version=[0-9.]+ -->", f"<!-- keel:start version={stamp} -->", text, count=1),
+        text.replace(MANAGED_START, f"<!-- keel:start version={stamp} -->", 1),
         encoding="utf-8",
     )
     return repo
@@ -4424,6 +4471,14 @@ def validate_native_plugin_marketplaces_scenario() -> int:
             "requires the codex and claude CLIs, which are not installed; it "
             "probes native marketplace behavior no CI runner provides",
         )
+
+    lifecycle = subprocess.run(
+        [sys.executable, "-B", str(ROOT / "scripts/test_codex_hook_lifecycle.py")],
+        cwd=ROOT, capture_output=True, text=True, timeout=120,
+    )
+    if lifecycle.returncode:
+        report(f"native-plugin-marketplaces Codex hook isolation failed: {lifecycle.stderr[-800:]}")
+        return 1
 
     with tempfile.TemporaryDirectory(prefix="keel-native-market-") as raw_tmp:
         tmp = Path(raw_tmp)

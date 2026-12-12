@@ -105,12 +105,13 @@ npm install -g @christang/keel
 keel --version
 codex plugin marketplace add TanglmChris/keel --ref main --sparse .agents/plugins --sparse plugins/keel
 codex plugin add keel@keel-marketplace     # Codex
+codex plugin add keel-hooks@keel-marketplace
 ```
 
 `--sparse` 路径让 Codex 只拉插件本身，而不是整个仓库；网络慢时，整仓克隆可能超过 Codex 的 30 秒上限。
 
-在 Codex 上，用 CLI 里的 `/hooks` 审阅当前的 hook 定义；安装本身不会授予 hook 信任。运行中的 Codex
-会话在下一次 hook 调用时就用上更新后的插件，而改动了 hook 定义的版本需要再审阅一次。
+在 Codex 的 `/hooks` 中审核 `keel-hooks` 的两条命令。普通技能升级保留独立的钩子包和审核记录。
+旧版一体插件需要[手动迁移](docs/updating.md#codex-hook-migration)。迁移期间暂停写入，在新会话核对两项检查后再继续。
 用 `keel role --set <role>` 设置 worktree 身份。通过 `keel codex start --role <role> --repo <worktree>`
 登记可达的原生宿主，`--socket <path>` 可指定端点，再由工作流显式调用 `keel codex deliver`。
 `keel codex handover` 在旧式角色空闲后保留说明并创建后继，

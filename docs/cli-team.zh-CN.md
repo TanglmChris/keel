@@ -168,13 +168,52 @@ python3 -u openspec/changes/archive/2026-11-24-observe-managed-codex-delivery/ev
 写入后才观察到终端清单为空。端点断开后，终端清单变为未知。实际工作流交接前要验证旧端停写
 或隔离，并核对在途操作的实际效果。任一证据缺失时保留阻塞状态。
 
+### 原地升级已有托管 Codex 角色
+
+从 `@christang/keel@6.0.0-rc.6` 起可用，预发布通道为 `retirement`。固定精确包版本和本机 Codex 0.173.0 App Server。
+先查 `keel codex list` 和 `capabilities`。已支持的登记沿用原 ID。已有角色重复登记会被拒绝。
+如需换端点，先完成迁移并核清未决状态。迁移完成后仍须单独批准 E1 登记。
+
+冻结全部输入，包括定时任务、前台和旧客户端，核对停写及在途操作的实际效果。
+固定独立受控的端点进程、绝对 Unix socket 路径、持久化 Codex home、原线程 rollout、策略、检出和 Git 公共目录。
+在受控空闲重启后确认原 ID 仍可读。单凭不同的 socket 路径无法证明进程独立。
+原历史丢失时停止升级。计划放在检出外全新的私有文件中。
+
+```sh
+keel codex inspect-upgrade --repo "$tree" --role "$role" --thread "$thread" \
+  --socket "$socket" --authority "$approval_reference" --json > "$plan"
+```
+
+检查可加载原线程，模型回合数应保持不变。核对计划 ID、角色、工作树、线程、端点、版本、沙箱、
+工作区根、审批策略、审核者、历史条数和摘要。授权引用记录部署方对这组身份的批准。批准后执行以下命令。
+
+```sh
+keel codex upgrade --plan "$plan" --json
+keel codex capabilities --repo "$tree" --role "$role" --json
+keel codex status --repo "$tree" --role "$role" --record "$old_record" --json
+```
+
+核对 E1 为 supported，且 `registration` 等于计划 ID。验证旧回执后，用该 ID 和新的执行编号按下节派工。
+后续迁移须重新审批。响应丢失时先查 capabilities，同一已提交计划重复执行返回 `already-upgraded`。
+结果未知的原尝试保留待查，禁止盲重发。重启后复核端点进程归属、原身份、策略和能力，再开放输入。
+
+登记和历史仍与升级时一致、输入仍冻结时，可用
+`keel codex rollback-upgrade --plan "$plan" --json` 精确撤回本次升级，再查能力与旧回执。
+发生后续活动时保全登记，暂停写入并逐项核对原记录。旧版客户端仅用于回读，切换版本无法撤回登记。
+端点回迁须另做已授权的迁移。
+
+交接后如需同名角色和全新登记，使用具有独立 Git 公共目录的 clone、独立持久化 Codex home 和专用端点。
+新身份重新授权，旧证据留在原库。关联工作树共享登记，独立克隆之间各自去重。
+
+隔离的两次重启验证可运行 `KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 python3 -B scripts/test_codex_workflow_e1_native.py --upgrade`。
+
 ### 单宿主工作流合同（E1）
 
 选择声明 `keel-codex-workflow/v1` 的候选构建。基线为 Keel 5.234.1，已验证的宿主是
 同机 Codex 0.173.0。部署固定候选构建摘要和原生可执行文件。原 5.234.1 发布包可继续读
 旧回执和结果，无法接收 v1 投递参数。
 
-先按下文登记已授权的原线程。派工前用 `capabilities --json` 核对 `state: "supported"`、
+已有托管角色按上节原地升级，未登记的专用线程按下文登记。派工前用 `capabilities --json` 核对 `state: "supported"`、
 合同、原生版本、登记计划 ID、角色、工作树、原线程和 socket。部署方独立锁定原生权限配置
 和端点进程。投递时提交已批准的登记计划 ID 及请求的 64 位小写 SHA-256。请求的规范格式
 由调用方固定，关联当次任务、基线和写入范围。Keel 另算提示原文摘要，并在首投时复核原生

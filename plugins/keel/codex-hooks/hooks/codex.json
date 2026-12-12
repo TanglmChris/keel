@@ -1,0 +1,30 @@
+{
+  "description": "Codex session context and task write guard.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/session-start.js\"",
+            "timeout": 15,
+            "statusMessage": "Keel: Session context"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/pretooluse-guard.js\"",
+            "timeout": 10,
+            "statusMessage": "Keel: Write guard"
+          }
+        ]
+      }
+    ]
+  }
+}
