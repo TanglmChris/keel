@@ -108,6 +108,7 @@ Usage:
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
+  keel codex refresh-hooks                           (reload shared settings only for stale hooks)
   keel codex skill [name]                            (list or read current skills in an open session)
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
@@ -1279,7 +1280,22 @@ function codexKeelFromDisk(codexHome, market) {
   };
 }
 
-function updateCodexPlugin(options) {
+async function refreshCodexHooks() {
+  try {
+    const {changed, trusted} = await require("../src/core/codex-host").refreshHooks(
+      codexHome(), process.env.CODEX_THREAD_ID
+    );
+    const status = changed ? "reloaded settings across loaded Codex threads" : "already current";
+    updateLine("codex hooks", trusted ? "verified" : "manual",
+      status + (trusted ? "; trusted" : "; inspect and approve in /hooks"));
+    return trusted ? 0 : 1;
+  } catch (error) {
+    updateLine("codex hooks", "manual", "refresh unverified: " + error.message);
+    return 1;
+  }
+}
+
+async function updateCodexPlugin(options) {
   const component = "codex plugin";
   const executable = process.env.KEEL_UPDATE_CODEX || "codex";
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
@@ -1377,6 +1393,9 @@ function updateCodexPlugin(options) {
         ? `; \`codex plugin list --json\` did not answer (${listFailure.replace(/^`codex plugin list --json` /, "")}), so versions were read from ${installed.cacheDir}`
         : "")
   );
+  if (after?.version && market === "keel-marketplace" && hooks?.name === "keel-hooks") {
+    await refreshCodexHooks();
+  }
   return true;
 }
 
@@ -1564,7 +1583,7 @@ function noticeAgyPlugin(options) {
   return true;
 }
 
-function runGlobalUpdate(options) {
+async function runGlobalUpdate(options) {
   if (options.repo !== null) {
     fail("--update refreshes the global keel CLI and does not accept a repo path");
   }
@@ -1585,7 +1604,7 @@ function runGlobalUpdate(options) {
     updateGlobalCli(options, npm, source),
     updateClaudePlugin(options, npm),
     adoptClaudeSessions(options),
-    updateCodexPlugin(options),
+    await updateCodexPlugin(options),
     noticeAgyPlugin(options),
   ];
   return results.every(Boolean) ? 0 : 1;
@@ -3487,7 +3506,8 @@ function runAction(options) {
   }
 
   if (options.action === "update") {
-    return runGlobalUpdate(options);
+    runGlobalUpdate(options).then(code => { process.exitCode = code; });
+    return 0;
   }
 
   if (options.action === "clear" || options.action === "uninstall") {
@@ -3574,6 +3594,10 @@ function main() {
     return 0;
   }
   if (process.argv[2] === "codex") {
+    if (process.argv[3] === "refresh-hooks" && process.argv.length === 4) {
+      refreshCodexHooks().then(code => { process.exitCode = code; });
+      return 0;
+    }
     if (process.argv[3] === "skill") return codexSkill(process.argv.slice(4));
     require("../src/core/codex-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;

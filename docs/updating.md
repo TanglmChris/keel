@@ -66,6 +66,18 @@ The last two commands list the running CLI's portable skills and print a named s
 
 If a component reports failure or the version is unexpected, check `command -v keel` and the component versions before continuing. Unknown names fail without reading another release. Fix the installation and retry the read, without replaying the previous task. Treat hook review separately.
 
+### When an open thread cannot see hooks
+
+After a successful skills update with independent hooks installed, `keel --update` compares the invoking Codex thread with its working directory on the default local daemon. It uses `CODEX_THREAD_ID` from the session. A matching inventory needs no reload. To repeat just this check after migration, ask Codex to run the following in the affected thread.
+
+```sh
+keel codex refresh-hooks
+```
+
+If both independent hooks are present and enabled in the directory but the thread has stale definitions, Keel requests one native configuration reload with no edits. **All loaded threads on that daemon may pick up pending configuration changes.** Keel then verifies discovery on the original thread. It never grants trust, restarts a session or replays a turn. Dry runs skip the reload.
+
+The standalone check returns zero only when both views agree and both hooks are trusted. A `manual` result during update leaves the installation result intact. Inspect `/hooks` for any pending review. If there is no reachable shared daemon or the host lacks this API, open a new session in the same worktree to inspect the hooks. Approval in another session alone does not prove discovery on the original thread.
+
 ## Codex hook migration
 
 Use a release containing both marketplace entries. Before switching from a bundled release, install the matching new CLI directly. An older updater cannot enforce the migration pause. The new `keel --update` preserves a bundled or unverified installation for manual migration, including when listing falls back to the cache. The CLI and Claude updates proceed independently.
@@ -81,7 +93,7 @@ codex plugin add keel-hooks@keel-marketplace
 codex plugin add keel@keel-marketplace
 ```
 
-4. Open a fresh session and use `/hooks` to inspect the source and approve the two hooks below. Verify one of each, with no duplicate from `keel`, before resuming work. If migration fails, keep writes paused. Restore the previous marketplace reference and bundled version, remove the separate plugin with `codex plugin remove keel-hooks@keel-marketplace` and recheck approval.
+4. Run `keel codex refresh-hooks` inside the original thread when supported. With an older CLI or an unavailable daemon, start a new session. Use `/hooks` to inspect the source and approve the two hooks below. Verify one of each, with no duplicate from `keel`, before resuming work. If migration fails, keep writes paused. Restore the previous marketplace reference and bundled version, remove the separate plugin with `codex plugin remove keel-hooks@keel-marketplace` and recheck approval.
 
 Routine updates now refresh only skills on Codex. To take a new hook release, review the bundle changes, explicitly run `codex plugin add keel-hooks@keel-marketplace` after marketplace refresh and review it in `/hooks`. Keel never grants trust. For maintainers, keep the standalone scripts byte-identical to their shared sources and bump the independent manifest version when the bundle changes.
 
