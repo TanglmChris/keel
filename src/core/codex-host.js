@@ -172,6 +172,45 @@ async function initializeClient(client, experimental) {
   return host;
 }
 
+// Only act on the invoking thread's host. The native reload affects every
+// loaded thread, so a missing/ambiguous inventory must never trigger it.
+async function refreshHooks(home, threadId) {
+  if (!threadId) throw Error('Run keel codex refresh-hooks inside the target Codex thread');
+  const client = await connect(path.join(home, 'app-server-control/app-server-control.sock'));
+  try {
+    await initializeClient(client, true);
+    async function inventory(params) {
+      const {data} = await client.call('hooks/list', params);
+      if (data.length !== 1 || data[0].errors.length || !path.isAbsolute(data[0].cwd)) {
+        throw Error('Cannot determine a single hook inventory');
+      }
+      const {cwd, hooks} = data[0];
+      const entries = hooks.filter(h => ['keel@keel-marketplace', 'keel-hooks@keel-marketplace'].includes(h.pluginId));
+      // 0.177.3 lists definition/content hashes by cwd but only the
+      // definition on a loaded thread. Check trust separately in both views.
+      const signature = entries.map(h => JSON.stringify([h.pluginId, h.eventName, h.key,
+        h.currentHash.split('/')[0], h.enabled])).sort().join('\n');
+      return {cwd, entries, signature};
+    }
+    const live = await inventory({threadId});
+    const target = await inventory({cwds:[live.cwd]});
+    const complete = target.cwd === live.cwd && target.entries.length === 2 &&
+      ['sessionStart', 'preToolUse'].every(event => target.entries.some(h =>
+        h.eventName === event && h.pluginId === 'keel-hooks@keel-marketplace' && h.enabled && h.currentHash));
+    if (!complete) throw Error('Check the independent keel-hooks installation and /hooks');
+    const changed = live.signature !== target.signature;
+    let after = live;
+    if (changed) {
+      await client.call('config/batchWrite', {edits:[], reloadUserConfig:true});
+      after = await inventory({threadId});
+      if (after.cwd !== target.cwd || after.signature !== target.signature) {
+        throw Error('Reload did not reconcile this thread. Inspect /hooks before continuing');
+      }
+    }
+    return {changed, trusted:[...target.entries, ...after.entries].every(h => h.trustStatus === 'trusted')};
+  } finally { client.close(); }
+}
+
 async function findObservedTurn(client, receipt, timeout, itemsView = "notLoaded") {
   const deadline = performance.now() + timeout;
   const seen = new Set();
@@ -888,4 +927,4 @@ function deliverRecord(worktree, role, record, prompt, {expectResult = false} = 
   });
 }
 
-module.exports = {connect, run, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement};
+module.exports = {connect, refreshHooks, run, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement};

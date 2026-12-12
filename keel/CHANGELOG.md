@@ -1,5 +1,11 @@
 # Keel Changelog
 
+## 6.0.1 - Refresh Codex hooks in an open thread
+
+- After a successful skills update, `keel --update` checks whether the invoking Codex thread sees the installed Keel hooks. Run `keel codex refresh-hooks` inside an affected thread to check separately.
+- If the thread has stale hook definitions, Keel requests one configuration reload. All loaded threads on the same daemon may pick up pending settings. Matching definitions need no reload.
+- The independent `keel-hooks` plugin stays at 1.0.0. Approval remains manual in `/hooks`. See the [upgrade and migration guide](https://github.com/TanglmChris/keel/blob/v6.0.1/docs/updating.md).
+
 ## 6.0.0 - Update Keel in an open Codex thread
 
 - Use `keel codex skill` to list current skills or `keel codex skill <name>` to read instructions directly from the installed CLI between operations (#625).

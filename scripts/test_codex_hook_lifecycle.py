@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import shlex
+import time
+import signal
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -119,7 +121,21 @@ def check():
         plugin("add", "keel@keel-marketplace")
         initial = inventory()
         assert not initial, ("skills installation still registers hooks", [h["key"] for h in initial])
-        plugin("add", "keel-hooks@keel-marketplace")
+        socket = home / "app-server-control/app-server-control.sock"
+        socket.parent.mkdir(exist_ok=True)
+        proc = subprocess.Popen(["codex", "app-server", "--listen", f"unix://{socket}"],
+                                cwd=base, env=env, start_new_session=True)
+        try:
+            for _ in range(100):
+                if socket.exists():
+                    break
+                time.sleep(.05)
+            subprocess.run(["node", ROOT / "scripts/test_codex_hook_refresh.js"],
+                           cwd=base, env=env, timeout=50, check=True)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=8)
         hooks = inventory()
         assert len(hooks) == 2 and {h["eventName"] for h in hooks} == {"sessionStart", "preToolUse"}
         with (home / "config.toml").open("a") as config:
