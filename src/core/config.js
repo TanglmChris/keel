@@ -77,7 +77,7 @@ const OPTIONALLY_SCOPED_AUTHORIZATION_ACTIONS = new Set(["push"]);
 const AUTHORIZATION_SCOPE_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 // Each scoped action's form and shape. `chat-reply` names a chat group, whose
-// names follow the chat's own pattern (src/core/chat/store.js), a direct
+// names follow the historical role pattern (src/core/role-state.js), a direct
 // group's included (#403).
 const AUTHORIZATION_SCOPES = {
   issue: { form: "<owner>/<repo>", pattern: AUTHORIZATION_SCOPE_PATTERN },
@@ -155,7 +155,7 @@ function sessionChatRole(repo) {
     if (value) return value;
   }
   try {
-    const store = require("./chat/store");
+    const store = require("./role-state");
     const where = store.locate(repo);
     if (!where) return null;
     const bound = store.readRoles(where.root)[where.worktree];
@@ -181,9 +181,6 @@ const CONFIG_DECLARATIONS = [
   "merge",
   "external_agents",
   "read_only_roles",
-  "issue_roles",
-  "patrol",
-  "shift",
   "branches",
   "sync",
   "owner_language",
@@ -949,204 +946,6 @@ function readReadOnlyRoles(repo) {
   return { roles, unreadable, message };
 }
 
-// `issue_roles:` — which chat role an issue label routes to (#242), one
-// `<label>: <role>` per line, read by `keel patrol`. A label may itself hold a
-// colon (`role:verify`), so the role is what follows the last `: `. A key may
-// name a set of labels joined by ` + ` (#433), which matches an issue carrying
-// all of them; a quoted key is one label and is not split. A line that is not
-// that shape, or a set with an empty or repeated label, is reported and routes
-// nothing. Routes come back in declaration order, a repeated set replacing the
-// earlier line.
-function readIssueRoles(repo) {
-  const block = configBlockLines(repo, "issue_roles");
-  const routes = [];
-  const unreadable = [];
-  if (block === null) return { routes, unreadable };
-  if (block.inline !== null) unreadable.push(block.inline);
-  for (const line of block.lines) {
-    const text = line.replace(/\s+#.*$/, "").trim();
-    if (!text) continue;
-    const match = text.match(/^(.+?):\s+([a-z0-9][a-z0-9-]{0,31})$/);
-    if (!match) {
-      unreadable.push(text);
-      continue;
-    }
-    const quoted = /^(["']).*\1$/.test(match[1]);
-    const labels = quoted ? [match[1].slice(1, -1)] : match[1].split(/\s+\+(?:\s+|$)/).map((label) => label.trim());
-    if (labels.some((label) => !label) || new Set(labels).size !== labels.length) {
-      unreadable.push(text);
-      continue;
-    }
-    const key = [...labels].sort().join("\n");
-    const earlier = routes.findIndex((route) => [...route.labels].sort().join("\n") === key);
-    if (earlier !== -1) routes.splice(earlier, 1);
-    routes.push({ labels, role: match[2] });
-  }
-  return { routes, unreadable };
-}
-
-// `patrol:` — which roles run `keel patrol`, and how often (#260). Keel only
-// reminds each role to re-create its host schedule; it schedules nothing. A
-// declaration missing a value, or with a malformed one, reminds nobody.
-// `host_task:` names the host scheduled task that runs it and `model:` the
-// model that task declares (#295 D3); Keel passes a model through and never
-// chooses one, and a malformed one of these is ignored by name.
-//
-// The block is one mapping, or a list of them for one coordinator per team
-// (#434 D1), each item opened by `- role:` and optionally scoped with
-// `scope: group:<name>` (D2). A list item that does not read, or that repeats
-// a role, is reported and patrols nothing while the other items apply.
-function patrolItem(block) {
-  const problems = [];
-  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(block.role || "")) problems.push(`role \`${block.role || ""}\` is not a chat role name`);
-  if (!/^\d+[smhd]$/.test(block.every || "")) problems.push(`every \`${block.every || ""}\` is not a duration such as 30m`);
-  let scope = null;
-  if (block.scope !== undefined) {
-    const group = String(block.scope).match(/^group:([A-Za-z0-9][\w.-]{0,63})$/);
-    if (group) scope = group[1];
-    else problems.push(`scope \`${block.scope}\` is not group:<name>`);
-  }
-  if (problems.length) return { problems };
-  const ignored = [];
-  let hostTask = null;
-  let model = null;
-  if (block.host_task !== undefined) {
-    if (/^[a-z0-9][a-z0-9-]{0,63}$/.test(block.host_task)) hostTask = block.host_task;
-    else ignored.push(`host_task \`${block.host_task}\` is not a task id such as soc-patrol`);
-  }
-  if (block.model !== undefined) {
-    if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(block.model)) model = block.model;
-    else ignored.push(`model \`${block.model}\` is not a model id`);
-  }
-  // `cadence: adaptive` turns on the next-run rules (#356); each override is a
-  // flat key under `patrol:`, and one that does not read is ignored by name.
-  const cadence = { adaptive: block.cadence === "adaptive", risk: 1800, quota: 14400, busy: 3600, idle: 10800, quiet: null, min: null, max: null };
-  if (block.cadence !== undefined && block.cadence !== "adaptive") ignored.push(`cadence \`${block.cadence}\` is not adaptive`);
-  for (const key of ["risk", "quota", "busy", "idle", "min", "max"]) {
-    if (block[key] === undefined) continue;
-    const seconds = durationSeconds(block[key]);
-    if (seconds === null) ignored.push(`${key} \`${block[key]}\` is not a duration such as 30m`);
-    else cadence[key] = seconds;
-  }
-  if (block.quiet !== undefined) {
-    const window = String(block.quiet).match(/^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/);
-    if (window) cadence.quiet = { start: Number(window[1]) * 60 + Number(window[2]), end: Number(window[3]) * 60 + Number(window[4]) };
-    else ignored.push(`quiet \`${block.quiet}\` is not a window such as 23:00-08:30`);
-  }
-  // What `keel tick` passes the patrol (#456 D2): the free-disk floor, and the
-  // file a status line writes the weekly quota percent to. Keel runs nothing to
-  // read quota.
-  let diskMinGb = null;
-  if (block.disk_min_gb !== undefined) {
-    if (Number(block.disk_min_gb) > 0) diskMinGb = Number(block.disk_min_gb);
-    else ignored.push(`disk_min_gb \`${block.disk_min_gb}\` is not a positive number of gigabytes`);
-  }
-  const quotaFile = block.quota_file !== undefined ? String(block.quota_file).replace(/^["']|["']$/g, "") : null;
-  // `runner: tick` says `keel tick` runs the patrol from the host scheduler.
-  let runner = null;
-  if (block.runner !== undefined) {
-    if (block.runner === "tick") runner = "tick";
-    else ignored.push(`runner \`${block.runner}\` is not tick`);
-  }
-  return { declaration: { declared: true, role: block.role, every: block.every, hostTask, model, cadence, runner, scope, diskMinGb, quotaFile }, ignored };
-}
-
-function readPatrolDeclarations(repo) {
-  const block = configBlockLines(repo, "patrol");
-  const empty = { declared: false, declarations: [], messages: [] };
-  if (block === null) return empty;
-  const declarations = [];
-  const messages = [];
-  if (!block.lines.some((line) => /^\s*-\s/.test(line))) {
-    const map = configMap(repo, "patrol");
-    if (!Object.keys(map).length) return empty;
-    const item = patrolItem(map);
-    if (item.problems) {
-      messages.push(`keel/config.yaml patrol: ${item.problems.join("; ")}, so no session is reminded to run \`keel patrol\`.`);
-    } else {
-      declarations.push(item.declaration);
-      if (item.ignored.length) messages.push(`keel/config.yaml patrol: ${item.ignored.join("; ")}, so it is ignored.`);
-    }
-    return { declared: true, declarations, messages };
-  }
-  const items = [];
-  const stray = [];
-  for (const line of block.lines) {
-    const text = line.replace(/\s+#.*$/, "");
-    if (!text.trim()) continue;
-    const opened = text.match(/^\s*-\s+(\w+)\s*:\s*(\S+)\s*$/);
-    const entry = text.match(/^\s+(\w+)\s*:\s*(\S+)\s*$/);
-    if (opened) items.push({ [opened[1]]: opened[2] });
-    else if (entry && items.length) items[items.length - 1][entry[1]] = entry[2];
-    else stray.push(text.trim());
-  }
-  if (stray.length) messages.push(`keel/config.yaml patrol: ${stray.map((line) => `\`${line}\``).join(", ")} is not part of a \`- role:\` item, so it is ignored.`);
-  items.forEach((map, index) => {
-    const name = `keel/config.yaml patrol item ${index + 1}${map.role ? ` (\`${map.role}\`)` : ""}`;
-    const item = patrolItem(map);
-    if (item.problems) {
-      messages.push(`${name}: ${item.problems.join("; ")}, so it patrols nothing.`);
-      return;
-    }
-    if (declarations.some((declaration) => declaration.role === item.declaration.role)) {
-      messages.push(`${name}: role ${item.declaration.role} is declared already, so this item patrols nothing.`);
-      return;
-    }
-    declarations.push(item.declaration);
-    if (item.ignored.length) messages.push(`${name}: ${item.ignored.join("; ")}, so it is ignored.`);
-  });
-  return { declared: true, declarations, messages };
-}
-
-// One role's declaration, `{ role }` naming whose; without it the first, which
-// is the single mapping's. `message` carries every problem in the block, so a
-// caller that reports it reports the whole declaration.
-function readPatrolDeclaration(repo, options = {}) {
-  const all = readPatrolDeclarations(repo);
-  const message = all.messages.length ? all.messages.join(" ") : null;
-  if (!all.declared) return { declared: false, role: null, every: null, hostTask: null, model: null, scope: null, message: null };
-  const found = "role" in options
-    ? all.declarations.find((declaration) => declaration.role === options.role)
-    : all.declarations[0];
-  if (!found) return { declared: true, role: null, every: null, hostTask: null, model: null, scope: null, message };
-  return { ...found, message };
-}
-
-// `shift: permission_mode:` for the session a CLI hand-off starts (#357 D5).
-const PERMISSION_MODES = ["default", "acceptEdits", "auto", "plan", "bypassPermissions"];
-// `shift: model:` is a name or alias the host takes after `--model`; `shift: effort:` one of its `--effort` levels (#500).
-const SHIFT_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]*$/;
-const SHIFT_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-// `shift: keep_old_sessions:`, how many stopped old shift sessions a hand-over
-// leaves listed per role (#397 D2): a whole number, 0 when absent or unreadable,
-// so the old shift leaves the session list where the owner could mistake it for
-// the current one (#418).
-function readShiftDeclaration(repo) {
-  const block = configMap(repo, "shift");
-  const mode = block.permission_mode;
-  const messages = [];
-  let permissionMode = "auto";
-  if (PERMISSION_MODES.includes(mode)) permissionMode = mode;
-  else if (mode !== undefined) messages.push(`keel/config.yaml shift: permission_mode \`${mode}\` is not one of ${PERMISSION_MODES.join(", ")}, so it is ignored.`);
-  const keep = block.keep_old_sessions;
-  let keepOldSessions = 0;
-  if (keep !== undefined && /^\d+$/.test(String(keep).trim())) keepOldSessions = Number(String(keep).trim());
-  else if (keep !== undefined) messages.push(`keel/config.yaml shift: keep_old_sessions \`${keep}\` is not a whole number, so 0 applies.`);
-  // `model:` and `effort:` start a role's shifts on something else on purpose (#500).
-  let model = null;
-  const declaredModel = block.model === undefined ? undefined : String(block.model).trim();
-  if (declaredModel !== undefined && SHIFT_MODEL.test(declaredModel)) model = declaredModel;
-  else if (declaredModel !== undefined) messages.push(`keel/config.yaml shift: model \`${declaredModel}\` is not a model name or alias, so it is ignored.`);
-  let effort = null;
-  const declaredEffort = block.effort === undefined ? undefined : String(block.effort).trim();
-  if (SHIFT_EFFORTS.includes(declaredEffort)) effort = declaredEffort;
-  else if (declaredEffort !== undefined) messages.push(`keel/config.yaml shift: effort \`${declaredEffort}\` is not one of ${SHIFT_EFFORTS.join(", ")}, so it is ignored.`);
-  return { permissionMode, keepOldSessions, model, effort, message: messages.length ? messages.join(" ") : null };
-}
-
-// `branches:` (#469 D1, D7): `trunk:` names the branches beyond the remote
-// default that count as merged into, and `keep:` the branch globs never to
-// delete. A line Keel cannot read is named rather than skipped.
 function readBranchesDeclaration(repo) {
   const block = configBlockLines(repo, "branches");
   const declared = { trunk: [], keep: [], message: null };
@@ -1204,35 +1003,11 @@ function readSyncDeclaration(repo) {
   return { declared: true, lock: values.lock === "true", ttl, ttlSeconds: seconds, message: null };
 }
 
-function durationSeconds(value) {
-  const match = String(value || "").match(/^(\d+)([smhd])$/);
-  return match ? Number(match[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[match[2]] : null;
-}
-
-function patrolReminder(patrol) {
-  if (patrol.runner === "tick") {
-    return `Patrol: role ${patrol.role}'s \`keel patrol\` is run by \`keel tick\` from the host scheduler (render it with \`keel tick task\`), `
-      + "which outlives this session; no session schedule is needed.";
-  }
-  if (patrol.hostTask) {
-    return `Patrol: role ${patrol.role} runs \`keel patrol\` every ${patrol.every} through host scheduled task `
-      + `${patrol.hostTask}, which outlives this session; confirm it is still enabled rather than creating a schedule in this session.`;
-  }
-  return `Patrol: role ${patrol.role} runs \`keel patrol\` every ${patrol.every}; a session's schedule ends with `
-    + "the session, so re-create it with the host if this session has none, and wake the model only on exit 2.";
-}
-
 module.exports = {
   readOwnerLanguage,
   ownerLanguageRule,
-  readPatrolDeclaration,
-  readPatrolDeclarations,
-  readShiftDeclaration,
   readBranchesDeclaration,
   readSyncDeclaration,
-  durationSeconds,
-  patrolReminder,
-  readIssueRoles,
   readReadOnlyRoles,
   readExternalAgents,
   CONFIG_RELATIVE_PATH,

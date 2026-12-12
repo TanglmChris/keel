@@ -14,6 +14,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker, versionLine } = require("./release-version");
 
 // A newer installed copy of this script runs in its place when the host has
 // installed one (forward.js, #204). A copy of this script without forward.js
@@ -180,7 +181,10 @@ function pluginManifest() {
       const manifest = dir
         ? path.join(__dirname, "..", dir, "plugin.json")
         : path.join(__dirname, "..", "plugin.json");
-      const value = JSON.parse(fs.readFileSync(manifest, "utf8")).version;
+      const metadata = JSON.parse(fs.readFileSync(manifest, "utf8"));
+      // The standalone Codex hooks have their own lifecycle, independent of the CLI.
+      if (metadata.name === "keel-hooks") return { version: null, remedy };
+      const value = metadata.version;
       if (typeof value === "string" && value.trim()) {
         return { version: value.trim(), remedy };
       }
@@ -236,9 +240,7 @@ function protocolVersion(cwd) {
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     try {
       const text = fs.readFileSync(path.join(cwd, name), "utf8");
-      const match = text.match(
-        /<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/
-      );
+      const match = text.match(protocolMarker);
       if (match) return match[1];
     } catch {
       // Same as above: absent is not mismatched.
@@ -247,16 +249,8 @@ function protocolVersion(cwd) {
   return null;
 }
 
-// Numeric X.Y.Z order; a string that is not one sorts as equal, so it never
-// decides which side lags.
 function olderVersion(a, b) {
-  const x = String(a).split(".").map(Number);
-  const y = String(b).split(".").map(Number);
-  if (x.length !== 3 || y.length !== 3 || [...x, ...y].some(Number.isNaN)) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (x[i] !== y[i]) return x[i] < y[i];
-  }
-  return false;
+  return compareReleaseVersions(a, b) < 0;
 }
 
 // The target `keel context` names in its protocol refresh (src/core/context.js
@@ -432,8 +426,8 @@ function adoptionReport() {
 function pathCliVersion(cwd, deadline) {
   const probe = runKeel(cwd, ["--version"], "keel", deadline);
   if (probe.error || probe.status !== 0) return null;
-  const match = String(probe.stdout || "").match(/\d+\.\d+\.\d+/);
-  return match ? match[0] : null;
+  const match = String(probe.stdout || "").trim().match(versionLine);
+  return match ? match[1] : null;
 }
 
 // The Keel mark. A keel is the carina, the ridge on a bird's sternum, so the
@@ -563,46 +557,6 @@ function fallback(reason) {
 }
 
 // The git common directory of `cwd`, read from `.git` without spawning git.
-function gitCommonDir(cwd) {
-  for (let dir = cwd; dir && dir !== path.dirname(dir); dir = path.dirname(dir)) {
-    const dotGit = path.join(dir, ".git");
-    let stat;
-    try {
-      stat = fs.statSync(dotGit);
-    } catch {
-      continue;
-    }
-    if (stat.isDirectory()) return dotGit;
-    const match = fs.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m);
-    if (!match) return null;
-    const gitdir = path.resolve(dir, match[1].trim());
-    return /[\\/]worktrees[\\/][^\\/]+$/.test(gitdir) ? path.dirname(path.dirname(gitdir)) : gitdir;
-  }
-  return null;
-}
-
-// A repository without OpenSpec gets no projection, except a note from the
-// previous shift (shift-without-role D3): checked on disk first, so the
-// common case spawns nothing.
-function shiftOnly(cwd, deadline) {
-  const common = gitCommonDir(cwd);
-  if (!common || !fs.existsSync(path.join(common, "keel-chat", "shift"))) return 0;
-  const result = runKeel(cwd, ["context", "--json"], keelCommand().command, deadline);
-  let context = null;
-  try {
-    context = JSON.parse(result.stdout);
-  } catch {
-    return 0;
-  }
-  if (!context || !context.shift || !context.shift.since) return 0;
-  const shift = `shift: your previous shift left a note (${context.shift.since}); run \`keel shift resume\` before anything else.`;
-  emit(
-    `Keel: ${shift} It authorizes nothing.`,
-    panel([`Keel: ${shift[0].toUpperCase()}${shift.slice(1)}`, DISPOSABLE])
-  );
-  return 0;
-}
-
 function main() {
   const input = readStdin();
   const deadline = performance.now() + STARTUP_BUDGET_MS;
@@ -627,7 +581,7 @@ function main() {
       : (workspacePath || process.cwd());
 
   if (!fs.existsSync(path.join(cwd, "openspec"))) {
-    return shiftOnly(cwd, deadline);
+    return 0;
   }
 
   const cli = keelCommand();
@@ -636,12 +590,12 @@ function main() {
     fallback(`\`keel --version\` timed out (startup budget ${STARTUP_BUDGET_MS} ms).`);
     return 0;
   }
-  const versionMatch = String(version.stdout || "").match(/(\d+)\.\d+\.\d+/);
+  const versionMatch = String(version.stdout || "").trim().match(versionLine);
   if (
     version.error
     || version.status !== 0
     || !versionMatch
-    || Number(versionMatch[1]) < 3
+    || Number.parseInt(versionMatch[1], 10) < 3
   ) {
     fallback(
       "the keel CLI is missing or incompatible with this plugin; install "
@@ -688,7 +642,7 @@ function main() {
     );
     // Under `sync: lock: true` the task waits for the branch lock (#526 D15):
     // the command that takes it comes first, with the reason it is needed.
-    if (context.nextAction && ["lock-acquire", "shift-resume"].includes(context.nextAction.kind)
+    if (context.nextAction?.kind === "lock-acquire"
         && context.nextAction.command) {
       const why = (context.reasons || []).find((reason) => /branch lock|no lock/.test(String(reason)));
       lines.push(`- first run \`${context.nextAction.command}\`${why ? `: ${String(why).slice(0, MAX_REASON_LENGTH)}` : "."}`);
@@ -744,7 +698,7 @@ function main() {
   }
   const drift = versionReport(
     cwd,
-    versionMatch[0],
+    versionMatch[1],
     cli.packaged ? pathCliVersion(cwd, deadline) : null
   );
   const adoption = adoptionReport();
@@ -763,58 +717,14 @@ function main() {
         + `(commits in ${context.recent.range}; a pointer, not a selection).`
     );
   }
-  // The patrolling role re-arms its schedule after a shift change (#260).
-  if (context.patrol && context.patrol.role && context.patrol.runner === "tick") {
-    // `keel tick` runs it from the host scheduler, which outlives the session.
-    lines.push(
-      `- patrol: role ${context.patrol.role}'s \`keel patrol\` is run by \`keel tick\` from the host scheduler (render it with \`keel tick task\`), `
-        + "which outlives this session; no session schedule is needed."
-    );
-    // A tick that stopped is the one thing the session cannot see for itself (#510 D5).
-    const tick = context.patrol.tick;
-    if (tick && (tick.state === "stale" || tick.state === "never")) {
-      lines.push(`- patrol: the tick ${tick.text}.`);
-    }
-  } else if (context.patrol && context.patrol.role && context.patrol.hostTask) {
-    // A host scheduled task outlives the session (#295 D3).
-    lines.push(
-      `- patrol: role ${context.patrol.role} runs \`keel patrol\` every ${context.patrol.every} through host scheduled task `
-        + `${context.patrol.hostTask}, which outlives this session; confirm it is still enabled rather than creating a schedule in this session.`
-    );
-  } else if (context.patrol && context.patrol.role) {
-    lines.push(
-      `- patrol: role ${context.patrol.role} runs \`keel patrol\` every ${context.patrol.every}; `
-        + "a session's schedule ends with the session, so re-create it with the host "
-        + "if this session has none, and wake the model only on exit 2."
-    );
-  }
   // The language every message to the owner is in (#305 D3).
   if (context.ownerLanguage && context.ownerLanguageRule) {
     lines.push(`- ${context.ownerLanguageRule}`);
   }
-  // The role other sessions address this one by (#245).
-  if (context.role) {
-    lines.push(`- chat role: ${context.role} (other sessions address this one by it).`);
-  } else if (context.roleReminder && Array.isArray(context.unattendedRoles) && context.unattendedRoles.length) {
-    // Roles nobody is active for where they are bound (#301 D5).
-    lines.push(
-      "- chat role: none bound here while other worktrees have one; roles with nobody active where they are "
-        + `bound: ${context.unattendedRoles.join(", ")}. If this session is one of them, run \`keel chat role --set <role>\` here.`
-    );
-  } else if (context.roleReminder) {
-    lines.push(
-      "- chat role: none bound here while other worktrees have one; bind one "
-        + "with `keel chat role --set <name>`."
-    );
-  }
+  if (context.role) lines.push(`- worktree role: ${context.role}.`);
+  else if (context.roleReminder) lines.push("- This worktree has no bound role. Use `keel role --set <name>` to bind one.");
   const pointer = precedentPointer(cwd);
   if (pointer) lines.push(`- ${pointer}`);
-  // A note from the previous shift (shift-without-role D3), on every host.
-  if (context.shift && context.shift.since) {
-    const shift = `shift: your previous shift left a note (${context.shift.since}); run \`keel shift resume\` before anything else.`;
-    lines.push(`- ${shift}`);
-    human.splice(human.length - 1, 0, shift[0].toUpperCase() + shift.slice(1));
-  }
   lines.push(`- report this state ${DISCLOSURE}; it authorizes nothing.`);
   emit(lines.join("\n"), panel(human));
   return 0;

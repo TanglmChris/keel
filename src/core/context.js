@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker } = require("../../plugins/keel/scripts/release-version");
 const {
   ACCEPTED_REVIEW_STATUSES,
   compileTaskContract,
@@ -18,7 +19,6 @@ const {
   readExecutorTier,
   readMergeDeclaration,
   readReadOnlyRoles,
-  readPatrolDeclaration,
   readSyncDeclaration,
   readOwnerLanguage,
   ownerLanguageRule,
@@ -390,7 +390,7 @@ function gitOutput(cwd, args) {
 function ownershipFacts(repo) {
   let role = null;
   try {
-    const store = require("./chat/store");
+    const store = require("./role-state");
     role = store.currentRole(store.locate(repo));
   } catch {
     role = null;
@@ -819,19 +819,13 @@ function lockNextAction(repo, context) {
   const lock = sha ? lockModule.parseLock(repo, sha) : null;
   let device = null;
   try {
-    device = lockModule.existingDeviceId(require("./chat/store").locate(repo));
+    device = lockModule.existingDeviceId(require("./role-state").locate(repo));
   } catch {
     device = null;
   }
   const now = Date.now();
   if (lock && lock.state === "held" && device && lock.device === device && now <= Date.parse(lock.expires || "")) return;
-  const free = lock && (lock.state === "released" || (lock.state === "held" && !lockModule.liveFor(lock, now, lockModule.GRACE_MS)));
-  const mine = lock && context.role && lockModule.roleOf(lock.holder) === context.role;
-  if (free && mine) {
-    context.nextAction = { kind: "shift-resume", command: "keel shift resume" };
-  } else {
-    context.nextAction = { kind: "lock-acquire", command: `keel lock acquire --branch ${branch}` };
-  }
+  context.nextAction = { kind: "lock-acquire", command: `keel lock acquire --branch ${branch}` };
   context.reasons.push(lock
     ? `The branch lock of ${branch}, as last fetched, is ${lock.state} by ${lock.holder} (expires ${lock.expires || "unknown"}), not held by this device; sync: lock: true needs it before a task.`
     : `Branch ${branch} has no lock as last fetched; sync: lock: true needs this device to hold it before a task.`);
@@ -843,7 +837,7 @@ function readOnlyContext(repo, readOnly) {
   if (!readOnly.roles.length) return null;
   let role = null;
   try {
-    const store = require("./chat/store");
+    const store = require("./role-state");
     role = store.currentRole(store.locate(repo));
   } catch {
     role = null;
@@ -889,28 +883,14 @@ function resolveContext(repo, options) {
   }
   context.role = null;
   try {
-    const store = require("./chat/store");
+    const store = require("./role-state");
     const where = store.locate(repo);
     context.role = store.currentRole(where);
     if (!context.role) {
-      const bound = Object.entries(store.readJsonFile(path.join(where.root, "roles.json")))
-        .filter(([worktree, role]) => worktree !== where.worktree && role);
-      if (bound.length) {
-        // Roles nobody is active for where they are bound (#301 D5).
-        let unattended = [];
-        try {
-          unattended = require("./chat/drift").roleDrift(where).unattended.map((entry) => entry.role);
-        } catch {
-          unattended = [];
-        }
-        context.warnings.push(
-          "This worktree has no chat role while other worktrees here have one; "
-            + "sessions address each other by role. Bind one with "
-            + "`keel chat role --set <name>`."
-            + (unattended.length ? ` Roles with nobody active where they are bound: ${unattended.join(", ")}.` : "")
-        );
+      const bound = Object.keys(store.readRoles(where.root)).some(worktree => worktree !== where.worktree);
+      if (bound) {
+        context.warnings.push("This worktree has no bound role. Use `keel role --set <name>` to bind one.");
         context.roleReminder = true;
-        if (unattended.length) context.unattendedRoles = unattended;
       }
     }
   } catch {
@@ -922,30 +902,6 @@ function resolveContext(repo, options) {
   if (language.tag) {
     context.ownerLanguage = language.tag;
     context.ownerLanguageRule = ownerLanguageRule(language.tag);
-  }
-  // Two live sessions on one role post as one and share a cursor (#369).
-  if (context.role) {
-    const chatWhere = require("./chat/store").locate(repo);
-    const twins = chatWhere ? require("./chat/notice").twinWarning(chatWhere, context.role) : null;
-    if (twins) context.warnings.push(twins);
-  }
-  // The patrolling role is reminded to re-arm its schedule (#260), each
-  // declared role of its own declaration (#434 D6).
-  const patrol = readPatrolDeclaration(repo, { role: context.role || null });
-  if (patrol.message) context.warnings.push(patrol.message);
-  if (patrol.role) {
-    context.patrol = { role: patrol.role, every: patrol.every };
-    if (patrol.hostTask) context.patrol.hostTask = patrol.hostTask;
-    if (patrol.runner) context.patrol.runner = patrol.runner;
-    // A tick that has gone silent is said at session start (#510 D5); only its own state is read.
-    if (patrol.runner === "tick") {
-      try {
-        const beat = require("./tick").heartbeat(require("./chat/store").locate(repo));
-        if (beat.state) context.patrol.tick = { state: beat.state, at: beat.at, text: beat.text };
-      } catch {
-        // no chat store here: nothing to report
-      }
-    }
   }
   // `sync:` (#526 D11): reported when in force, named when unreadable.
   const syncDeclaration = readSyncDeclaration(repo);
@@ -1005,11 +961,6 @@ function resolveContext(repo, options) {
 
   const protocol = protocolRefresh(repo, keelVersion(), authorization);
   if (protocol) context.protocol = protocol;
-  // A note from this worktree's previous shift (shift-without-role D3): a
-  // pointer for the new session, which changes no status or selection.
-  const shift = require("./shift").waitingFor(repo);
-  if (shift) context.shift = shift;
-
   // Set here rather than by the caller, so every consumer of the projection —
   // text, JSON, and any host reading it — carries the version without having
   // to know to add it.
@@ -1024,7 +975,7 @@ function stampedProtocol(repo) {
   for (const name of ["AGENTS.md", "CLAUDE.md"]) {
     try {
       const text = fs.readFileSync(path.join(repo, name), "utf8");
-      const match = text.match(/<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/);
+      const match = text.match(protocolMarker);
       if (match) return { version: match[1], file: name };
     } catch {
       // Absent is not older.
@@ -1051,22 +1002,10 @@ function installedTarget(repo) {
   return "codex";
 }
 
-// Numeric X.Y.Z order. Only a strictly older stamp is a refresh: a newer one
-// means the CLI is the stale side, which the SessionStart drift line reports.
-function olderThan(stamped, running) {
-  const a = stamped.split(".").map(Number);
-  const b = String(running).split(".").map(Number);
-  if (b.length !== 3 || b.some(Number.isNaN)) return false;
-  for (let i = 0; i < 3; i += 1) {
-    if (a[i] !== b[i]) return a[i] < b[i];
-  }
-  return false;
-}
-
 function protocolRefresh(repo, running, authorization) {
   if (isKeelSourceRepo(repo)) return null;
   const stamped = stampedProtocol(repo);
-  if (!stamped || !olderThan(stamped.version, running)) return null;
+  if (!stamped || !(compareReleaseVersions(stamped.version, running) < 0)) return null;
   return {
     stamped: stamped.version,
     keel: running,
@@ -1075,10 +1014,6 @@ function protocolRefresh(repo, running, authorization) {
     authorized: authorization.scopes.has("protocol-refresh"),
     deferred: guardHolds(repo),
   };
-}
-
-function shiftLine(shift) {
-  return `Shift: your previous shift left a note (${shift.since}); run \`keel shift resume\` before anything else`;
 }
 
 function renderProtocol(protocol) {
@@ -1157,7 +1092,6 @@ function renderContext(result) {
     );
   }
   if (result.protocol) lines.push(renderProtocol(result.protocol));
-  if (result.shift) lines.push(shiftLine(result.shift));
   for (const reason of result.reasons) lines.push(`Reason: ${reason}`);
   for (const warning of result.warnings) lines.push(`Warning: ${warning}`);
   return `${lines.join("\n")}\n`;

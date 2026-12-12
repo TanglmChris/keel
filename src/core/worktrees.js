@@ -5,8 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const store = require("./chat/store");
-const notice = require("./chat/notice");
+const store = require("./role-state");
 
 const USAGE = "keel worktrees [--repo <path>] [--issues <file>] [--json]";
 const ADD_USAGE = "keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]";
@@ -118,7 +117,7 @@ function inspect(where, row, base, roles, times) {
   const issues = head ? branchIssues(row.path, base).sort((a, b) => a - b) : [];
   const result = {
     ...row, head, missing: false, upstream, ahead, behind, lastCommit, dirty,
-    role, presence: role ? notice.presenceOf(where, role) : null, issues,
+    role, presence: null, issues,
   };
   if (times) result.issueUpdates = issues.map((number) => ({ number, updatedAt: times.get(number) ?? null }));
   return result;
@@ -139,7 +138,7 @@ function render(result) {
     }
     lines.push(`  ${row.branch || "detached"} ${row.head || "(no commits)"}; ${row.upstream ? `upstream ${row.upstream}, ahead ${row.ahead}, behind ${row.behind}` : "no upstream"}; dirty ${row.dirty}`);
     if (row.lastCommit) lines.push(`  last commit: ${row.lastCommit.subject} (${row.lastCommit.time})`);
-    lines.push(`  role: ${row.role ? `${row.role}, ${row.presence.state}, last active ${row.presence.last_active || "unknown"}` : "none"}`);
+    lines.push(`  role: ${row.role || "none"}`);
     const updates = new Map((row.issueUpdates || []).map((issue) => [issue.number, issue.updatedAt]));
     lines.push(`  issues: ${row.issues.length ? row.issues.map((number) => `#${number}${row.issueUpdates ? ` (updatedAt: ${updates.get(number) || "unknown"})` : ""}`).join(", ") : "none"}`);
   }

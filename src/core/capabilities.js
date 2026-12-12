@@ -169,11 +169,11 @@ function probeCapabilities(repo, target) {
     ...(target === "codex" ? {host: {managedRoles: {
       level: "manual",
       evidence: "Managed role commands require an explicit verified endpoint and recorded worktree/thread ownership; source tests and dated real-host evidence do not establish this installation's connectivity or trust.",
-      command: "keel codex status|start|deliver|handover|drain --repo <path> --json",
+      command: "keel codex status|start|deliver|handover --repo <path> --json",
     }}} : target === "agy" ? {host: {managedRoles: {
       level: "manual",
       evidence: "Managed AGY role commands spawn on-demand `agy acp --stdio` child processes with recorded worktree/session ownership and conservative mode persistence; source tests and dated real-host probes do not establish this installation's runtime connectivity or trust.",
-      command: "keel agy list|status|start|deliver|handover|drain --repo <path> --json",
+      command: "keel agy list|status|start|deliver|handover --repo <path> --json",
     }}} : {}),
     guard: guardDiagnostics(repo, target),
     compaction: compactionDiagnostics(target),

@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { compareReleaseVersions, protocolMarker } = require("../plugins/keel/scripts/release-version");
 const {
   renderContext,
   resolveContext,
@@ -94,36 +95,37 @@ Usage:
   keel gate change-close [repo] [--change name] --action sync|archive [--base git-ref] [--json]
   keel guard start|status|clear [repo] [--change name] [--task id] [--force] [--json]
   keel lenses list|add [name] [repo] [--force]
-  keel chat role|group|post|dm|unread|read|show|<group> ... [--repo path]   (group chat between sessions; see keel chat help)
-  keel mail role|send|list|read|hook [repo] ...   (cross-host mailbox; see keel mail help)
+  keel role [--repo <path>] [--set <name>] [--json]     (worktree identity)
   keel triage [repo] [--labels <l1,l2>] [--issue <n>] [--json]
   keel agents [name] [--repo path] [--json]   (external model CLIs, read on demand; Keel launches none)
   keel feedback "<one sentence>" [--command <cmd>] [--output-file <file>] [--expected <t>] [--repro <t>] [--impact <t>] [--doctor] [--create [--confirmed]]   (draft a redacted issue for Keel; creates nothing without --create)
   keel branches [repo] [--role <role>] [--json]   (a role's merged task branches, with their sha; fetches and deletes nothing)
   keel branches prune [repo] [--role <role>] [--json]   (delete them, local and remote, under authorize: delete-branch:merged; exit 3 without it)
-  keel shift request|check|ready|start|resume|status ...   (a role's shift change; see keel shift --help)
-  keel lock acquire|release|list ...                    (shared resource leases; see keel lock --help)
+  keel lock list [--repo <path>] [--json]               (Git branch locks as last fetched)
   keel lock acquire|release --branch <b> [--break <reason>] [--push]   (a branch lock kept on the remote; device-sync)
   keel worktrees [--repo <path>] [--issues <file>] [--json] (read-only worktree overview)
   keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
-  keel patrol [--issues <file>] [--idle <dur>] [--since-last [--notify]] [--nudge] [--json] [--repo <path>]   (the coordinator's patrol; keel patrol task prints its schedule)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
-  keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--json]
+  keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
+  keel codex skill [name]                            (list or read current skills in an open session)
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
-  keel codex status|start|deliver|handover|drain|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
+  keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)
   keel codex result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read the original workflow attempt result)
   keel codex inspect-registration --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
   keel codex register --plan <json-file> [--json]
+  keel codex inspect-upgrade --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
+  keel codex upgrade --plan <json-file> [--json]
+  keel codex rollback-upgrade --plan <json-file> [--json]
   keel codex inspect-migration --repo <path> --role <role> --to-socket <path> --authority <reference>
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]
   keel agy list [--repo <path>] [--json]               (read local managed AGY role registrations offline)
-  keel agy status|start|deliver|result|handover|drain [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
+  keel agy status|start|deliver|result|handover [--repo <path>] [--role <role>] [--mode default|accept-edits|auto|plan] [--json]   (managed AGY roles over on-demand ACP)
   keel agy status [--repo <path>] --role <role> --record <id> [--json]   (read the durable AGY delivery receipt locally)
   keel agy result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read a saved explicit AGY attempt result locally)
-  keel tick [--repo <path>] [--json]                   (one model-free step for a host scheduler; keel tick task prints the job)
+  keel tick [--repo <path>] [--json]                   (renew authorized Git branch locks; keel tick task prints the job)
   keel openspec [args...]
   keel --init [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update]
   keel --install [repo] [--target claude|codex|opencode|dsh|agy] [--dry-run] [--force-template-update] [--with-git-hooks]
@@ -139,7 +141,8 @@ Defaults:
   repo defaults to the current working directory.
   target defaults to claude. dsh is DSH (DeepSeek Harness) and agy is Google Antigravity (AGY); both share Codex's repository surface (AGENTS.md and .agents/skills).
   --update refreshes the global keel CLI and the Claude and Codex plugins it
-  finds installed, not project protocol files.
+  finds installed, not project protocol files. Bundled Codex plugins need manual
+  migration. Independent Codex hooks stay at their reviewed version.
   update source defaults to ${DEFAULT_UPDATE_SOURCE}.
 
 Project layout:
@@ -732,18 +735,21 @@ function openspecReportedVersion(command) {
   return match ? match[0] : null;
 }
 
-// The OpenSpec that wrote this repository's surfaces: the highest
-// `generatedBy` stamp among its OpenSpec skills (#168). Every target's root is
-// read, including `.agents/skills`, where OpenSpec 1.13 writes Codex's.
+// OpenSpec 2.1 started installing stable shared skills without a per-release
+// stamp. Recognize the format without attributing a version to an unstamped file.
+const OPENSPEC_SHARED_SKILL_ROOT = path.join(".agents", "skills");
+const OPENSPEC_SHARED_SKILL_VERSION = "2.1.0";
 const OPENSPEC_SURFACE_ROOTS = [
   path.join(".claude", "skills"),
   path.join(".codex", "skills"),
-  path.join(".agents", "skills"),
+  OPENSPEC_SHARED_SKILL_ROOT,
   path.join(".opencode", "skills"),
 ];
 
-function surfaceGeneratorVersion(repo) {
-  let newest = null;
+function openSpecSurfaceGeneration(repo) {
+  let version = null;
+  let unversionedShared = false;
+  const configuredSharedRoot = fs.existsSync(path.join(repo, OPENSPEC_SHARED_SKILL_ROOT, ".openspec-target"));
   for (const root of OPENSPEC_SURFACE_ROOTS) {
     let entries = [];
     try {
@@ -759,13 +765,27 @@ function surfaceGeneratorVersion(repo) {
       } catch {
         continue;
       }
-      const match = text.match(/generatedBy:\s*"?(\d+\.\d+\.\d+)/);
-      if (match && (!newest || compareVersions(match[1], newest) > 0)) {
-        newest = match[1];
+      const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1] || "";
+      const stamp = frontmatter.match(/^  generatedBy:[ \t]*"?(\d+\.\d+\.\d+)/m)?.[1];
+      if (stamp && (!version || compareVersions(stamp, version) > 0)) version = stamp;
+      if (!stamp && configuredSharedRoot && root === OPENSPEC_SHARED_SKILL_ROOT &&
+          /^metadata:\r?\n  author: openspec\r?$/m.test(frontmatter)) {
+        unversionedShared = true;
       }
     }
   }
-  return newest;
+  return { version, unversionedShared };
+}
+
+function openSpecSurfaceRewriteWarning(surfaces, running) {
+  if (!running) return null;
+  if (surfaces.version && compareVersions(surfaces.version, running) > 0) {
+    return `written by OpenSpec ${surfaces.version}, newer than the OpenSpec Keel runs (${running})`;
+  }
+  if (surfaces.unversionedShared && compareVersions(running, OPENSPEC_SHARED_SKILL_VERSION) < 0) {
+    return `unversioned OpenSpec project skills use the shared layout introduced in ${OPENSPEC_SHARED_SKILL_VERSION}; Keel runs ${running}`;
+  }
+  return null;
 }
 
 // What the project declares about Keel plugin auto-update (#164). Claude reads
@@ -1037,6 +1057,34 @@ function claudeKeel(executable) {
 const CODEX_SPARSE_PATHS = [".agents/plugins", "plugins/keel"];
 const CODEX_SPARSE_FLAGS = CODEX_SPARSE_PATHS.map((entry) => `--sparse ${entry}`).join(" ");
 
+// Resolve from this invocation's package. A running host may still have
+// plugin paths from a previous version in its conversation history.
+function codexSkill(args) {
+  const root = path.join(PACKAGE_ROOT, "plugins", "keel", "skills");
+  const names = fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, "SKILL.md")))
+    .map(entry => entry.name).sort();
+  const [name] = args;
+  if (args.length > 1 || (args.length && !names.includes(name))) {
+    process.stderr.write("Usage: keel codex skill [name]. Run keel codex skill to list available skills.\n");
+    return 2;
+  }
+  const version = "Keel " + PACKAGE_JSON.version;
+  if (!name) {
+    process.stdout.write([version, ...names].join("\n") + "\n");
+    return 0;
+  }
+  const dir = path.join(root, name);
+  const files = ["SKILL.md"];
+  if (fs.existsSync(path.join(dir, "guidance.md"))) files.push("guidance.md");
+  const contents = files.map(file => {
+    const source = path.join(dir, file);
+    return version + " — " + source + "\n" + fs.readFileSync(source, "utf8");
+  });
+  process.stdout.write(contents.join("\n"));
+  return 0;
+}
+
 function codexKeel(executable) {
   const queried = hostQuery(executable, ["plugin", "list", "--json"]);
   if (queried.failed) return { failed: `\`codex plugin list --json\` ${queried.failed}` };
@@ -1055,9 +1103,9 @@ function codexKeel(executable) {
   };
 }
 
-function readOrNull(file) {
+function codexManifest(root) {
   try {
-    return fs.readFileSync(file);
+    return JSON.parse(fs.readFileSync(path.join(root, ".codex-plugin", "plugin.json"), "utf8"));
   } catch {
     return null;
   }
@@ -1169,6 +1217,8 @@ function updateClaudePlugin(options, npm) {
 }
 
 function compareVersions(a, b) {
+  const order = compareReleaseVersions(a, b);
+  if (order !== null) return order;
   const parts = (value) => value.split(/[.-]/).map((part) => (/^\d+$/.test(part) ? Number(part) : part));
   const left = parts(a);
   const right = parts(b);
@@ -1238,7 +1288,7 @@ function updateCodexPlugin(options) {
   // update runs from that state, and every later read comes from the cache,
   // because a query that just hung would most likely hang again.
   let listFailure = null;
-  if (queried && queried.failed && !options.dryRun) {
+  if (queried && queried.failed) {
     const fromDisk = codexKeelFromDisk(codexHome, "keel-marketplace");
     if (fromDisk) {
       listFailure = queried.failed;
@@ -1249,6 +1299,18 @@ function updateCodexPlugin(options) {
   const id = installed ? installed.id : "keel@keel-marketplace";
   const market = installed ? installed.market : "keel-marketplace";
   const steps = [["plugin", "marketplace", "upgrade", market], ["plugin", "add", id]];
+  // Only the explicit empty inline declaration disables default hook discovery.
+  // Inspect the installed cache before any refresh, including the timeout path.
+  const cache = path.join(codexHome, "plugins", "cache", market);
+  const current = installed?.version && codexManifest(path.join(cache, "keel", installed.version));
+  const split = current?.name === "keel" && JSON.stringify(current.hooks) === '{"hooks":{}}';
+  if (installed && !split) {
+    updateLine(component, "manual",
+      "bundled or unverified Codex installation preserved. Pause writes, migrate manually to "
+      + "`keel-hooks@" + market + "` and `" + id + "`, then review both checks in /hooks. See docs/updating.md"
+      + (listFailure ? "; plugin list did not answer" : ""));
+    return true;
+  }
   if (options.dryRun) {
     for (const args of steps) process.stdout.write(`keel: would run codex ${args.join(" ")}\n`);
     return true;
@@ -1286,27 +1348,11 @@ function updateCodexPlugin(options) {
     );
     return false;
   }
-  // Codex re-reads hook definitions at every call and trusts them by hash, so
-  // a changed definition stops running until the owner reviews it. Compared
-  // before `plugin add`, which deletes the old install's directory.
-  const oldHooks = installed.version
-    ? readOrNull(path.join(codexHome, "plugins", "cache", market, "keel", installed.version, "hooks", "codex.json"))
-    : null;
-  let newHooks = null;
-  if (!listFailure) {
-    const upgraded = codexKeel(executable);
-    if (upgraded && upgraded.failed) {
-      updateLine(component, "failed", `${upgraded.failed} after the marketplace refresh`);
-      return false;
-    }
-    newHooks = upgraded && upgraded.path ? readOrNull(path.join(upgraded.path, "hooks", "codex.json")) : null;
-  }
   if (!runHostSteps(component, "codex", executable, [steps[1]])) return false;
   let after;
   if (listFailure) {
     const version = codexCacheVersion(installed.cacheDir);
     after = version ? { version } : null;
-    if (version) newHooks = readOrNull(path.join(installed.cacheDir, version, "hooks", "codex.json"));
   } else {
     after = codexKeel(executable);
     if (after && after.failed) {
@@ -1314,12 +1360,19 @@ function updateCodexPlugin(options) {
       return false;
     }
   }
-  const hooksChanged = oldHooks && newHooks && !oldHooks.equals(newHooks);
+  // A new hooks release is a separate owner decision. Never update it implicitly.
+  const hookCache = path.join(cache, "keel-hooks");
+  const version = codexCacheVersion(hookCache);
+  const hooks = version && codexManifest(path.join(hookCache, version));
+  const source = after?.path || (after?.version && path.join(cache, "keel", after.version));
+  const offered = source && codexManifest(path.join(source, "codex-hooks"));
+  const review = hooks?.name !== "keel-hooks" || !hooks.version
+    || (offered?.version && offered.version !== hooks.version);
   updateLine(
     component,
     versionChange(installed.version, after && after.version),
-    "running sessions use it at their next hook call"
-      + (hooksChanged ? "; its hook definitions changed, so Codex will ask you to review them in /hooks before they run" : "")
+    "use `keel codex skill [name]` for current skills in this session. Independent hooks unchanged"
+      + (review ? `; check keel-hooks@${market} manually and review changes in /hooks` : "")
       + (listFailure
         ? `; \`codex plugin list --json\` did not answer (${listFailure.replace(/^`codex plugin list --json` /, "")}), so versions were read from ${installed.cacheDir}`
         : "")
@@ -1588,7 +1641,7 @@ function adoptClaudeSessions(options) {
   const named = (row) => `${row.name || row.sessionId.slice(0, 8)} (${row.id || row.sessionId.slice(0, 8)})`;
   if (!options.adopt) {
     updateLine(component, "manual", `${older.length} started before the plugin was installed and still run the skills they loaded: `
-      + `${older.map(named).join(", ")}; \`keel --update --adopt\` restarts the idle ones, and a shift change starts its new session on the installed plugin`);
+      + `${older.map(named).join(", ")}; \`keel --update --adopt\` restarts the idle ones, or restart an individual session from its native host`);
     return true;
   }
   const adopted = [];
@@ -1626,7 +1679,7 @@ function adoptClaudeSessions(options) {
   }
   const parts = [];
   if (adopted.length) parts.push(`adopted ${adopted.join(", ")} — restarted on the installed plugin, same session, no turn run`);
-  if (left.length) parts.push(`left ${left.join("; ")} — each adopts at its next shift change or another --adopt`);
+  if (left.length) parts.push(`left ${left.join("; ")} — retry --adopt when idle`);
   if (failed.length) parts.push(`could not adopt ${failed.join("; ")}`);
   updateLine(component, failed.length ? "failed" : "updated", parts.join("; "));
   return failed.length === 0;
@@ -1692,8 +1745,9 @@ function openspecGlobalConfigFile() {
 // `both`, put every workflow on Claude twice: a skill and an `/opsx:` command
 // (#406). The OpenSpec runs that generate surfaces get the user's own
 // configuration with `delivery` replaced by `skills`, through a temporary
-// XDG_CONFIG_HOME; the user's file is read and never written. Every other
-// field, the workflow selection among them, still applies.
+// XDG_CONFIG_HOME. OpenSpec 2.1 and newer also use a native skill scope.
+// Default to repository skills for Keel generation. An explicit --scope
+// passed through to OpenSpec still takes precedence.
 function withSkillsDelivery(run) {
   let config = {};
   try {
@@ -1709,7 +1763,7 @@ function withSkillsDelivery(run) {
       path.join(home, "openspec", "config.json"),
       `${JSON.stringify({ ...config, delivery: "skills" }, null, 2)}\n`
     );
-    return run({ ...process.env, XDG_CONFIG_HOME: home });
+    return run({ ...process.env, XDG_CONFIG_HOME: home, OPENSPEC_SKILLS_SCOPE: "project" });
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -1717,8 +1771,8 @@ function withSkillsDelivery(run) {
 
 const OPENSPEC_GENERATING_COMMANDS = new Set(["init", "update"]);
 
-function runOpenSpec(args, repo, options) {
-  const command = options.dryRun ? "openspec" : findOpenSpecCommand();
+function runOpenSpec(resolvedCommand, args, repo, options) {
+  const command = options.dryRun ? "openspec" : resolvedCommand;
   if (!command) {
     process.stderr.write(
       "keel: OpenSpec CLI is provided by Keel's npm dependencies but was not found. Reinstall keel so npm installs its dependencies.\n"
@@ -1726,7 +1780,12 @@ function runOpenSpec(args, repo, options) {
     return 1;
   }
   if (options.dryRun) return runCommand(command, args, { cwd: repo, dryRun: true });
-  return withSkillsDelivery((env) => runCommand(command, args, { cwd: repo, env }));
+  // This is a project refresh using the already selected CLI. The explicit
+  // OpenSpec update path still honors the caller's native update preferences.
+  return withSkillsDelivery((env) => runCommand(command, args, {
+    cwd: repo,
+    env: { ...env, OPENSPEC_NO_UPDATE_CHECK: "1" },
+  }));
 }
 
 function runProjectInit(options) {
@@ -1742,24 +1801,21 @@ function runProjectInit(options) {
   // Never downgrade (#168): surfaces a newer OpenSpec wrote keep their
   // content. The protocol and Keel's overlays still move; only OpenSpec's own
   // `--force` rewrite is skipped, and the reason is printed.
-  const surfaces = surfaceGeneratorVersion(repo);
+  const surfaces = openSpecSurfaceGeneration(repo);
   const resolvedCommand = findOpenSpecCommand();
   const resolved = resolvedCommand ? openspecReportedVersion(resolvedCommand) : null;
-  const keepSurfaces = Boolean(
-    surfaces && resolved && compareVersions(surfaces, resolved) > 0
-  );
-  if (keepSurfaces) {
+  const rewriteWarning = openSpecSurfaceRewriteWarning(surfaces, resolved);
+  if (rewriteWarning) {
     process.stdout.write(
-      `keel: OpenSpec surfaces were written by OpenSpec ${surfaces}, newer `
-        + `than the ${resolved} Keel runs; skipped \`openspec init --force\` `
-        + "and `openspec update --force`, which would downgrade them (#168). "
-        + "The protocol and Keel's overlays are still refreshed.\n"
+      `keel: OpenSpec surfaces: ${rewriteWarning}; skipped \`openspec init --force\` `
+        + "and `openspec update --force` (#168). The protocol and Keel's overlays are still refreshed.\n"
     );
   }
 
-  const openspecTools = keepSurfaces ? null : openspecToolsForTarget(options.target);
+  const openspecTools = rewriteWarning ? null : openspecToolsForTarget(options.target);
   if (openspecTools) {
     const initStatus = runOpenSpec(
+      resolvedCommand,
       ["init", "--tools", openspecTools, "--force"],
       repo,
       options
@@ -1775,12 +1831,12 @@ function runProjectInit(options) {
   }
 
   if (openspecTools) {
-    const updateStatus = runOpenSpec(["update", "--force"], repo, options);
+    const updateStatus = runOpenSpec(resolvedCommand, ["update", "--force"], repo, options);
     if (updateStatus !== 0) {
       return updateStatus;
     }
   }
-  if (openspecTools || keepSurfaces) {
+  if (openspecTools || rewriteWarning) {
     return refreshInstalledTargetOverlays(repo, options.target, {
       dryRun: options.dryRun,
     }).status;
@@ -1807,19 +1863,8 @@ function declaredProtocolVersion(repo) {
   if (!fs.existsSync(agentsPath)) return null;
   const match = fs
     .readFileSync(agentsPath, "utf8")
-    .match(/<!--\s*keel:start\s+version=(\d+\.\d+\.\d+)\s*-->/);
+    .match(protocolMarker);
   return match ? match[1] : null;
-}
-
-// Numeric, not lexical: "5.9.0" precedes "5.10.0" and string order says
-// otherwise. Returns a negative number when `a` is behind `b`.
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let i = 0; i < 3; i += 1) {
-    if (left[i] !== right[i]) return left[i] - right[i];
-  }
-  return 0;
 }
 
 // Printed on every run, agreeing or not. A check that is silent when it passes
@@ -2643,21 +2688,19 @@ function runDoctor(options) {
     );
   }
 
-  const surfaces = surfaceGeneratorVersion(repo);
+  const surfaces = openSpecSurfaceGeneration(repo);
   const running = openspec ? openspecReportedVersion(openspec) : null;
   const doctorRemedyTarget = options.host === "agy" ? "agy" : options.target;
-  if (surfaces && running) {
-    const newer = compareVersions(surfaces, running) > 0;
+  const rewriteWarning = openSpecSurfaceRewriteWarning(surfaces, running);
+  if (rewriteWarning) {
     printDoctorLine(
       "OpenSpec surfaces",
-      newer ? "warning" : "ok",
-      newer
-        ? `written by OpenSpec ${surfaces}, newer than the OpenSpec Keel runs `
-          + `(${running}); keel --init leaves them unrewritten rather than `
-          + `downgrading them, and keel --install --target ${doctorRemedyTarget} `
-          + "refreshes the protocol without touching them"
-        : `written by OpenSpec ${surfaces}; Keel runs ${running}`
+      "warning",
+      `${rewriteWarning}; keel --init skips the forced OpenSpec rewrite; `
+        + `keel --install --target ${doctorRemedyTarget} refreshes the Keel protocol and overlays`
     );
+  } else if (surfaces.version && running) {
+    printDoctorLine("OpenSpec surfaces", "ok", `written by OpenSpec ${surfaces.version}; Keel runs ${running}`);
   }
 
   printProtocolVersionDrift(repo, doctorRemedyTarget);
@@ -2699,8 +2742,6 @@ function runDoctor(options) {
   printMergeSurface(repo);
   printFastPrePushSurface(repo);
   printSourceRepoCliResolution(repo);
-  printChatRoleDrift(repo);
-  printTickIssueChecks(repo);
   printTickHeartbeat(repo);
   printMergedBranches(repo);
   printSyncDoctor(repo);
@@ -2709,8 +2750,6 @@ function runDoctor(options) {
   return authorizationOk ? checkStatus : 1;
 }
 
-// Chat role bindings that drifted from where sessions run (#301 D3). Nothing
-// is printed without a chat store that binds roles.
 // A launchd job that names a node an upgrade removed fails silently every
 // interval (#387); the report does not change doctor's exit status, since the
 // job belongs to the machine and not to this repository.
@@ -2719,6 +2758,11 @@ function printLaunchdJobs() {
   if (!jobs.length) return;
   let problems = 0;
   for (const job of jobs) {
+    if (job.retired) {
+      problems += 1;
+      printDoctorLine("launchd", "problem", `${job.name} is a retired chat job; remove it using the host scheduler.`);
+      continue;
+    }
     if (!job.exists) {
       problems += 1;
       printDoctorLine(
@@ -2748,33 +2792,10 @@ function printLaunchdJobs() {
 // `keel branches`, never a deletion.
 // The issue state `keel tick` last recorded (#473 D3); nothing when no tick
 // has fetched here.
-function printTickIssueChecks(repo) {
-  let where = null;
-  try {
-    where = require("../src/core/chat/store").locate(repo);
-  } catch {
-    where = null;
-  }
-  if (!where) return;
-  const file = path.join(where.root, "tick", "state.json");
-  let issues = null;
-  try {
-    issues = JSON.parse(fs.readFileSync(file, "utf8")).issues || null;
-  } catch {
-    issues = null;
-  }
-  if (!issues || !issues.state) return;
-  if (issues.state === "failed") printDoctorLine("issue checks", "not checked", `${issues.text} (tick at ${issues.at})`);
-  else if (issues.state === "read") printDoctorLine("issue checks", "ok", `last read by \`keel tick\` at ${issues.at}`);
-  else printDoctorLine("issue checks", "ok", "nothing needs them: no issue_roles route and no issue wait");
-}
-
-// Whether `keel tick` has run lately, from the trace it leaves in its own state
-// (#510); the host is not asked. Nothing for a repository that uses no tick.
 function printTickHeartbeat(repo) {
   let where = null;
   try {
-    where = require("../src/core/chat/store").locate(repo);
+    where = require("../src/core/role-state").locate(repo);
   } catch {
     where = null;
   }
@@ -2796,14 +2817,13 @@ function printSyncDoctor(repo) {
     return;
   }
   printDoctorLine("sync", "declared", `lock: ${declared.lock}, ttl ${declared.ttl}`);
-  const store = require("../src/core/chat/store");
+  const store = require("../src/core/role-state");
   const where = store.locate(repo);
   if (!where) return;
   const lock = require("../src/core/lock");
   const device = lock.existingDeviceId(where);
   const heartbeat = require("../src/core/tick").heartbeat(where);
-  const renewal = heartbeat.at ? `tick (${heartbeat.text}); prompt hook on Claude when due`
-    : "prompt hook on Claude when due; tick has no recorded run here";
+  const renewal = heartbeat.at ? `tick (${heartbeat.text})` : "tick has no recorded run here";
   printDoctorLine("sync device", "ok", `${device || "no device id yet"}; renewal: ${renewal}`);
   for (const held of lock.branchLocks(where, repo).filter((row) => row.state === "held" && row.device === device)) {
     const renewed = spawnSync("git", ["log", "-1", "--format=%cI", held.sha], {
@@ -2817,7 +2837,7 @@ function printSyncDoctor(repo) {
 function printMergedBranches(repo) {
   let where = null;
   try {
-    where = require("../src/core/chat/store").locate(repo);
+    where = require("../src/core/role-state").locate(repo);
   } catch {
     where = null;
   }
@@ -2839,23 +2859,6 @@ function printMergedBranches(repo) {
     return;
   }
   printDoctorLine("branches", "merged", `${counts.join(", ")} merged task branch(es) may be deleted; \`keel branches --role <role>\` lists them`);
-}
-
-function printChatRoleDrift(repo) {
-  let where = null;
-  try {
-    where = require("../src/core/chat/store").locate(repo);
-  } catch {
-    where = null;
-  }
-  if (!where || !fs.existsSync(path.join(where.root, "roles.json"))) return;
-  const drift = require("../src/core/chat/drift");
-  const lines = drift.driftLines(drift.roleDrift(where));
-  if (!lines.length) {
-    printDoctorLine("chat roles", "ok", "every binding points at a worktree, and no role with something waiting has gone unattended");
-    return;
-  }
-  for (const line of lines) printDoctorLine("chat roles", "drift", line.text);
 }
 
 // Only meaningful in Keel's own repository: a bare `keel` resolves to the
@@ -2958,7 +2961,7 @@ function printStandingAuthorizationSurface(repo) {
   if (entries.some((entry) => entry.role)) {
     let bound = [];
     try {
-      const store = require("../src/core/chat/store");
+      const store = require("../src/core/role-state");
       const where = store.locate(repo);
       if (where) bound = [...new Set(Object.values(store.readRoles(where.root)).map((name) => store.canonicalRole(where.root, name)))].sort();
     } catch {
@@ -3558,11 +3561,20 @@ function main() {
     return 1;
   }
 
+  const action = process.argv[2];
+  if (["chat", "mail", "shift", "patrol"].includes(action)) {
+    process.stderr.write(`keel ${action}: retired. Use native session controls and explicit workflow delivery.\n`);
+    return 2;
+  }
+  if (process.argv[2] === "role") {
+    return require("../src/core/role-state").runRole(process.argv.slice(3));
+  }
   if (process.argv[2] === "workflow") {
     require("../src/core/workflow").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
   if (process.argv[2] === "codex") {
+    if (process.argv[3] === "skill") return codexSkill(process.argv.slice(4));
     require("../src/core/codex-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
@@ -3570,25 +3582,8 @@ function main() {
     require("../src/core/agy-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
-  // `keel mail` parses its own arguments: it is host-neutral messaging between
-  // sessions (#180), sharing no option with the gate and projection commands.
-  if (process.argv[2] === "mail") {
-    return require("../src/core/mail").runMail(process.argv.slice(3));
-  }
-  // `keel chat` likewise: the group chat between sessions (#187).
-  if (process.argv[2] === "chat") {
-    Promise.resolve(require("../src/core/chat/cli").runChat(process.argv.slice(3))).then(code => { process.exitCode = code; });
-    return 0;
-  }
-  // `keel shift` likewise: a coordinated shift change for a role's session.
-  if (process.argv[2] === "shift") {
-    return require("../src/core/shift").runShift(process.argv.slice(3));
-  }
   if (process.argv[2] === "lock") {
     return require("../src/core/lock").runLock(process.argv.slice(3));
-  }
-  if (process.argv[2] === "patrol") {
-    return require("../src/core/patrol").runPatrol(process.argv.slice(3));
   }
   // `keel tick` likewise: the model-free step a host scheduler calls (#356).
   if (process.argv[2] === "tick") {

@@ -1,7 +1,7 @@
 "use strict";
 
-// What the LaunchAgents Keel prints or writes (`keel tick task`, `keel chat
-// wake add`, the chat bridge) name, so that they outlive a package upgrade
+// What the LaunchAgents Keel prints (`keel tick task`) name, so that they
+// outlive a package upgrade
 // (#387). A launchd job runs long after the shell that rendered it.
 const fs = require("fs");
 const os = require("os");
@@ -47,8 +47,6 @@ function agentsDir() {
 
 const RECREATE = [
   [/^dev\.keel\.tick\./, "keel tick task"],
-  [/^dev\.keel\.chat-wake\./, "keel chat wake add"],
-  [/^dev\.keel\.chat-bridge/, "keel chat bridge install"],
 ];
 
 // A worktree under `.claude/worktrees/` is a checkout Keel creates and prunes (#503).
@@ -79,6 +77,7 @@ function inspectJobs() {
     return [];
   }
   return names.map((name) => {
+    if (/^dev\.keel\.chat-(?:wake\.|bridge)/.test(name)) return { name, retired: true };
     let text = "";
     try {
       text = fs.readFileSync(path.join(agentsDir(), name), "utf8");

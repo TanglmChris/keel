@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const store = require("./chat/store");
+const store = require("./role-state");
 
 const HOST_NAMES = { codex: "Codex", agy: "AGY" };
 const ROLE_NAME = new RegExp(store.NAME_PATTERN_TEXT);

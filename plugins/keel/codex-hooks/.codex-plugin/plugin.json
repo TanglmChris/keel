@@ -1,0 +1,15 @@
+{
+  "name": "keel-hooks",
+  "version": "1.0.0",
+  "description": "Keel session context and write guard for Codex.",
+  "author": {
+    "name": "TanglmChris",
+    "url": "https://github.com/TanglmChris"
+  },
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "Keel Hooks",
+    "shortDescription": "Session context and write guard",
+    "category": "Productivity"
+  }
+}

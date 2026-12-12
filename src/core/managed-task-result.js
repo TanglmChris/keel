@@ -1,23 +1,6 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const store = require("./chat/store");
-
-// Eligibility is derived from durable state. A text argument, role environment
-// variable or model-supplied identity cannot designate a different assignment.
-function currentTodo(where, role, id) {
-  if (!id || path.basename(id) !== id) return false;
-  const todo = store.findRecord(where, id);
-  if (!todo || todo.id !== id || todo.kind !== "todo" || todo.assignee !== role.role) return false;
-  const bindings = Object.entries(store.readRoles(where.root)).filter(([, name]) => name === role.role);
-  if (bindings.length !== 1 || bindings[0][0] !== role.worktree) return false;
-  const log = store.readLog(where, todo.group);
-  const group = store.groupState(log);
-  return !group.archived && group.members.has(role.role) && !group.listeners.has(role.role)
-    && !log.some(record => record.supersedes === id ||
-      (record.target === id && ["done", "edit", "retract"].includes(record.kind)));
-}
-
 function migrationPending(where, role) {
   const dir = path.join(where.root, "codex-transitions");
   if (!fs.existsSync(dir)) return false;
@@ -29,7 +12,7 @@ function migrationPending(where, role) {
 
 class InvalidFinalResult extends Error {}
 
-async function readFinalResult(client, receipt, identity = "taskId") {
+async function readFinalResult(client, receipt, identity = "attemptId") {
   const page = await client.call("thread/items/list", {
     threadId: receipt.thread, turnId: receipt.turn, sortDirection: "desc", limit: 1,
   });
@@ -81,4 +64,4 @@ async function readE1FinalResult(client, receipt, timeout) {
   return parseFinalEnvelope(answer, receipt, "attemptId");
 }
 
-module.exports = {currentTodo, migrationPending, readFinalResult, readE1FinalResult, InvalidFinalResult};
+module.exports = {migrationPending, readFinalResult, readE1FinalResult, InvalidFinalResult};

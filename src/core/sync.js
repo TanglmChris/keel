@@ -185,42 +185,6 @@ function stashes(cwd) {
   });
 }
 
-// Stable standing risks for the patrol: age decides eligibility but never
-// enters the text, so the existing since-last mechanism sends each item once.
-function oldLocalOnlyRisks(where, covered, repositoryWide, now = Date.now()) {
-  const rows = worktrees.listWorktrees(where.worktree);
-  const roles = JSON.parse(fs.existsSync(path.join(where.common, "keel-chat", "roles.json"))
-    ? fs.readFileSync(path.join(where.common, "keel-chat", "roles.json"), "utf8") : "{}");
-  const risks = [];
-  const old = (sha) => {
-    const times = (read(where.worktree, ["log", "--format=%ct", sha, "--not", "--remotes"]) || "")
-      .split("\n").filter(Boolean).map(Number).filter(Number.isFinite);
-    return times.length && Math.min(...times) * 1000 < now - 24 * 3600000;
-  };
-  if (remotes(where.worktree).length) {
-    for (const row of rows) {
-      const role = roles[row.path];
-      if (!role || !covered(role) || !row.head || !old(row.head)) continue;
-      risks.push(`${role}: local-only ${row.branch ? `branch ${row.branch}` : `detached head in ${row.path}`} has work only on this machine; run \`keel sync status\`.`);
-    }
-    if (repositoryWide) {
-      const checkedOut = new Set(rows.map((row) => row.branch).filter(Boolean));
-      for (const branch of localBranches(where.worktree)) {
-        if (!checkedOut.has(branch.branch) && old(branch.head)) {
-          risks.push(`local-only branch ${branch.branch} has work only on this machine; run \`keel sync status\`.`);
-        }
-      }
-    }
-  }
-  if (repositoryWide) {
-    for (const stash of stashes(where.worktree)) {
-      if (Date.parse(stash.time) < now - 24 * 3600000) risks.push(`local-only stash ${stash.ref} (${stash.subject}) has work only on this machine; run \`keel sync status\`.`);
-    }
-  }
-  return risks;
-}
-
-// The whole report, from local refs only.
 function status(repo, options = {}) {
   const where = locate(repo);
   const hasRemote = remotes(where.worktree).length > 0;
@@ -371,4 +335,4 @@ function runSync(argv) {
   }
 }
 
-module.exports = { oldLocalOnlyRisks, SyncError, status, render, runSync, stashes, lastFetch, verify, lookup, classify, USAGE };
+module.exports = { SyncError, status, render, runSync, stashes, lastFetch, verify, lookup, classify, USAGE };

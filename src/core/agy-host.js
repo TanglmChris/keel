@@ -5,13 +5,19 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const store = require('./chat/store');
+const store = require('./role-state');
 const managedOwner = require('./managed-role-owner');
 
 const VALID_MODES = new Set(['default', 'accept-edits', 'auto', 'plan']);
+const NATIVE_STOP_REASONS = new Map([
+  ['max_tokens', 'resource-exhausted'],
+  ['max_turn_requests', 'resource-exhausted'],
+  ['refusal', 'refused'],
+  ['cancelled', 'interrupted'],
+]);
 const DEFAULT_CONTROL_TIMEOUT_MS = 15000;
 const DEFAULT_PROMPT_TIMEOUT_MS = 120000;
-const USAGE = 'Usage: keel agy list|status|start|deliver|result|handover|drain [--repo path] [--role name] [--mode default|accept-edits|auto|plan] [--model id] [--record id] [--text prompt] [--note text] [--timeout ms] [--json]';
+const USAGE = 'Usage: keel agy list|status|start|deliver|result|handover [--repo path] [--role name] [--mode default|accept-edits|auto|plan] [--model id] [--record id] [--text prompt] [--note text] [--timeout ms] [--json]';
 
 function envMs(name, fallback) {
   const raw = process.env[name];
@@ -317,7 +323,10 @@ function deliveryReceipt(recorded, recordId) {
   const claim = claims[recordId];
   const missingWorkflowSession = claim?.expectResult === true
     && (typeof claim.sessionId !== 'string' || !claim.sessionId.trim());
-  if (claim?.record !== recordId || missingWorkflowSession
+  const invalidStopReason = Object.hasOwn(claim ?? {}, 'stopReason')
+    && (claim.expectResult !== true || claim.state !== 'delivered' || Object.hasOwn(claim, 'result')
+      || !NATIVE_STOP_REASONS.has(claim.stopReason));
+  if (claim?.record !== recordId || missingWorkflowSession || invalidStopReason
       || !['pending', 'permission-blocked', 'delivered'].includes(claim.state)) {
     return { ...delivery, state: 'unknown' };
   }
@@ -348,6 +357,11 @@ function workflowResult(where, role, record) {
     if (claim?.expectResult !== true) return report(receipt, 'unavailable', 'no-result-enabled-receipt');
     if (receipt.state === 'pending') return report(receipt, 'unknown', 'submission-unknown');
     if (receipt.state === 'permission-blocked') return report(receipt, 'unavailable', 'permission-blocked');
+    const stopReason = NATIVE_STOP_REASONS.get(claim.stopReason);
+    if (stopReason) {
+      const execution = {state: stopReason === 'resource-exhausted' ? 'blocked' : 'failed', reason: stopReason};
+      return report({ ...receipt, execution }, 'unavailable', 'turn-failed');
+    }
     if (typeof result !== 'string' || !result.trim()) return report(receipt, 'unavailable', 'no-valid-final-result');
     return { ...receipt, resultObservation: { state: 'available', text: result } };
   } catch {
@@ -355,35 +369,7 @@ function workflowResult(where, role, record) {
   }
 }
 
-function recordedDelivery(where, role, recordId) {
-  if (!role || !recordId) return null;
-  const file = roleFile(where, role);
-  if (!fs.existsSync(file)) return null;
-  let recorded;
-  try {
-    recorded = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-  const claim = recorded?.deliveries?.[recordId];
-  if (!claim) return null;
-  return deliveryReceipt(recorded, recordId);
-}
-
-function collectTaskResult(where, record) {
-  if (!record || record.kind !== 'todo' || !record.assignee) return Promise.resolve(null);
-  const receipt = recordedDelivery(where, record.assignee, record.id);
-  if (!receipt || receipt.state !== 'delivered' || typeof receipt.result !== 'string' || !receipt.result.trim()) {
-    return Promise.resolve(null);
-  }
-  return Promise.resolve({
-    text: receipt.result,
-    role: receipt.role,
-    sessionId: receipt.sessionId,
-  });
-}
-
-function parseTaskResultEnvelope(text, recordId, identity) {
+function parseTaskResultEnvelope(text, recordId) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return null;
   let parsed;
@@ -393,7 +379,7 @@ function parseTaskResultEnvelope(text, recordId, identity) {
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;
-  if (parsed[identity] !== recordId || typeof parsed.result !== 'string' || !parsed.result.trim()) return null;
+  if (parsed.attemptId !== recordId || typeof parsed.result !== 'string' || !parsed.result.trim()) return null;
   return parsed.result;
 }
 
@@ -466,7 +452,8 @@ async function applyPersistedConfig(client, sessionId, { mode, model }, controlT
 function parseArgs(rawArgs) {
   const args = [...rawArgs];
   const action = args.shift();
-  if (!['list', 'status', 'start', 'deliver', 'result', 'handover', 'drain'].includes(action)) {
+  if (action === 'drain') throw Error('chat-driven drain is retired; submit an explicit delivery.');
+  if (!['list', 'status', 'start', 'deliver', 'result', 'handover'].includes(action)) {
     throw Error(USAGE);
   }
   const options = {
@@ -548,43 +535,9 @@ function deliverRecord(worktree, role, record, prompt, {expectResult = false} = 
   });
 }
 
-async function wakeManaged(where, onlyRole = null) {
-  const dir = roleDir(where);
-  if (!fs.existsSync(dir)) return [];
-  const files = fs.readdirSync(dir).filter((name) => name.endsWith('.json')).sort();
-  const results = await Promise.all(files.map(async (name) => {
-    let entry;
-    try {
-      entry = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-    } catch (error) {
-      return [{ role: name, error: error.message }];
-    }
-    const role = name.slice(0, -5);
-    if (onlyRole && onlyRole !== role) return [];
-    if (entry.state !== 'managed' || entry.role !== role || !entry.sessionId) {
-      return [{ role, error: 'managed AGY role identity or creation outcome unverified' }];
-    }
-    if (require('./chat/notice').parkOf(where, role)) return [];
-    const bindings = store.readRoles(where.root);
-    const matching = Object.entries(bindings).filter(([, boundRole]) => boundRole === role);
-    if (matching.length !== 1 || path.resolve(matching[0][0]) !== path.resolve(entry.worktree)) {
-      return [{ role, error: 'managed AGY worktree role binding mismatch' }];
-    }
-
-    const deliveries = [];
-    for (const record of store.unread(where, role).filter((item) => store.wakes(item, role))) {
-      const prompt = `${store.DATA_NOTICE}\nRun keel context before acting.\nAddressed record ${record.id} from ${record.from}:\n${record.text || record.body || ''}`;
-      const res = await deliverRecord(entry.worktree, role, record.id, prompt);
-      deliveries.push({ role, record: record.id, ...res });
-      if (res.error || res.state === 'waiting' || res.state === 'delivered' || res.state === 'permission-blocked') break;
-    }
-    return deliveries;
-  }));
-  return results.flat();
-}
-
 async function run(rawArgs) {
   let client = null;
+  let promptCleanup = null;
   let lock = null;
   let registrationLock = null;
   try {
@@ -607,13 +560,6 @@ async function run(rawArgs) {
       const roles = listManagedRoles(where);
       process.stdout.write(JSON.stringify({ roles }) + '\n');
       return 0;
-    }
-
-    if (options.action === 'drain') {
-      if (options.role) store.checkName(options.role, 'Role');
-      const deliveries = await wakeManaged(where, options.role);
-      process.stdout.write(JSON.stringify({ deliveries }) + '\n');
-      return deliveries.some((entry) => entry.error) ? 1 : 0;
     }
 
     let file = null;
@@ -768,7 +714,7 @@ async function run(rawArgs) {
 
         if (options.expectResult) {
           if (/[\\/]/.test(options.record)) throw Error('--expect-result needs an attempt ID without path separators');
-          if (store.findRecord(where, options.record)) throw Error('workflow result attempt ID belongs to an existing chat record');
+          if (store.historicChatRecordExists(where, options.record)) throw Error('workflow result attempt ID belongs to an existing chat record');
         }
 
         client = connectAcp({ controlTimeoutMs });
@@ -780,6 +726,24 @@ async function run(rawArgs) {
           throw Error(`AGY session cwd mismatch (${matched.cwd} !== ${recorded.worktree}); delivery refused before resume`);
         }
 
+        await client.call('session/resume', {
+          sessionId: recorded.sessionId,
+          cwd: recorded.worktree,
+          mcpServers: [],
+        }, controlTimeoutMs);
+        await applyPersistedConfig(client, recorded.sessionId, { mode: recorded.mode, model: recorded.model }, controlTimeoutMs);
+
+        let prompt = options.text;
+        if (options.expectResult) {
+          prompt += '\nTo return a result, use this JSON object as your entire final answer, replacing the placeholder with your report: '
+            + JSON.stringify({attemptId: options.record, result: '<report>'});
+        }
+        if (recorded.note) {
+          prompt = `Handover note (context only):\n${recorded.note}\n\n${prompt}`;
+        }
+
+        client.resetTurnCapture(recorded.sessionId);
+        // Setup failures remain retryable until the prompt can reach the host.
         const claim = {
           record: options.record,
           state: 'pending',
@@ -790,34 +754,13 @@ async function run(rawArgs) {
         recorded.deliveries = deliveries;
         store.writeJsonAtomic(where, file, recorded);
 
-        await client.call('session/resume', {
-          sessionId: recorded.sessionId,
-          cwd: recorded.worktree,
-          mcpServers: [],
-        }, controlTimeoutMs);
-        await applyPersistedConfig(client, recorded.sessionId, { mode: recorded.mode, model: recorded.model }, controlTimeoutMs);
-
-        let prompt = options.text;
-        const resultIdentity = options.expectResult ? 'attemptId'
-          : require('./managed-task-result').currentTodo(where, recorded, options.record) ? 'taskId' : null;
-        if (resultIdentity) {
-          const legacyHint = resultIdentity === 'taskId' ? ' without writing the mailbox' : '';
-          prompt += `\nTo return a result${legacyHint}, use this JSON object as your entire final answer, replacing the placeholder with your report: `
-            + JSON.stringify({ [resultIdentity]: options.record, result: '<report>' });
-        }
-        if (recorded.note) {
-          prompt = `Handover note (context only):\n${recorded.note}\n\n${prompt}`;
-        }
-
-        client.resetTurnCapture(recorded.sessionId);
         const promptRes = await client.call('session/prompt', {
           sessionId: recorded.sessionId,
           prompt: [{ type: 'text', text: prompt }],
         }, promptTimeoutMs);
         const captured = client.turnCapture();
-        try { await client.call('session/close', { sessionId: recorded.sessionId }, controlTimeoutMs); } catch {}
-        await client.close();
-        client = null;
+        // Record the reply before shutdown can delay or discard it.
+        promptCleanup = { sessionId: recorded.sessionId, timeout: controlTimeoutMs };
 
         if (captured.permissionRequests.length > 0) {
           deliveries[options.record] = {
@@ -838,18 +781,24 @@ async function run(rawArgs) {
           return 1;
         }
 
-        if (promptRes?.stopReason !== 'end_turn') {
-          throw Error(`AGY ACP prompt did not complete with end_turn (got ${promptRes?.stopReason || 'unknown'}); pending claim retained`);
+        const stopReason = promptRes?.stopReason;
+        const completed = stopReason === 'end_turn';
+        const stopped = options.expectResult && NATIVE_STOP_REASONS.has(stopReason);
+        if (!completed && !stopped) {
+          throw Error(`AGY ACP prompt did not complete with end_turn (got ${stopReason || 'unknown'}); pending claim retained`);
         }
 
-        const parsedResult = resultIdentity ? parseTaskResultEnvelope(captured.text, options.record, resultIdentity) : null;
+        const parsedResult = options.expectResult && completed
+          ? parseTaskResultEnvelope(captured.text, options.record)
+          : null;
         deliveries[options.record] = {
           ...claim,
           state: 'delivered',
+          ...(stopped ? { stopReason } : {}),
           ...(parsedResult !== null ? { result: parsedResult } : {}),
         };
         recorded.deliveries = deliveries;
-        if (recorded.note) recorded.note = null;
+        if (recorded.note && completed) recorded.note = null;
         store.writeJsonAtomic(where, file, recorded);
 
         const out = {
@@ -905,6 +854,10 @@ async function run(rawArgs) {
     return 1;
   } finally {
     if (client) {
+      if (promptCleanup) {
+        const { sessionId, timeout } = promptCleanup;
+        try { await client.call('session/close', { sessionId }, timeout); } catch {}
+      }
       try { await client.close(); } catch {}
     }
     releaseRoleLock(lock);
@@ -914,10 +867,7 @@ async function run(rawArgs) {
 
 module.exports = {
   run,
-  wakeManaged,
   listManagedRoles,
-  recordedDelivery,
-  collectTaskResult,
   workflowResult,
   deliverRecord,
   connectAcp,
