@@ -28,7 +28,7 @@ It updates the CLI and installed host components through their native commands. 
 | --- | --- | --- |
 | CLI | `npm pack @christang/keel`, `npm install -g <tarball>` | the next command that runs `keel` |
 | Claude plugin | `claude plugin marketplace update keel-marketplace`, `claude plugin update keel@keel-marketplace` | a running session's next hook call; its skills after `/reload-plugins` |
-| Codex plugin | `codex plugin marketplace upgrade keel-marketplace`, `codex plugin add keel@keel-marketplace` | skills in a new session after migration |
+| Codex plugin | `codex plugin marketplace upgrade keel-marketplace`, `codex plugin add keel@keel-marketplace` | current skills via `keel codex skill` in the same session |
 | AGY plugin | read-only notice only (never modifies `~/.gemini/config/`); update your Keel plugin checkout or reinstall via `agy plugin` | the next AGY session start |
 
 Each component prints one line, `keel update: <component>: <status> - <detail>`, where the status is one of:
@@ -50,6 +50,21 @@ Three cases need you:
 - **A Codex marketplace that is a local path.** `codex plugin marketplace upgrade` refreshes Git marketplaces only, and a local one follows whatever branch its checkout is on. The Codex line then reads `manual` and names the commands that make it upgradable: `codex plugin marketplace remove keel-marketplace`, then `codex plugin marketplace add TanglmChris/keel --ref main --sparse .agents/plugins --sparse plugins/keel`. Keel does not re-point it.
 - **A Codex marketplace refresh that keeps failing.** Codex clones a Git marketplace with a fixed 30-second limit, and a slow or proxied link may not clone the whole repository in time (#329). `keel --update` retries the refresh once; if it fails again, the Codex line reads `failed` and names the remedy: add `sparse_paths = [".agents/plugins", "plugins/keel"]` under `[marketplaces.keel-marketplace]` in the Codex `config.toml`, so the refresh fetches only the plugin. A marketplace added with `--sparse .agents/plugins --sparse plugins/keel` already has it.
 - **Codex hook review.** Codex 0.177.3 verifies plugin contents at execution. A version stamp in an integrated plugin can invalidate approval even when the command stays identical. The independent `keel-hooks` plugin has its own version and contains only its manifest, hook configuration and runtime scripts.
+
+## Update inside an open Codex session
+
+After [one-time migration](#codex-hook-migration), wait for the current command or turn to finish. Leave the original Codex session open. Run the update and ask Codex in that same thread to read the skill it needs, for example:
+
+```sh
+keel --update
+keel --version
+keel codex skill
+keel codex skill context
+```
+
+The last two commands list the running CLI's portable skills and print a named skill with its source path, version and any adjacent guidance. They read directly from the CLI package, even when Codex remembers an older plugin path. They do not run the skill, alter the conversation or start a new turn. Follow the skill's invocation rules. Past instructions remain in history. Native menus and automatic discovery may still need a host refresh.
+
+If a component reports failure or the version is unexpected, check `command -v keel` and the component versions before continuing. Unknown names fail without reading another release. Fix the installation and retry the read, without replaying the previous task. Treat hook review separately.
 
 ## Codex hook migration
 
@@ -113,7 +128,7 @@ The refresh brings the overlays of every target the project carries forward, not
 | Resume | A resumed session is a new process and loads the installed plugin (not separately probed). | A resumed thread's next hook runs the installed plugin, as the next row shows. |
 | Next hook call in a running session | From 5.89.0, each Keel hook hands the event to the newest installed copy of itself with the same major version. A session loaded before 5.89.0 keeps its loaded hooks. | Skills updates leave the installed hook bundle in place. Verify hook upgrades in a fresh session. |
 | Compact, clear | Fires SessionStart, which hands off as in the row above. Before 5.89.0 it ran the loaded version (#172). | Same as the next hook call. |
-| Skills | Stay at the loaded version until `/reload-plugins`, a new session, or a restart (see below). After a hand-off, SessionStart says so in one line, and only when they changed. | Not probed. |
+| Skills | Stay at the loaded version until `/reload-plugins`, a new session, or a restart (see below). After a hand-off, SessionStart says so in one line, and only when they changed. | Read current instructions with `keel codex skill <name>` in the same thread. |
 | Write guard during a task | Keeps the loaded guard while `keel/guard.json` exists, and hands off on the first check after it is cleared. | Switches at the next call, which the host decides. The decision depends only on the `keel-write-guard/v1` manifest, and an unknown schema fails closed. |
 | Old version directory | Kept, so a loaded session's scripts keep working. | The skills cache can be replaced independently of the hooks cache. |
 

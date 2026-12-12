@@ -3035,7 +3035,7 @@ def validate_update_covers_installed_hosts_scenario() -> int:
         for name, line, needles in (
             ("cli", cli_line, ["next command"]),
             ("claude plugin", claude_line, ["5.0.0 -> 5.1.0", "next hook call", "/reload-plugins"]),
-            ("codex plugin", codex_line, ["5.0.0 -> 5.1.0", "skills"]),
+            ("codex plugin", codex_line, ["5.0.0 -> 5.1.0", "skills", "keel codex skill"]),
         ):
             missing = [n for n in needles if n not in line]
             if not line or missing:
@@ -3071,7 +3071,10 @@ def validate_update_covers_installed_hosts_scenario() -> int:
 
         write_text(target, '{"name":"keel-hooks","version":"1.1.0"}')
         result, calls = update()
-        if "/hooks" not in line_for(result.stdout, "codex plugin") or any("keel-hooks@keel-marketplace" in c for c in calls):
+        if "/hooks" not in line_for(result.stdout, "codex plugin"):
+            report(f"{label} missing hook review prompt: {result.stdout!r}")
+            return 1
+        if any("keel-hooks@keel-marketplace" in c for c in calls):
             report(f"{label} independent hook upgrade was not left for review: {result.stdout!r}")
             return 1
         write_text(target, hook_manifest.read_text())
@@ -3371,7 +3374,10 @@ def validate_update_codex_from_disk_scenario() -> int:
             return result, calls, line, cache
 
         result, calls, line, cache = update("git", bundled=True)
-        if "manual" not in line or "/hooks" not in line or any(c in [upgrade, add] for c in calls):
+        if "manual" not in line or "/hooks" not in line:
+            report(f"{label} listing timeout omitted manual migration instructions: {line!r}")
+            return 1
+        if any(c in [upgrade, add] for c in calls):
             report(f"{label} listing timeout replaced bundled installation: {line!r}")
             return 1
         result, calls, line, cache = update("git")

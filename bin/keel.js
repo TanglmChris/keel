@@ -108,6 +108,7 @@ Usage:
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
+  keel codex skill [name]                            (list or read current skills in an open session)
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)
@@ -1056,6 +1057,34 @@ function claudeKeel(executable) {
 const CODEX_SPARSE_PATHS = [".agents/plugins", "plugins/keel"];
 const CODEX_SPARSE_FLAGS = CODEX_SPARSE_PATHS.map((entry) => `--sparse ${entry}`).join(" ");
 
+// Resolve from this invocation's package. A running host may still have
+// plugin paths from a previous version in its conversation history.
+function codexSkill(args) {
+  const root = path.join(PACKAGE_ROOT, "plugins", "keel", "skills");
+  const names = fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, "SKILL.md")))
+    .map(entry => entry.name).sort();
+  const [name] = args;
+  if (args.length > 1 || (args.length && !names.includes(name))) {
+    process.stderr.write("Usage: keel codex skill [name]. Run keel codex skill to list available skills.\n");
+    return 2;
+  }
+  const version = "Keel " + PACKAGE_JSON.version;
+  if (!name) {
+    process.stdout.write([version, ...names].join("\n") + "\n");
+    return 0;
+  }
+  const dir = path.join(root, name);
+  const files = ["SKILL.md"];
+  if (fs.existsSync(path.join(dir, "guidance.md"))) files.push("guidance.md");
+  const contents = files.map(file => {
+    const source = path.join(dir, file);
+    return version + " — " + source + "\n" + fs.readFileSync(source, "utf8");
+  });
+  process.stdout.write(contents.join("\n"));
+  return 0;
+}
+
 function codexKeel(executable) {
   const queried = hostQuery(executable, ["plugin", "list", "--json"]);
   if (queried.failed) return { failed: `\`codex plugin list --json\` ${queried.failed}` };
@@ -1342,7 +1371,7 @@ function updateCodexPlugin(options) {
   updateLine(
     component,
     versionChange(installed.version, after && after.version),
-    "skills refresh in a fresh session. Independent hooks unchanged"
+    "use `keel codex skill [name]` for current skills in this session. Independent hooks unchanged"
       + (review ? `; check keel-hooks@${market} manually and review changes in /hooks` : "")
       + (listFailure
         ? `; \`codex plugin list --json\` did not answer (${listFailure.replace(/^`codex plugin list --json` /, "")}), so versions were read from ${installed.cacheDir}`
@@ -3545,6 +3574,7 @@ function main() {
     return 0;
   }
   if (process.argv[2] === "codex") {
+    if (process.argv[3] === "skill") return codexSkill(process.argv.slice(4));
     require("../src/core/codex-host").run(process.argv.slice(3)).then(code => { process.exitCode = code; });
     return 0;
   }
