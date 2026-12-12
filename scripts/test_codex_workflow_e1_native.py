@@ -125,7 +125,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return {"type": "message", "role": "assistant", "id": f"e1-answer-{count}{suffix}", "phase": phase,
                     "content": [{"type": "output_text", "text": message}]}
 
-        if count == 1:
+        if self.server.upgrade:
+            items = [answer(ATTEMPT)]
+        elif count == 1:
             command = shlex.join([sys.executable, str(self.server.writer), "anchor"])
             items = [{"type": "function_call", "name": "exec_command", "call_id": "e1-writer",
                       "arguments": json.dumps({"cmd": command, "yield_time_ms": 1000})}]
@@ -205,7 +207,7 @@ def stop_host(process):
             process.wait(timeout=5)
 
 
-def run_fixture(binary, mixed_binary=None):
+def run_fixture(binary, mixed_binary=None, upgrade=False):
     # Adopt the intentionally detached fixture grandchild so it can be reaped.
     assert CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
     with ExitStack() as stack:
@@ -223,6 +225,7 @@ def run_fixture(binary, mixed_binary=None):
         control = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler))
         control.admission = Lock()
         control.model_calls = 0
+        control.upgrade = upgrade
         control.frozen = False
         control.writer = writer
         service = Thread(target=control.serve_forever, daemon=True)
@@ -257,6 +260,11 @@ stream_max_retries = 0
 [projects.{json.dumps(str(repo))}]
 trust_level = "trusted"
 """)
+        if upgrade:
+            config = profile / "config.toml"
+            settings = config.read_text().split("[model_providers.isolated]")[1]
+            config.write_text('approval_policy = "on-request"\nsandbox_mode = "workspace-write"\n'
+                              'model = "fixture"\nmodel_provider = "isolated"\n[model_providers.isolated]' + settings)
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         subprocess.run(["node", KEEL, "role", "--set", ROLE], cwd=repo, env=env, check=True,
                        stdout=subprocess.DEVNULL)
@@ -286,7 +294,7 @@ trust_level = "trusted"
             return response["result"]
 
         def cli(action, *args, error=None, keel=KEEL):
-            scope = [] if action == "register" else ["--repo", repo, "--role", ROLE]
+            scope = [] if action in ("register", "upgrade", "rollback-upgrade") else ["--repo", repo, "--role", ROLE]
             response = subprocess.run(["node", keel, "codex", action, *scope, *args, "--json"],
                                       cwd=repo, env=env, text=True, capture_output=True, timeout=22)
             if error is not None:
@@ -296,6 +304,38 @@ trust_level = "trusted"
             return json.loads(response.stdout)
 
         host = start_host(binary, "supported")
+        if upgrade:
+            thread = cli("start", "--socket", alias)["thread"]
+            original = cli("deliver", "--record", "before", "--text", "Return one short report.")
+            until(lambda: cli("status", "--record", "before", "--observe")["observation"]["state"] == "completed")
+            assert cli("capabilities")["state"] == "unsupported"
+            stop_host(host)
+            host = start_host(binary, "before-upgrade")
+            plan = cli("inspect-upgrade", "--thread", thread, "--socket", alias,
+                       "--authority", "isolated-upgrade")
+            assert plan["historyCount"] == 1
+            plan_path = root / "upgrade.json"
+            plan_path.write_text(json.dumps(plan))
+            assert cli("upgrade", "--plan", plan_path)["state"] == "upgraded"
+            assert cli("rollback-upgrade", "--plan", plan_path)["state"] == "rolled-back"
+            assert cli("upgrade", "--plan", plan_path)["state"] == "upgraded"
+            stop_host(host)
+            start_host(binary, "after-upgrade")
+            cap = cli("capabilities")
+            assert cap["state"] == "supported" and cap["registration"] == plan["id"]
+            assert cap["thread"] == thread and cap["worktree"] == str(repo)
+            assert cli("status", "--record", "before")["turn"] == original["turn"]
+            args = ("--record", ATTEMPT, "--text", "Report the result.", "--expect-result",
+                    "--workflow-contract", WIRE, "--registration", plan["id"], "--request-digest", HEX)
+            first = cli("deliver", *args)
+            assert first["thread"] == thread and first["state"] == "delivered"
+            assert cli("deliver", *args)["turn"] == first["turn"]
+            until(lambda: cli("result", "--record", ATTEMPT)["resultObservation"]["state"] == "available")
+            assert control.model_calls == 2
+            emit("upgrade", restarts=2, old_receipt=True, same_thread=True, model_calls=2,
+                 workflow_turns=1, policy=plan["nativePolicy"]["approvalPolicy"])
+            return
+
         native = rpc("thread/start", cwd=str(repo), permissions="e1")
         thread = native["thread"]["id"]
         plan = cli("inspect-registration", "--thread", thread, "--socket", alias,
@@ -456,4 +496,5 @@ trust_level = "trusted"
 if __name__ == "__main__":
     selected = Path(os.environ["KEEL_E1_CODEX_BIN"]).resolve(strict=True)
     incompatible = os.environ.get("KEEL_E1_MIXED_CODEX_BIN")
-    run_fixture(selected, Path(incompatible).resolve(strict=True) if incompatible else None)
+    run_fixture(selected, Path(incompatible).resolve(strict=True) if incompatible else None,
+                upgrade="--upgrade" in sys.argv[1:])

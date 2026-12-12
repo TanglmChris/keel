@@ -114,6 +114,9 @@ Usage:
   keel codex result [--repo <path>] --role <role> --record <attempt-id> [--json]   (read the original workflow attempt result)
   keel codex inspect-registration --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
   keel codex register --plan <json-file> [--json]
+  keel codex inspect-upgrade --repo <path> --role <role> --thread <id> --socket <path> --authority <reference>
+  keel codex upgrade --plan <json-file> [--json]
+  keel codex rollback-upgrade --plan <json-file> [--json]
   keel codex inspect-migration --repo <path> --role <role> --to-socket <path> --authority <reference>
   keel codex migrate --plan <json-file> [--reconcile] [--json]
   keel codex migration-status --plan <json-file> [--json]

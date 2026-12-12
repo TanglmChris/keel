@@ -198,12 +198,15 @@ function workflowRegistration(where, roleName, role) {
   assertNoCompetingRegistration(where, roleName, "codex");
   const bindings = Object.entries(store.readRoles(where.root)).filter(([, name]) => name === roleName);
   if (role.role !== roleName || role.worktree !== where.worktree || !role.thread ||
-      !role.nativePolicy || !SHA256.test(role.registration?.plan ?? "") ||
-      (role.endpointMigrations !== undefined &&
-        (!Array.isArray(role.endpointMigrations) || role.endpointMigrations.length)) ||
+      (role.endpointMigrations !== undefined && !Array.isArray(role.endpointMigrations)) ||
       role.handover || migrationPending(where, roleName) ||
       bindings.length !== 1 || bindings[0][0] !== where.worktree ||
       store.canonicalRole(where.root, roleName) !== roleName) return null;
+  if (role.workflowUpgrades !== undefined) {
+    return require("./codex-onboarding").upgradeId(where, role, WORKFLOW_HOST_VERSION);
+  }
+  if (!role.nativePolicy || !SHA256.test(role.registration?.plan ?? "") ||
+      role.endpointMigrations?.length) return null;
   return role.registration.plan;
 }
 
@@ -516,7 +519,13 @@ function listManagedRoles(where) {
 
 async function run(args) {
   const onboarding = require("./codex-onboarding");
-  if (onboarding.actions.includes(args[0])) return onboarding.run(args, {connect});
+  if (onboarding.actions.includes(args[0])) {
+    const workflowHost = {
+      version: WORKFLOW_HOST_VERSION,
+      identify: async client => codexHostVersion(await initializeClient(client, true)),
+    };
+    return onboarding.run(args, {connect, workflowHost});
+  }
   const managedOwner = require("./managed-role-owner");
   let client;
   let reservation;
@@ -706,7 +715,9 @@ async function run(args) {
       const fd = fs.openSync(candidate, "wx"); fs.closeSync(fd); registrationLock = candidate;
       if (fs.existsSync(file)) throw Error("managed role already exists or creation outcome unknown");
     }
-    if (action === "handover" && recorded?.registration) throw Error("registered frontend handover requires separate successor authorization; no replacement started");
+    if (action === "handover" && (recorded?.registration || recorded?.workflowUpgrades)) {
+      throw Error("registered frontend handover requires separate successor authorization; no replacement started");
+    }
     const savedPolicy = onboarding.policyFor(recorded);
     // Recovery can restore runtimeWorkspaceRoots even for legacy role records.
     const needsExperimentalApi = action === "recover" || requestedReviewer || recorded?.approvalsReviewer || savedPolicy;

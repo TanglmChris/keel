@@ -5,7 +5,9 @@ const crypto = require('node:crypto');
 const {setTimeout: delay} = require('node:timers/promises');
 const store = require('./role-state');
 const managedOwner = require('./managed-role-owner');
-const actions = ['inspect-registration', 'register', 'inspect-migration', 'migrate', 'migration-status'];
+const upgradeActions = ['inspect-upgrade', 'upgrade', 'rollback-upgrade'];
+const actions = ['inspect-registration', 'register', 'inspect-migration', 'migrate', 'migration-status', ...upgradeActions];
+const {migrationPending} = require('./managed-task-result');
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 const digest = value => crypto.createHash('sha256').update(typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(canonical(value))).digest('hex');
 const same = (a, b) => digest(a) === digest(b);
@@ -24,7 +26,10 @@ function policyOf(reply) {
   }
   return result;
 }
-function policyFor(record) { return record?.nativePolicy || record?.endpointMigrations?.at(-1)?.nativePolicy; }
+function policyFor(record) {
+  return record?.nativePolicy || record?.endpointMigrations?.at(-1)?.nativePolicy ||
+    record?.workflowUpgrades?.at(-1)?.nativePolicy;
+}
 function verifyPolicy(reply, expected) {
   if (!same(policyOf(reply), expected)) throw Error('native effective policy mismatch; no policy override attempted');
 }
@@ -75,7 +80,7 @@ async function history(client, thread) {
   } while (cursor);
   return turns;
 }
-async function run(args, {connect}) {
+async function run(args, {connect, workflowHost}) {
   const clients = [], locks = [];
   try {
     const action = args.shift(), options = {};
@@ -93,6 +98,9 @@ async function run(args, {connect}) {
     if (!Number.isInteger(timeout) || timeout < 50 || timeout > 60000) throw Error('timeout must be 50–60000 milliseconds');
     if (['inspect-migration', 'migrate', 'migration-status'].includes(action)) return await migration(action, options, {connect, timeout, clients, locks});
     if (options.reconcile || options['to-socket']) throw Error('migration-only option used for registration');
+    if (upgradeActions.includes(action)) {
+      return await upgrade(action, options, {connect, timeout, clients, locks, workflowHost});
+    }
     let plan, where;
     const applying = action === 'register';
     if (applying) {
@@ -167,7 +175,7 @@ async function inspectSource(client, plan, recorded) {
   const before = (await client.call('thread/read', {threadId: plan.thread, includeTurns: false})).thread;
   verifyThread(before, plan);
   if (before.status.type === 'active') throw Error('source has active work; no handoff attempted');
-  const native = await client.call('thread/resume', {threadId: plan.thread});
+  const native = await client.call('thread/resume', {threadId: plan.thread, excludeTurns: true});
   verifyThread(native.thread, plan);
   const nativePolicy = policyOf(native);
   if (policyFor(recorded)) verifyPolicy(native, policyFor(recorded));
@@ -199,6 +207,115 @@ async function waitForSourceUnload(source, plan, rpcTimeout, waitTimeout) {
   }
   throw Error('source unload timed out before target acquisition');
 }
+// A migration is an endpoint change, never an implicit E1 approval. Retain
+// the audit chain even when a role returns to a previously used socket.
+function upgradeId(where, role, hostVersion) {
+  const plan = role.workflowUpgrades?.at(-1);
+  if (!plan) return null;
+  const {id, ...body} = plan;
+  if (id !== digest(body) || plan.schema !== 'keel-codex-onboarding/v1' ||
+      plan.action !== 'upgrade' || plan.hostVersion !== hostVersion ||
+      plan.root !== where.root || plan.role !== role.role || plan.worktree !== role.worktree ||
+      plan.thread !== role.thread || plan.socket !== role.socket ||
+      plan.migrationsDigest !== digest(role.endpointMigrations ?? []) ||
+      !same(plan.nativePolicy, policyFor(role))) return null;
+  return id;
+}
+
+async function upgrade(action, options, {connect, timeout, clients, locks, workflowHost}) {
+  const inspecting = action === 'inspect-upgrade';
+  const rollback = action === 'rollback-upgrade';
+  const tuple = ['repo', 'role', 'thread', 'socket', 'authority'];
+  let plan;
+  if (inspecting) {
+    if (options.plan || tuple.some(key => !options[key]?.trim())) {
+      throw Error('inspect-upgrade needs explicit --repo --role --thread --socket --authority');
+    }
+    const where = store.requireLocation(path.resolve(options.repo));
+    plan = {schema: 'keel-codex-onboarding/v1', action: 'upgrade', root: where.root,
+      worktree: where.worktree, role: options.role, thread: options.thread,
+      socket: options.socket, authority: options.authority};
+  } else {
+    if (!options.plan || tuple.some(key => options[key])) throw Error(action + ' takes only --plan');
+    plan = loadPlan(options.plan);
+    if (plan.action !== 'upgrade' || !plan.authority?.trim()) throw Error('invalid upgrade plan');
+  }
+  const where = store.requireLocation(plan.worktree);
+  if (where.root !== plan.root || where.worktree !== plan.worktree || !path.isAbsolute(plan.socket)) {
+    throw Error('upgrade repository or socket mismatch');
+  }
+  binding(where, plan.role);
+  locks.push(managedOwner.acquireRegistration(where, plan.role, 'codex'));
+  const directory = path.join(where.root, 'codex-roles');
+  const file = path.join(directory, plan.role + '.json');
+  acquire(path.join(directory, '.registration.lock'), locks);
+  acquire(file + '.lock', locks);
+  const bytes = fs.readFileSync(file);
+  const recorded = JSON.parse(bytes);
+  function verifyOwner() {
+    binding(where, plan.role);
+    unique(where, plan.role, plan.thread, false);
+    managedOwner.assertNoCompetingRegistration(where, plan.role, 'codex');
+    if (recorded.state !== 'managed' || recorded.role !== plan.role ||
+        recorded.worktree !== plan.worktree || recorded.thread !== plan.thread ||
+        recorded.socket !== plan.socket || recorded.handover || migrationPending(where, plan.role) ||
+        !fs.readFileSync(file).equals(bytes)) {
+      throw Error('upgrade ownership or registry changed, incomplete or pending');
+    }
+  }
+  verifyOwner();
+  const {endpointMigrations: migrations = [], workflowUpgrades: upgrades = []} = recorded;
+  if (!Array.isArray(migrations) || !Array.isArray(upgrades) ||
+      (recorded.workflowUpgrades !== undefined && !upgrades.length) ||
+      (migrations.length && (migrations.at(-1)?.toSocket !== plan.socket || !migrations.at(-1)?.nativePolicy))) {
+    throw Error('unverified endpoint generation');
+  }
+  const version = workflowHost.version;
+  const current = upgradeId(where, recorded, version);
+  const report = state => {
+    process.stdout.write(JSON.stringify({state, role: plan.role, thread: plan.thread,
+      socket: plan.socket, plan: plan.id}) + '\n');
+    return 0;
+  };
+  if (!inspecting && !rollback && current === plan.id) return report('already-upgraded');
+  const prior = {...recorded};
+  if (rollback) {
+    if (current !== plan.id) throw Error('rollback requires the active upgrade plan');
+    if (upgrades.length === 1) delete prior.workflowUpgrades;
+    else prior.workflowUpgrades = upgrades.slice(0, -1);
+  } else if (current || (recorded.registration && !migrations.length)) {
+    throw Error('workflow registration already exists');
+  }
+  const registryDigest = digest(prior);
+  const migrationsDigest = digest(migrations);
+  if (!inspecting && (plan.registryDigest !== registryDigest || plan.hostVersion !== version ||
+      plan.migrationsDigest !== migrationsDigest)) throw Error('registry changed since upgrade inspection');
+
+  const client = await connect(plan.socket, timeout);
+  clients.push(client);
+  if (await workflowHost.identify(client) !== version) throw Error('workflow requires Codex ' + version);
+  const snapshot = await inspectSource(client, plan, recorded);
+  const final = (await client.call('thread/read', {threadId: plan.thread, includeTurns: false})).thread;
+  verifyThread(final, plan);
+  if (final.status.type !== 'idle') throw Error('thread no longer idle');
+  if (!matchesHistory(await history(client, plan.thread), snapshot)) {
+    throw Error('thread history changed during upgrade');
+  }
+  verifyOwner();
+  if (inspecting) {
+    const approved = savePlan({...plan, registryDigest, migrationsDigest, hostVersion: version, ...snapshot});
+    process.stdout.write(JSON.stringify(approved) + '\n');
+    return 0;
+  }
+  if (!same(snapshot.nativePolicy, plan.nativePolicy) ||
+      snapshot.historyCount !== plan.historyCount || snapshot.historyDigest !== plan.historyDigest) {
+    throw Error('original policy or history changed since upgrade inspection');
+  }
+  const next = rollback ? prior : {...recorded, workflowUpgrades: [...upgrades, plan]};
+  store.writeJsonAtomic(where, file, next);
+  return report(rollback ? 'rolled-back' : 'upgraded');
+}
+
 async function migration(action, options, context) {
   const {clients, locks} = context;
   const applying = action !== 'inspect-migration';
@@ -322,4 +439,4 @@ async function migration(action, options, context) {
     throw Error(`${error.message}; migration outcome unknown, journal retained; no native rollback claimed`);
   }
 }
-module.exports = {actions, run, policyOf, policyFor, verifyPolicy};
+module.exports = {actions, run, policyOf, policyFor, verifyPolicy, upgradeId};

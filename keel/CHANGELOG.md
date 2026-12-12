@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 6.0.0-rc.6 - Upgrade existing managed Codex roles in place
+
+- Inspect and approve E1 registration on the original quiescent thread, including after a completed endpoint migration (#624).
+- Preserve policy, history and receipts. Withdraw an unused upgrade with the original plan.
+- This prerelease uses the opt-in `retirement` npm channel.
+- Version alignment: the npm package, both native plugin manifests, protocol docs, and this changelog share Keel 6.0.0-rc.6; the OpenSpec dependency pin stays `1.14.0`.
+
 ## 6.0.0-rc.5 - Codex model availability and approval recovery
 
 - Report typed Codex model unavailability independently from generic failures on the original acknowledged workflow attempt (#544).
