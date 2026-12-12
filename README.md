@@ -126,14 +126,15 @@ npm install -g @christang/keel
 keel --version
 codex plugin marketplace add TanglmChris/keel --ref main --sparse .agents/plugins --sparse plugins/keel
 codex plugin add keel@keel-marketplace     # Codex
+codex plugin add keel-hooks@keel-marketplace
 ```
 
 The `--sparse` paths make Codex fetch only the plugin rather than the whole repository, which a
 slow link may not clone within Codex's 30-second limit.
 
-For Codex, review the current hook definitions with `/hooks` in the CLI; installation does not
-grant hook trust. A running Codex session uses an updated plugin at its next hook call, and a
-release that changes the hook definitions needs that review again.
+For Codex, review the two `keel-hooks` commands in `/hooks` before relying on them.
+Routine skills updates leave the separately versioned hook bundle untouched.
+Existing bundled installs require [manual migration](docs/updating.md#codex-hook-migration).
 Use `keel role --set <role>` to bind a worktree. Use `keel codex start --role <role> --repo <worktree>`
 with a reachable Codex app-server endpoint. The workflow submits work with `keel codex deliver`.
 `keel codex handover` retains a note and creates a successor only after the role is idle;

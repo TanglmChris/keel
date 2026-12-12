@@ -1,5 +1,9 @@
 # Keel Changelog
 
+## Unreleased
+
+- Separate Codex hook approval from routine skills releases. Bundled Codex installs require [manual migration](../docs/updating.md#codex-hook-migration). The independent `keel-hooks` plugin starts at 1.0.0.
+
 ## 6.0.0-rc.6 - Upgrade existing managed Codex roles in place
 
 - Inspect and approve E1 registration on the original quiescent thread, including after a completed endpoint migration (#624).

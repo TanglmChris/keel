@@ -181,7 +181,10 @@ function pluginManifest() {
       const manifest = dir
         ? path.join(__dirname, "..", dir, "plugin.json")
         : path.join(__dirname, "..", "plugin.json");
-      const value = JSON.parse(fs.readFileSync(manifest, "utf8")).version;
+      const metadata = JSON.parse(fs.readFileSync(manifest, "utf8"));
+      // The standalone Codex hooks have their own lifecycle, independent of the CLI.
+      if (metadata.name === "keel-hooks") return { version: null, remedy };
+      const value = metadata.version;
       if (typeof value === "string" && value.trim()) {
         return { version: value.trim(), remedy };
       }

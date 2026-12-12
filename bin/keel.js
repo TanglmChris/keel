@@ -140,7 +140,8 @@ Defaults:
   repo defaults to the current working directory.
   target defaults to claude. dsh is DSH (DeepSeek Harness) and agy is Google Antigravity (AGY); both share Codex's repository surface (AGENTS.md and .agents/skills).
   --update refreshes the global keel CLI and the Claude and Codex plugins it
-  finds installed, not project protocol files.
+  finds installed, not project protocol files. Bundled Codex plugins need manual
+  migration. Independent Codex hooks stay at their reviewed version.
   update source defaults to ${DEFAULT_UPDATE_SOURCE}.
 
 Project layout:
@@ -1073,9 +1074,9 @@ function codexKeel(executable) {
   };
 }
 
-function readOrNull(file) {
+function codexManifest(root) {
   try {
-    return fs.readFileSync(file);
+    return JSON.parse(fs.readFileSync(path.join(root, ".codex-plugin", "plugin.json"), "utf8"));
   } catch {
     return null;
   }
@@ -1258,7 +1259,7 @@ function updateCodexPlugin(options) {
   // update runs from that state, and every later read comes from the cache,
   // because a query that just hung would most likely hang again.
   let listFailure = null;
-  if (queried && queried.failed && !options.dryRun) {
+  if (queried && queried.failed) {
     const fromDisk = codexKeelFromDisk(codexHome, "keel-marketplace");
     if (fromDisk) {
       listFailure = queried.failed;
@@ -1269,6 +1270,18 @@ function updateCodexPlugin(options) {
   const id = installed ? installed.id : "keel@keel-marketplace";
   const market = installed ? installed.market : "keel-marketplace";
   const steps = [["plugin", "marketplace", "upgrade", market], ["plugin", "add", id]];
+  // Only the explicit empty inline declaration disables default hook discovery.
+  // Inspect the installed cache before any refresh, including the timeout path.
+  const cache = path.join(codexHome, "plugins", "cache", market);
+  const current = installed?.version && codexManifest(path.join(cache, "keel", installed.version));
+  const split = current?.name === "keel" && JSON.stringify(current.hooks) === '{"hooks":{}}';
+  if (installed && !split) {
+    updateLine(component, "manual",
+      "bundled or unverified Codex installation preserved. Pause writes, migrate manually to "
+      + "`keel-hooks@" + market + "` and `" + id + "`, then review both checks in /hooks. See docs/updating.md"
+      + (listFailure ? "; plugin list did not answer" : ""));
+    return true;
+  }
   if (options.dryRun) {
     for (const args of steps) process.stdout.write(`keel: would run codex ${args.join(" ")}\n`);
     return true;
@@ -1306,27 +1319,11 @@ function updateCodexPlugin(options) {
     );
     return false;
   }
-  // Codex re-reads hook definitions at every call and trusts them by hash, so
-  // a changed definition stops running until the owner reviews it. Compared
-  // before `plugin add`, which deletes the old install's directory.
-  const oldHooks = installed.version
-    ? readOrNull(path.join(codexHome, "plugins", "cache", market, "keel", installed.version, "hooks", "codex.json"))
-    : null;
-  let newHooks = null;
-  if (!listFailure) {
-    const upgraded = codexKeel(executable);
-    if (upgraded && upgraded.failed) {
-      updateLine(component, "failed", `${upgraded.failed} after the marketplace refresh`);
-      return false;
-    }
-    newHooks = upgraded && upgraded.path ? readOrNull(path.join(upgraded.path, "hooks", "codex.json")) : null;
-  }
   if (!runHostSteps(component, "codex", executable, [steps[1]])) return false;
   let after;
   if (listFailure) {
     const version = codexCacheVersion(installed.cacheDir);
     after = version ? { version } : null;
-    if (version) newHooks = readOrNull(path.join(installed.cacheDir, version, "hooks", "codex.json"));
   } else {
     after = codexKeel(executable);
     if (after && after.failed) {
@@ -1334,12 +1331,19 @@ function updateCodexPlugin(options) {
       return false;
     }
   }
-  const hooksChanged = oldHooks && newHooks && !oldHooks.equals(newHooks);
+  // A new hooks release is a separate owner decision. Never update it implicitly.
+  const hookCache = path.join(cache, "keel-hooks");
+  const version = codexCacheVersion(hookCache);
+  const hooks = version && codexManifest(path.join(hookCache, version));
+  const source = after?.path || (after?.version && path.join(cache, "keel", after.version));
+  const offered = source && codexManifest(path.join(source, "codex-hooks"));
+  const review = hooks?.name !== "keel-hooks" || !hooks.version
+    || (offered?.version && offered.version !== hooks.version);
   updateLine(
     component,
     versionChange(installed.version, after && after.version),
-    "running sessions use it at their next hook call"
-      + (hooksChanged ? "; its hook definitions changed, so Codex will ask you to review them in /hooks before they run" : "")
+    "skills refresh in a fresh session. Independent hooks unchanged"
+      + (review ? `; check keel-hooks@${market} manually and review changes in /hooks` : "")
       + (listFailure
         ? `; \`codex plugin list --json\` did not answer (${listFailure.replace(/^`codex plugin list --json` /, "")}), so versions were read from ${installed.cacheDir}`
         : "")

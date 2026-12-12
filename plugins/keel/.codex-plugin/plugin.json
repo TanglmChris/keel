@@ -15,7 +15,7 @@
     "discipline"
   ],
   "skills": "./skills/",
-  "hooks": "./hooks/codex.json",
+  "hooks": {"hooks": {}},
   "interface": {
     "displayName": "Keel",
     "shortDescription": "OpenSpec execution discipline for coding agents",

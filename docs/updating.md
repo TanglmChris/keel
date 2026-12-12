@@ -1,6 +1,9 @@
 # Updating Keel
 
-A Keel release reaches a machine in five places: the global `keel` CLI, the Claude Code plugin, the Codex plugin, any local Google Antigravity (AGY) plugin mount, and each project's protocol block and overlays. As of 5.89.0, one command updates the first three, and as of 5.232.0 it also prints a read-only notice when AGY mounts the Keel plugin. The project protocol catches up in each project's own next session.
+The global CLI, Claude plugin and Codex skills follow the Keel product version.
+Codex hooks have an independent release and approval cycle. If you have the
+bundled Codex plugin, read [the migration steps](#codex-hook-migration) first.
+AGY mounts receive a read-only notice. Project protocols refresh separately.
 
 ## Updating to a release that retires coordination
 
@@ -19,13 +22,13 @@ stay in the Git common directory. Git branch locks continue through
 keel --update
 ```
 
-It updates the global CLI, then the Keel plugin of each host it finds installed, through that host's own commands:
+It updates the CLI and installed host components through their native commands. A bundled Codex install stays in place for manual migration.
 
 | Component | Commands it runs | Takes effect |
 | --- | --- | --- |
 | CLI | `npm pack @christang/keel`, `npm install -g <tarball>` | the next command that runs `keel` |
 | Claude plugin | `claude plugin marketplace update keel-marketplace`, `claude plugin update keel@keel-marketplace` | a running session's next hook call; its skills after `/reload-plugins` |
-| Codex plugin | `codex plugin marketplace upgrade keel-marketplace`, `codex plugin add keel@keel-marketplace` | a running session's next hook call |
+| Codex plugin | `codex plugin marketplace upgrade keel-marketplace`, `codex plugin add keel@keel-marketplace` | skills in a new session after migration |
 | AGY plugin | read-only notice only (never modifies `~/.gemini/config/`); update your Keel plugin checkout or reinstall via `agy plugin` | the next AGY session start |
 
 Each component prints one line, `keel update: <component>: <status> - <detail>`, where the status is one of:
@@ -35,7 +38,7 @@ Each component prints one line, `keel update: <component>: <status> - <detail>`,
 - `pending`: the Claude plugin update asked for a version the npm registry you reach does not serve yet — `claude plugin update` failed with `E404 No match found for version X` and `npm view @christang/keel version` answers an older one. The line names both versions and asks you to rerun `keel --update` in a few minutes; it does not fail the command (#421);
 - `failed`: the command that failed and why — its exit status and, when the host wrote any, its last line of error output (#359) — which also makes `keel --update` exit nonzero.
 
-When `codex plugin list --json` times out twice, `keel --update` no longer stops there (#412, 5.174.0): it reads Codex's own state — the `[marketplaces.keel-marketplace]` source in `$CODEX_HOME/config.toml` and the version under `$CODEX_HOME/plugins/cache/keel-marketplace/keel/` — and, when they show Keel installed from a Git marketplace, runs the upgrade and `plugin add` as usual. The Codex line says the list query did not answer and names the cache it read.
+When `codex plugin list --json` times out twice, `keel --update` no longer stops there (#412, 5.174.0): it reads Codex's own state — the `[marketplaces.keel-marketplace]` source in `$CODEX_HOME/config.toml` and the version under `$CODEX_HOME/plugins/cache/keel-marketplace/keel/` — and, when they show Keel installed from a Git marketplace, runs the upgrade and `plugin add` only for a verified skills-only install. The Codex line says the list query did not answer and names the cache it read.
 
 Right after a release, the npm registry you reach can take a few minutes to serve the new version (#421). A release is created only once registry.npmjs.org serves its version, but a proxy or mirror may still lag behind it. The Claude plugin line then reads `pending` rather than `failed`; run `keel --update` again a few minutes later. An E404 for a version the registry already serves, or one `npm view` cannot check, is still `failed`.
 
@@ -46,12 +49,31 @@ The Claude marketplace refresh is retried once when it fails, as the Codex one i
 Three cases need you:
 - **A Codex marketplace that is a local path.** `codex plugin marketplace upgrade` refreshes Git marketplaces only, and a local one follows whatever branch its checkout is on. The Codex line then reads `manual` and names the commands that make it upgradable: `codex plugin marketplace remove keel-marketplace`, then `codex plugin marketplace add TanglmChris/keel --ref main --sparse .agents/plugins --sparse plugins/keel`. Keel does not re-point it.
 - **A Codex marketplace refresh that keeps failing.** Codex clones a Git marketplace with a fixed 30-second limit, and a slow or proxied link may not clone the whole repository in time (#329). `keel --update` retries the refresh once; if it fails again, the Codex line reads `failed` and names the remedy: add `sparse_paths = [".agents/plugins", "plugins/keel"]` under `[marketplaces.keel-marketplace]` in the Codex `config.toml`, so the refresh fetches only the plugin. A marketplace added with `--sparse .agents/plugins --sparse plugins/keel` already has it.
-- **Changed Codex hook definitions.** Codex trusts each hook by the hash of its definition. When a release changes `hooks/codex.json`, the Codex line says so, and those hooks do not run until you review them in `/hooks`.
+- **Codex hook review.** Codex 0.177.3 verifies plugin contents at execution. A version stamp in an integrated plugin can invalidate approval even when the command stays identical. The independent `keel-hooks` plugin has its own version and contains only its manifest, hook configuration and runtime scripts.
+
+## Codex hook migration
+
+Use a release containing both marketplace entries. Before switching from a bundled release, install the matching new CLI directly. An older updater cannot enforce the migration pause. The new `keel --update` preserves a bundled or unverified installation for manual migration, including when listing falls back to the cache. The CLI and Claude updates proceed independently.
+
+1. Pause writes and pushes. Save the old marketplace reference and plugin version. Keep the old installation if either new entry is unavailable.
+2. Refresh the Git marketplace and verify both entries with `codex plugin list`. A local marketplace needs a checkout containing the split. Keep the original sparse paths.
+3. Install the independent hooks first, then replace the bundled plugin with the skills release. Avoid running any tasks while both providers are present.
+
+```sh
+codex plugin marketplace upgrade keel-marketplace
+codex plugin list
+codex plugin add keel-hooks@keel-marketplace
+codex plugin add keel@keel-marketplace
+```
+
+4. Open a fresh session and use `/hooks` to inspect the source and approve the two hooks below. Verify one of each, with no duplicate from `keel`, before resuming work. If migration fails, keep writes paused. Restore the previous marketplace reference and bundled version, remove the separate plugin with `codex plugin remove keel-hooks@keel-marketplace` and recheck approval.
+
+Routine updates now refresh only skills on Codex. To take a new hook release, review the bundle changes, explicitly run `codex plugin add keel-hooks@keel-marketplace` after marketplace refresh and review it in `/hooks`. Keel never grants trust. For maintainers, keep the standalone scripts byte-identical to their shared sources and bump the independent manifest version when the bundle changes.
 
 ## Review Keel hooks in Codex
 
 In `/hooks`, select the event and inspect the hook's source and command. Find
-`keel@keel-marketplace` as the plugin source and match the command suffix
+`keel-hooks@keel-marketplace` as the plugin source and match the command suffix
 below. Codex 0.171.0 displays these labels on the hook rows. The plugin may be
 installed at a different path on each machine.
 
@@ -89,13 +111,13 @@ The refresh brings the overlays of every target the project carries forward, not
 | --- | --- | --- |
 | New session | Loads the installed plugin. | Loads the installed plugin. |
 | Resume | A resumed session is a new process and loads the installed plugin (not separately probed). | A resumed thread's next hook runs the installed plugin, as the next row shows. |
-| Next hook call in a running session | From 5.89.0, each Keel hook hands the event to the newest installed copy of itself with the same major version. A session loaded before 5.89.0 keeps its loaded hooks. | Runs the installed plugin: Codex resolves the plugin root at every hook call [1]. |
+| Next hook call in a running session | From 5.89.0, each Keel hook hands the event to the newest installed copy of itself with the same major version. A session loaded before 5.89.0 keeps its loaded hooks. | Skills updates leave the installed hook bundle in place. Verify hook upgrades in a fresh session. |
 | Compact, clear | Fires SessionStart, which hands off as in the row above. Before 5.89.0 it ran the loaded version (#172). | Same as the next hook call. |
 | Skills | Stay at the loaded version until `/reload-plugins`, a new session, or a restart (see below). After a hand-off, SessionStart says so in one line, and only when they changed. | Not probed. |
 | Write guard during a task | Keeps the loaded guard while `keel/guard.json` exists, and hands off on the first check after it is cleared. | Switches at the next call, which the host decides. The decision depends only on the `keel-write-guard/v1` manifest, and an unknown schema fails closed. |
-| Old version directory | Kept, so a loaded session's scripts keep working. | Deleted on upgrade, which does not matter because hooks are resolved per call [1]. |
+| Old version directory | Kept, so a loaded session's scripts keep working. | The skills cache can be replaced independently of the hooks cache. |
 
-[1] Measured with codex-cli 0.159.3 on 2026-10-03 and recorded on [#204](https://github.com/TanglmChris/keel/issues/204):
+Historical behavior before bundle fingerprinting, measured with codex-cli 0.159.3 on 2026-10-03 and recorded on [#204](https://github.com/TanglmChris/keel/issues/204):
 - In one long-lived `codex app-server`, a thread's next hook after `codex plugin add` of a newer version ran that version from its new directory.
 - The old directory had been deleted.
 - Both hooks stayed trusted, because their definitions had not changed.
