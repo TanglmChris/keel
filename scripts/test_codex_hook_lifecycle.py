@@ -1,8 +1,7 @@
 """Check the actual Codex plugin trust boundary without using personal state."""
 from contextlib import contextmanager
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from test_codex_workflow_e1_native import FixtureHandler
 import json
 import os
 from pathlib import Path
@@ -14,8 +13,11 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class Model(FixtureHandler):
+class Model(BaseHTTPRequestHandler):
     """Only the model is simulated. The real host executes the CLI."""
+    def log_message(self, *_):
+        pass
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path != "/v1/responses":
@@ -34,8 +36,12 @@ class Model(FixtureHandler):
         events = [dict(type="response.created", response=response),
                   dict(type="response.output_item.done", item=item),
                   dict(type="response.completed", response=response)]
-        self.reply(200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events),
-                   "text/event-stream")
+        body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def check():
