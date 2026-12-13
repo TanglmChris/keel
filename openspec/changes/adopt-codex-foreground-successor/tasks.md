@@ -29,7 +29,7 @@
     - M1: CLI verified thread and generation without resume. The adoption check rejected active, foreign, wrong worktree and changed policy. Confirmation retained the original receipt and rejected omitted and old generations before a native turn.
     - M1.red: The public doctor failed with Unknown option --thread.
     - M1.green: Role adoption test passed with the exact confirmed successor and current generation delivery.
-    - M2: All 34 tests in scripts/test_codex_host.js passed. Three bilingual CLI and guide checks and strict change validation passed.
+    - M2: All 34 tests in scripts/test_codex_host.js passed. Three bilingual CLI and guide checks and strict change validation passed. Isolated real Codex 0.177.4 with a loopback model adopted the current-account thread at generation 1 and refused generation 0 before model execution.
     - Review:
       - Status: pass
       - Acceptance check: Same-host takeovers retained native settings and original result IDs in the public CLI fixture.

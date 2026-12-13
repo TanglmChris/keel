@@ -1,6 +1,6 @@
 ## 1. Coordinate reviewed protocol upgrades across worktrees
 
-- [ ] 1.1 Apply one reviewed patch through the eligible lifecycle and CLI paths
+- [x] 1.1 Apply one reviewed patch through the eligible lifecycle and CLI paths
   - Covers:
     - F1
     - F2
@@ -31,16 +31,16 @@
     - M3 (regression): npm test verifies integrated candidate, host adapters and packaging, including the independent hook manifest.
   - Evidence:
     - Contract: keel-task-capsule/v1 sha256:e33b421d317b44f3bd4ba741c4f406c46ac8c44cc26cdeecaa8cd7464669645a (keel 6.1.0)
-    - M1: pending
-    - M1.red: pending
-    - M1.green: pending
-    - M2: pending
-    - M3: pending
+    - M1: reviewed-protocol-upgrade passed. Two linked checkouts used one reviewed patch. Pinned, detached, dirty, guarded and conflicting worktrees deferred. A retry recovered the applied receipt and rollback preserved later edits.
+    - M1.red: Public protocol status failed with repo path was provided more than once before the protocol command existed.
+    - M1.green: reviewed-protocol-upgrade passed through concurrent compact and resume, repeated startup, custom branch guidance, multi-file patching and rollback.
+    - M2: Legacy protocol and runtime drift scenarios and strict change validation passed. Isolated real Codex 0.177.4 applied the reviewed patch at trusted SessionStart. Its next new session read the revised AGENTS.md in the actual native request.
+    - M3: npm test -- --jobs 10 passed baseline plus 305 scenarios in an independent local checkout with the exact staged 0f346141 candidate diff.
     - Review:
-      - Status: pending
-      - Acceptance check: pending
-      - Scope check: pending
-      - Findings: pending
+      - Status: pass
+      - Acceptance check: Public CLI and real Codex verified automatic application and effective disk versus session evidence. Linked Git checkout fixtures exercised refusal and recovery.
+      - Scope check: Independently reviewed the 0f346141 Git diff against declared paths. Baseline packaging required tracked test files, absolute validation imports and both README entries.
+      - Findings: Resolved here: M1. Resolved here: M3.
     - Blocker: none
     - Reauthorizations: none
 
