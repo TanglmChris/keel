@@ -1,6 +1,6 @@
 # Keel Repository Project Conventions (Background & Rationale)
 
-Detailed rationale, examples, and historical context behind the binding project conventions in [AGENTS.md](../AGENTS.md#project-conventions). Every binding rule stays in `AGENTS.md`; this file preserves background anecdotes and worked examples without consuming resident rule budget.
+Detailed rationale, examples, and historical context behind the binding project conventions in [AGENTS.md](../AGENTS.md#project-conventions). Project conventions stay resident. Full execution and conditional operations follow the linked rules in the managed block. See [Full execution](keel-full-execution.md) and [conditional operations](keel-conditional-operations.md). This file preserves background anecdotes and worked examples without consuming resident rule budget.
 
 ## Follow-up Ownership & Tracking
 

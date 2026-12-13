@@ -378,18 +378,15 @@ def validate_tasks_template_red_green_example_scenario() -> int:
         return 1
 
     source = shipped.read_text(encoding="utf-8")
-    red_green = [
-        block
-        for block in re.split(r"^## ", source, flags=re.MULTILINE)
-        if re.search(r"^\s*-\s*Strategy:\s*(vertical-tdd|regression-first)", block, re.M)
-    ]
-    if not red_green:
+    # Keep the alternative out of the live checklist. Exercise it by
+    # substituting the illustrated Verify and Evidence into the same task.
+    group = source.partition("<!-- Red-green example\n")[2].partition("-->")[0]
+    if not re.search(r"^\s*-\s*Strategy:\s*(vertical-tdd|regression-first)", group, re.M):
         report(
             "tasks-template-red-green-example: the template defines no task "
             "group with a red-green strategy, so it still only describes one."
         )
         return 1
-    group = red_green[0]
     untagged = re.findall(r"^\s*-\s*(M[1-9]\d*):\s*(?!pending)", group, re.M)
     tagged = re.findall(r"^\s*-\s*(M[1-9]\d*)\s*\([^)]*regression[^)]*\):", group, re.M)
     if not untagged:
@@ -422,7 +419,8 @@ def validate_tasks_template_red_green_example_scenario() -> int:
 
     # Gating the filled template is what keeps the example from drifting from
     # the rule it illustrates.
-    filled = fill_template_slots(source)
+    default = fill_template_slots(source)
+    filled = default.split("  - Verify:", 1)[0] + group + "\n## Invalidates" + default.split("## Invalidates", 1)[1]
     with tempfile.TemporaryDirectory(prefix="keel-tasks-template-") as raw:
         repo = Path(raw)
         write_text(repo / "openspec/changes/from-template/tasks.md", filled)
@@ -1297,6 +1295,8 @@ def validate_native_capabilities_unrestricted_scenario() -> int:
     label = "native-capabilities-unrestricted"
     surfaces = [
         ROOT / "AGENTS.md",
+        ROOT / "docs/keel-full-execution.md",
+        ROOT / "docs/keel-conditional-operations.md",
         ROOT / "assets/bootstrap/AGENTS.md",
         ROOT / "assets/openspec/schemas/keel-spec-driven/schema.yaml",
         ROOT / "openspec/schemas/keel-spec-driven/schema.yaml",

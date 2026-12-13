@@ -378,7 +378,57 @@ def strip_template_checksum(content: str) -> tuple[str, str | None]:
     return "".join(kept), checksum
 
 
+# First decision points in the maintainer checkout. Consumer bootstrap has
+# its own checks. An anchor in another section cannot rescue a late rule.
+_RESIDENT = "AGENTS.md"
+_FULL = "docs/keel-full-execution.md"
+_CONDITIONAL = "docs/keel-conditional-operations.md"
+INSTRUCTION_ROUTES = {
+    (_RESIDENT, "Session Start"): ("keel context", "protocol version", "protocol-refresh"),
+    (_RESIDENT, "Full/Lite routing"): ("reversible Lite", "Hardware requires Full", "CDC"),
+    (_RESIDENT, "Full mode"): (f"Before Full work read [Full rules]({_FULL})",
+                              "openspec-apply-change", "src/skills", "task-start --record"),
+    (_RESIDENT, "Execution boundary"): (
+        f"Before external CLIs (agy, codex, dsh), setup or unattended work read [conditional rules]({_CONDITIONAL})",
+        "starting list", "inside Touch", "Hard-stop", "standing authorization"),
+    (_RESIDENT, "Unattended runs"): ("issue number", "may not merge"),
+    (_RESIDENT, "User-facing communication"): ("structured-choice surface", "owner_language:"),
+    (_RESIDENT, "Follow-up Ownership"): ("Durable owner:", "executor_tier: high"),
+    (_FULL, "Authoring"): ("precedents:", "keel-task-capsule/v1"),
+    (_FULL, "Task contract discipline"): ("repo-action", "contract edit"),
+    (_FULL, "Expectation alignment"): ("Task Authoring Gate", "Slice Start Gate"),
+    (_FULL, "Coupled execution"): ("Coupling: required", "candidate"),
+    (_FULL, "Execution boundary"): ("hard-stop", "last-green"),
+    (_FULL, "Completion gates"): ("Invalidates", "change-close", "fingerprint"),
+    (_RESIDENT, "Verification"): ("Strategy: behavior", "review-checklist", "task-complete"),
+    (_FULL, "Verification discipline"): (
+        "Strategy: behavior", "regression-first", "equivalence", "evidence-first", "Detects:",
+        "hardware", "permissions", "safety", "review-checklist", "unexplained failures"),
+    (_FULL, "Follow-up Ownership"): ("Discard reason:", "keel/CHANGELOG.md"),
+    (_CONDITIONAL, "Before using an external CLI"): ("egress_deny", "keel agents brief"),
+    (_CONDITIONAL, "Before configuring delivery"): ("delivery: skills", "manual"),
+    (_CONDITIONAL, "Unattended runs"): ("keel triage", "admits nothing"),
+    (_CONDITIONAL, "preflight"): ("explicit user approval", "keel --init"),
+}
+
+
+def validate_instruction_routes(root: Path) -> list[str]:
+    errors = []
+    for (path, heading), anchors in INSTRUCTION_ROUTES.items():
+        file = root / path
+        if not file.is_file():
+            errors.append(f"missing instruction file: {path}")
+            continue
+        section = file.read_text(encoding="utf-8").partition(f"## {heading}\n")[2].split("\n## ", 1)[0]
+        for anchor in anchors:
+            if anchor not in section:
+                errors.append(f"{path} / {heading} missing: {anchor}")
+    return errors
+
+
 def validate_resident_blocks(errors: list[str], root: Path = ROOT) -> None:
+    if root == ROOT:
+        errors.extend(validate_instruction_routes(root))
     for block in RESIDENT_BLOCKS:
         path = root / block["path"]
         if not path.is_file():
@@ -506,7 +556,8 @@ def validate_openspec_schema(errors: list[str]) -> None:
             "Covers:",
             "Touch:",
             "Verify:",
-            "Strategy:",
+            "Strategy: behavior",
+            "task-start --record",
             "M1:",
             "Evidence:",
             "- Contract: pending",

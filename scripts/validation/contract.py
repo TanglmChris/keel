@@ -906,6 +906,67 @@ def validate_record_derives_skeleton_scenario() -> int:
             )
             return result.returncode, json.loads(result.stdout)
 
+        # A task may omit the entire record. Only the explicit start writes it.
+        neighbor = fixture[fixture.index("- [ ]"):].replace("1.1 ", "1.2 ")
+        compact = no_evidence.replace("Strategy: evidence-first", "Strategy: behavior")
+        command = "keel gate task-start --change demo --task 1.1 --record"
+        write_text(tasks, compact + neighbor)
+        before = snapshot_files(repo)
+        view = json.loads(run_keel(repo, "context", "--change", "demo", "--json").stdout)
+        shown = run_keel(repo, "context", "--change", "demo").stdout
+        code, plain = record("--no-guard")
+        if view.get("nextAction") != {"kind": "task-start", "command": command}:
+            report(f"{label} unexpected JSON recording advice: {view}")
+            return 1
+        if command not in shown:
+            report(f"{label} missing recording command: {shown}")
+            return 1
+        if code == 0:
+            report(f"{label} plain start accepted a missing record.")
+            return 1
+        if "--record" not in problem_text(plain):
+            report(f"{label} missing recording hint: {problem_text(plain)}")
+            return 1
+        if snapshot_files(repo) != before:
+            report(f"{label} preview or refused start wrote files.")
+            return 1
+        code, started = record("--record", "--no-guard")
+        generated = tasks.read_text(encoding="utf-8")
+        refreshed = json.loads(run_keel(repo, "context", "--change", "demo", "--json").stdout)
+        if code:
+            report(f"{label} compact start refused: {started}")
+            return 1
+        if not generated.endswith(neighbor):
+            report(f"{label} recording changed a neighbor.")
+            return 1
+        if refreshed["nextAction"].get("command") != command.removesuffix(" --record"):
+            report(f"{label} context did not refresh: {refreshed}")
+            return 1
+        write_text(tasks, fixture.replace("Strategy: evidence-first", "Strategy: behavior"))
+        code, scaffolded = record("--no-guard")
+        if code:
+            report(f"{label} explicit scaffold refused: {scaffolded}")
+            return 1
+        if scaffolded["contract"]["fingerprint"] != started["contract"]["fingerprint"]:
+            report(f"{label} derived and explicit records disagree.")
+            return 1
+        for bad in (
+            compact.replace("    - Strategy: behavior\n", ""),
+            compact.replace("## Invalidates", "## Other"),
+            compact.replace("E1: Public behavior passes.", "Q1"),
+            compact + "  - Evidence:\n    - Contract: pending\n",
+            compact + "  - Evidence: broken\n",
+            generated.replace("src/feature.js", "src/changed.js", 1),
+        ):
+            write_text(tasks, bad)
+            blocked = json.loads(run_keel(repo, "context", "--change", "demo", "--json").stdout)
+            if blocked["status"] != "blocked":
+                report(f"{label} invalid task did not block: {blocked}")
+                return 1
+            if tasks.read_text(encoding="utf-8") != bad:
+                report(f"{label} invalid task was changed.")
+                return 1
+
         write_text(tasks, red_green)
         code, payload = record("--record", "--no-guard")
         if code != 0:
@@ -9040,7 +9101,8 @@ def validate_compact_task_authoring_scenario() -> int:
         "- Covers:",
         "- Touch:",
         "- Verify:",
-        "- Strategy: <strategy>",
+        "- Strategy: behavior",
+        "task-start --record",
         "- M1:",
         "- Evidence:",
         "- Contract: pending",
@@ -9083,6 +9145,26 @@ def validate_compact_task_authoring_scenario() -> int:
         repo = Path(raw_tmp) / "fixture"
         repo.mkdir()
         tasks_path = repo / "openspec/changes/demo/tasks.md"
+        write_text(tasks_path, stripped_template)
+        view = json.loads(run_keel(repo, "context", "--change", "demo", "--json").stdout)
+        expected = "keel gate task-start --change demo --task 1.1 --record"
+        if "  - Evidence:" in stripped_template:
+            report("compact-task-authoring: a fresh task still includes an Evidence block.")
+            return 1
+        if view["nextAction"].get("command") != expected:
+            report(f"compact-task-authoring: incorrect recording advice: {view}")
+            return 1
+        started = run_keel(repo, *expected.split()[1:], "--no-guard")
+        content = tasks_path.read_text(encoding="utf-8")
+        if started.returncode:
+            report(f"compact-task-authoring: recorded example failed: {started.stdout}")
+            return 1
+        if "M1: pending" not in content:
+            report("compact-task-authoring: no M1 result slot.")
+            return 1
+        if "M1.red" in content:
+            report("compact-task-authoring: unexpected M1.red slot.")
+            return 1
         fingerprints = {}
         for label, fixture in (
             ("compact", task_capsule_compact_fixture()),
@@ -10910,6 +10992,49 @@ def validate_strategy_is_declared_scenario() -> int:
     label = "a-strategy-is-declared"
     with tempfile.TemporaryDirectory(prefix="keel-strategy-") as raw:
         root = Path(raw)
+
+        repo = root / "behavior"
+        tasks = repo / "openspec/changes/demo/tasks.md"
+        write_gate_fixture(repo, strategy_probe_task(strategy="behavior").replace(
+            "    - M1: pending\n", ""
+        ))
+        args = ("--change", "demo", "--task", "1.1")
+        start = run_keel(repo, "gate", "task-start", *args, "--record", "--no-guard")
+        recorded = tasks.read_text(encoding="utf-8")
+        if start.returncode:
+            report(f"{label}: behavior start refused: {start.stdout}")
+            return 1
+        if recorded.count("M1: pending") != 1:
+            report(f"{label}: behavior needs exactly one bare result.")
+            return 1
+        for slot in ("M1.red", "M1.green"):
+            if slot in recorded:
+                report(f"{label}: behavior generated an unexpected {slot} slot.")
+                return 1
+        if "red-green" in start.stdout:
+            report(f"{label}: unexpected red-green warning: {start.stdout}")
+            return 1
+        proven = recorded.replace("M1: pending", "M1: node test.js printed the new option.")
+        for candidate, expected in (
+            (recorded, False),
+            (proven.replace("Status: pass", "Status: pending"), False),
+            (proven, True),
+        ):
+            write_text(tasks, candidate)
+            result = run_keel(repo, "gate", "task-complete", *args)
+            if (result.returncode == 0) != expected:
+                report(f"{label}: unexpected behavior completion: {result.stdout}")
+                return 1
+
+        invalid = strategy_probe_start(root, "behavior-red", strategy_probe_task(
+            strategy="behavior", commands=("M1: node test.js Fails with: `boom`",),
+        ))
+        if invalid.get("status") != "fail":
+            report(f"{label}: behavior accepted a red-only signature: {problem_text(invalid)}")
+            return 1
+        if "signature-without-red" not in problem_codes(invalid):
+            report(f"{label}: incorrect signature diagnostic: {problem_codes(invalid)}")
+            return 1
 
         missing = strategy_probe_start(
             root, "missing", strategy_probe_task(strategy=None)
@@ -13605,7 +13730,7 @@ def validate_an_equivalence_claim_names_its_base_scenario() -> int:
             "the move"
         )
 
-        def escape_fixture(name: str, *, sibling: str | None) -> dict:
+        def escape_fixture(name: str, *, sibling: str | None, strategy: str = "vertical-tdd") -> dict:
             repo = (root / name).resolve()
             repo.mkdir()
             git(repo, "init", "-q")
@@ -13620,7 +13745,7 @@ def validate_an_equivalence_claim_names_its_base_scenario() -> int:
                     "  - Read:\n    - README.md\n"
                     "  - Touch:\n    - src/other.js\n"
                     "  - Verify:\n"
-                    "    - Strategy: vertical-tdd\n"
+                    f"    - Strategy: {strategy}\n"
                     "    - M1: node test.js asserts the new behavior\n"
                     "  - Autonomy boundary:\n"
                     "    - Default: hard-stop\n"
@@ -13685,6 +13810,10 @@ def validate_an_equivalence_claim_names_its_base_scenario() -> int:
 
         # M2 of 1.2 — the guard is satisfied by coverage of the entry it
         # objected to, and not by a red-green task merely existing in the change.
+        payload = escape_fixture("escape-behavior", sibling=covered, strategy="behavior")
+        if "equivalence-covers-added-behavior" not in problem_codes(payload):
+            report(f"{label}: behavior must not replace a required red-green sibling.")
+            return 1
         payload = escape_fixture("escape-sibling", sibling=covered)
         if payload.get("status") != "pass":
             report(

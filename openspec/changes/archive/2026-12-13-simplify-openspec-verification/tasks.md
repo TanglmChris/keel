@@ -1,0 +1,165 @@
+## 1. 让门禁识别精简任务
+
+- [x] 1.1 接受显式 behavior 并保持既有策略的证据要求
+  - Covers:
+    - F1
+    - D1
+    - keel-task-capsule / Explicit behavior strategy preserves observable proof
+  - Touch:
+    - src/core/task-contract.js
+    - src/core/gates.js
+    - scripts/validation/contract.py
+    - scripts/validation/docs.py
+    - src/skills/tdd-or-test-first/SKILL.md
+    - src/skills/tdd-or-test-first/guidance.md
+    - plugins/keel/skills/tdd-or-test-first/SKILL.md
+    - plugins/keel/skills/tdd-or-test-first/guidance.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 改动前固定当前输入摘要和旧合同指纹。在 a-strategy-is-declared 用真实 CLI 启动并记录 behavior 任务，断言只有裸结果槽，没有红绿提示。待填结果或缺 Review 拒绝完成，补齐可通过。
+    - M2 (regression): 复跑既有策略和负例，核对旧指纹不变、缺策略及未知策略拒绝、Fails with 冲突、Detects 和 Measured 缺证拒绝、等价性兄弟要求与已记录策略漂移仍生效。检查策略选择表覆盖全部策略。
+  - Coupling: required
+  - Candidate Boundary:
+    - 编译器、选择表、技能及插件副本与测试组成一个候选。只允许同步期间短暂不一致。完成时全部 M 检查通过，记录对照结果和副本一致性。
+  - Stop Rules:
+    - 候选在最终检查仍不一致或行为退化则保留并停止。任务遇授权不明、越界、合同漂移或需改变基线立即停止。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:cb5c33c5fb58b9bf1a0046232d4abf6af2ce9e9f78bdc73f5be963fdc2ec865b (keel 6.0.0)
+    - M1: a-strategy-is-declared 验证 --record 只生成 M1，待填结果和未通过 Review 均失败，实填后通过。
+    - M1.red: 新增 CLI 例首次失败，Verification strategy is unsupported: behavior。
+    - M1.green: 加入支持集合后同例通过。带 Fails with 返回 signature-without-red。
+    - M2: 八项场景通过，含等价性拒绝 behavior 兄弟、声明字面量、缺策略和漂移。改前输入摘要 c499dc71…ca3d，改后重编本任务指纹仍为 cb5c33c5…865b。
+    - Review:
+      - Status: pass
+      - Acceptance check: 从 CLI 验证记录及完成，策略选择表与两个入口同步，红绿集合未变。
+      - Scope check: 本步仅合同、场景、两套 TDD 文档及任务记录。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.2 让只读 context 指向可安全补齐记录的启动命令
+  - Covers:
+    - F2
+    - D2
+    - keel-stateless-continuity / Offer recording for an unstarted compact task
+  - Touch:
+    - src/core/context.js
+    - src/core/gates.js
+    - src/core/task-contract.js
+    - src/core/task-record.js
+    - scripts/validation/contract.py
+  - Verify:
+    - Strategy: regression-first
+    - M1: 在 record-derives-skeleton 用无 Evidence 的紧凑任务复现 blocked。对照完整任务，检查 context 文本与 JSON 不写盘且给出正确 --record 命令，执行后指纹相同、邻项未变、再次查询可继续。
+    - M2 (regression): 对照原有门禁。缺策略、残缺或畸形记录、未决授权、锚点漂移与选择冲突均不误导启动。核查普通启动仍拒绝缺槽并提示 --record，失败无写入，锁和守卫不变。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:048899ffe16764815984240e21e954337ab8cd97e46f1c729832a72c91e9a71d (keel 6.0.0)
+    - M1: record-derives-skeleton 验证 context 两种输出指向 --record、只读，启动后指纹与显式样例相同，邻项字节未变，后续不再提示补槽。
+    - M1.red: 紧凑样例缺整块记录时 CLI 返回 blocked，missing M1。
+    - M1.green: 改用内存预编译后同例给出 task-start --change demo --task 1.1 --record。
+    - M2: 七项隔离场景通过，含手动启动拒绝缺槽、无策略、未决问题、残缺记录、漂移、Invalidates、选择、分支锁和写入守卫。
+    - Review:
+      - Status: pass
+      - Acceptance check: 共用生成逻辑。只读预览只对未启动紧凑任务开放，显式启动仍独立检查。
+      - Scope check: 仅 context.js、gates.js、contract.py 与任务记录。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+## 2. 精简模型实际接触的说明
+
+- [x] 2.1 按验证义务触发技能并保留语义评审
+  - Covers:
+    - D1
+    - D3
+    - keel-expectation-slice-evidence-gates / Verification strategy is selected during task authoring
+    - keel-verification-layering / Keep routine implementation guidance proportional
+  - Touch:
+    - AGENTS.md
+    - docs/keel-full-execution.md
+    - docs/commands.md
+    - docs/commands.zh-CN.md
+    - src/skills/tdd-or-test-first/SKILL.md
+    - src/skills/tdd-or-test-first/guidance.md
+    - plugins/keel/skills/tdd-or-test-first/SKILL.md
+    - plugins/keel/skills/tdd-or-test-first/guidance.md
+    - src/skills/debug-failure/SKILL.md
+    - src/skills/review-checklist/SKILL.md
+    - plugins/keel/skills/debug-failure/SKILL.md
+    - plugins/keel/skills/review-checklist/SKILL.md
+    - scripts/validation/common.py
+    - scripts/validation/docs.py
+    - scripts/validation/instruction_load.py
+    - scripts/validation/test_instruction_load.py
+  - Verify:
+    - Strategy: rendered-behavior
+    - M1: 按源和插件入口演练普通功能的两种测试顺序、预期失败、真实故障和完成评审。普通流程无需 TDD 指导或通用诊断，缺陷、硬件、等价性与用户指定顺序不降级，评审拒绝编译成功冒充证明。
+    - M2: 运行 python3 scripts/validation/test_instruction_load.py，分别复核维护仓与消费者 standard/high 的普通及专项路径。保留原历史基线，报告普通路径必读字节下降和专项路径实值。验证删掉专项或评审触发时检查能检出。
+  - Coupling: required
+  - Candidate Boundary:
+    - 协议、技能源、插件投影及读取量验证组成一个候选。只允许同步期间短暂不一致。完成时全部 M 检查通过，记录对照结果和副本一致性。
+  - Stop Rules:
+    - 候选在最终检查仍不一致或行为退化则保留并停止。任务遇授权不明、越界、合同漂移或需改变基线立即停止。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:4e70c0514d660df580eac027d8acc3252c2704c972c2d83c7d07d8690dc4fb88 (keel 6.0.0)
+    - M1: 两套技能正文一致。按 1.1 的 CLI 例演练前后两种测试顺序，结果要求相同。预期红跳过诊断，未知失败可用诊断。评审逐条核对无关断言、编译、缺陷及硬件与等价性降级均应拒绝。
+    - M2: 8 项读取测试和 4 个技能场景通过，含删除触发的反例、技能可移植性与评审语义。Full 累计字节（专项 standard/high 与普通）维护仓 35207/33681 与 30338，消费者 20301/18775 与 15432。
+    - Review:
+      - Status: pass
+      - Acceptance check: 触发条件与公开接口证明要求已复核，实际宿主读取与模型行为未测。
+      - Scope check: 协议、双语命令说明、Full 说明、三技能和投影、路径测量、测试及本任务记录。
+      - Findings: Resolved here: M2 在 2.2 集成检查发现触发词和评审措辞缺失，回到原任务修正并复测。
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.2 交付可直接启动的精简 OpenSpec 模板与双语示例
+  - Covers:
+    - F3
+    - D2
+    - D4
+    - keel-verification-layering / Keep routine implementation guidance proportional
+  - Touch:
+    - openspec/schemas/keel-spec-driven/schema.yaml
+    - openspec/schemas/keel-spec-driven/templates/tasks.md
+    - assets/openspec/schemas/keel-spec-driven/schema.yaml
+    - assets/openspec/schemas/keel-spec-driven/templates/tasks.md
+    - README.md
+    - README.zh-CN.md
+    - scripts/validation/common.py
+    - scripts/validation/docs.py
+    - scripts/validation/contract.py
+  - Verify:
+    - Strategy: rendered-behavior
+    - M1: 用隔离仓 keel --init --target codex，检查两份 schema 一致。从实际 tasks 指令提取简例，补入样例需求并走 context、--record、完成与进度刷新。核对 apply 的首次读取清单完整，材料变化时复核，合同漂移停止。
+    - M2: 同例对比编写前后任务、补槽后任务、schema 指令和上游固定字节，确认手填量及 Keel 指令下降。运行严格 OpenSpec 校验、python3 scripts/validate_plugin.py --all 和新增离线测试，核对既有任务与官方生成技能未改变。
+  - Coupling: required
+  - Candidate Boundary:
+    - 自用与分发 schema、模板、示例和检查组成一个候选。只允许同步期间短暂不一致。完成时全部 M 检查通过，记录对照结果和副本一致性。
+  - Stop Rules:
+    - 候选在最终检查仍不一致或行为退化则保留并停止。任务遇授权不明、越界、合同漂移或需改变基线立即停止。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:f8095f3d1d6891c7e65ed04ccd6685e72320d30e7ed7d243b82abd85f44a9ece (keel 6.0.0)
+    - M1: 隔离 Codex 初始化后，CLI 实际下发模板与两份 schema、README 一致，apply 首读四类材料。两次分别先实现和先写测试，均由 context 引导 --record。CLI 返回 1.2.3，帮助列出两个选项。改 Touch 或策略会阻塞，恢复后 task-complete、刷新到 1/1、change-close 通过。简例的 E1 未引用设计编号，关闭时提示无法交叉比较。
+    - M2: 同例原手填空槽 641 字节，简写 409，生成指纹和记录后 739。模板 8247→2167，tasks 指令 6802→2908，apply 指令 3023→1166，官方技能文件仍为 13760 字节。候选隔离副本全量 301 项通过（224 确定性、77 替身），另有 8+3 离线测试。严格校验、差异检查、原变更关闭门禁通过。
+    - Review:
+      - Status: pass
+      - Acceptance check: 自用与分发副本一致，普通模板与单独红绿示例均可执行，字段约束和上游读取保留。
+      - Scope check: 本步仅两套 schema 和模板、双语 README、三份验证模块与任务记录。2.1 的技能修正在原任务门禁下完成。
+      - Findings: Resolved here: M2 补齐模板越界停止提示，拆分测试失败诊断并复跑全量。
+    - Blocker: none
+    - Reauthorizations: none
+
+## Invalidates
+
+- I1: "`vertical-tdd` for new deterministic behavior" — tdd-or-test-first 及插件副本。Updated by: 1.1
+- I2: "Invoke `tdd-or-test-first` before implementation" — AGENTS.md 和 docs/keel-full-execution.md。Updated by: 2.1
+- I3: "run them at fixed points" — docs/commands.md 及中文版。Updated by: 2.1
+- I4: "and an Evidence anchor with its Contract line" — 两份 schema.yaml 和 tasks 模板。Updated by: 2.2
+- I5: "its default strategy is vertical-tdd" — 本变更已有 MODIFIED 规格，待正式同步。Durable owner: openspec/specs/keel-expectation-slice-evidence-gates/spec.md
+
+## Expectation Coverage
+
+- E1: 显式选择、具体证据、拒绝错误组合并保留指纹（F1、D1）。Covered by: 1.1
+- E2: 只读投影、可启动简写、失败不越权（F2、D2）。Covered by: 1.2
+- E3: 普通验证顺序自主，专项与评审保留（D3）。Covered by: 2.1
+- E4: 精简编写和重复读取，上游要求与进度保持（F3、D4）。Covered by: 2.2

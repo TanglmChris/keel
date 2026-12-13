@@ -152,18 +152,14 @@ function normalizeText(value) {
 }
 
 const SUPPORTED_VERIFICATION_STRATEGIES = [
+  "behavior",
   "vertical-tdd",
   "regression-first",
   "characterization",
   "snapshot-characterization",
   "rendered-behavior",
   "evidence-first",
-  // Zero difference, not "nothing could fail first". `evidence-first` is the
-  // only other strategy without a red-green obligation, and it is scoped by an
-  // absence; an A/B against a base is the opposite — a criterion stronger than
-  // red-green, because it also catches the change that incidentally moved a
-  // result. Issue #142 measured a task re-recording its contract twice to get
-  // past the shape rather than the criterion.
+  // Equivalence requires an A/B comparison against a declared base (#142).
   "equivalence",
 ];
 
