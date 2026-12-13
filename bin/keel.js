@@ -100,6 +100,7 @@ Usage:
   keel triage [repo] [--labels <l1,l2>] [--issue <n>] [--json]
   keel agents [name] [--repo path] [--json]   (external model CLIs, read on demand; Keel launches none)
   keel feedback "<one sentence>" [--command <cmd>] [--output-file <file>] [--expected <t>] [--repro <t>] [--impact <t>] [--doctor] [--create [--confirmed]]   (draft a redacted issue for Keel; creates nothing without --create)
+  keel branches inventory [repo] [--json]   review cached branch tips and worktrees without fetching
   keel branches [repo] [--role <role>] [--json]   (a role's merged task branches, with their sha; fetches and deletes nothing)
   keel branches prune [repo] [--role <role>] [--json]   (delete them, local and remote, under authorize: delete-branch:merged; exit 3 without it)
   keel lock list [--repo <path>] [--json]               (Git branch locks as last fetched)
@@ -3380,6 +3381,9 @@ function runAction(options) {
     process.stdout.write(
       options.json ? `${JSON.stringify(result, null, 2)}\n` : renderGate(result)
     );
+    if (options.gateStage === "change-close" && result.status === "pass" && !options.json) {
+      process.stdout.write("Review temporary branches and worktrees with `keel branches inventory`. Keep long-lived branches under branches.keep.\n");
+    }
     if (result.status === "pass") return 0;
     if (result.status === "needs-review") return 4;
     return 3;

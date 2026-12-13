@@ -1930,6 +1930,17 @@ def validate_branches_lists_merged_scenario() -> int:
     label = "branches-lists-merged:"
     with tempfile.TemporaryDirectory(prefix="keel-branches-469-") as raw:
         base = Path(raw)
+        fresh = mailbox_repository(base / "unbound")
+        registry_file = fresh / ".git/keel-chat/roles.json"
+        empty = run_keel(fresh, "branches", "--role", "verify", "--json")
+        assert not registry_file.exists(), "lookup wrote roles.json"
+        if empty.returncode:
+            report(f"{label} missing role registry: {empty.stderr}")
+            return 1
+        assert not json.loads(empty.stdout)["branches"]
+        write_text(registry_file, "{")
+        broken = run_keel(fresh, "branches", "--role", "verify", "--json")
+        assert broken.returncode and "roles.json" in broken.stderr
         _rtl, verify, env, _remote = branches_scratch(base)
         before = all_refs(verify)
         listed = run_keel(verify, "branches", "--json", env=env)
@@ -1957,6 +1968,46 @@ def validate_branches_lists_merged_scenario() -> int:
         if all_refs(verify) != before:
             report(f"{label} keel branches changed a ref.")
             return 1
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=_rtl, text=True).strip()
+        git("branch", "twin", "done-a")
+        git("switch", "-qc", "squashed")
+        for item in ("one", "two"):
+            write_text(_rtl / item, item)
+            git("add", item)
+            git("commit", "-qm", item)
+        git("switch", "-q", "main")
+        git("merge", "--squash", "squashed")
+        git("commit", "-qm", "squash")
+        git("push", "-q", "origin", "main")
+        write_text(base / "busy-tree" / "dirty", "retained")
+        before = all_refs(verify)
+        review = run_keel(verify, "branches", "inventory", "--json", env=env)
+        review.check_returncode()
+        data = json.loads(review.stdout)
+        rows = {row["branch"]: row for row in data["branches"]}
+        assert data["freshness"] == "unverified" and data["openPRs"] == "unknown"
+        assert "twin" in rows["done-a"]["sameTip"] and rows["done-a"]["owners"] == ["verify"]
+        assert "unknown-owner" in rows["twin"]["reasons"]
+        assert rows["squashed"]["localState"]["state"] == "possible-equivalent"
+        assert "dirty" in rows["busy"]["reasons"] and "checked-out" in rows["busy"]["reasons"]
+        assert "keep" in rows["kept"]["reasons"] and "trunk" in rows["main"]["reasons"]
+        assert "same tip" in run_keel(verify, "branches", "inventory", env=env).stdout
+        assert all_refs(verify) == before and (base / "busy-tree/dirty").read_text() == "retained"
+        finished = fresh / "openspec/changes/demo"
+        task = task_contract_fixture(evidence=("M1: check exercised.",)).replace("- [ ]", "- [x]")
+        for key, value in (("Status", "pass"), ("Acceptance check", "proven"),
+                           ("Scope check", "inside Touch"), ("Findings", "none")):
+            task = task.replace(key + ": pending", key + ": " + value)
+        write_text(finished / "tasks.md", task + "\n## Expectation Coverage\n\n- E1: review. Covered by: 1.1\n")
+        write_text(finished / "proposal.md", "# Proposal\n")
+        write_text(finished / "design.md", "## Context\n\nfixture\n")
+        write_text(finished / "specs/demo/spec.md", "## ADDED Requirements\n")
+        run_keel(fresh, "gate", "task-start", "--change", "demo", "--task", "1.1",
+                 "--record", env=env).check_returncode()
+        closed = run_keel(fresh, "gate", "change-close", "--change", "demo", "--action", "sync", env=env)
+        assert "keel branches inventory" in closed.stdout, closed.stdout
+
     if label.rstrip(":") not in {name for name, _ in registry.SCENARIOS}:
         report(f"{label} the scenario registry does not include it.")
         return 1
@@ -1996,10 +2047,48 @@ def validate_branches_prune_under_authorization_scenario() -> int:
         config = verify / "keel" / "config.yaml"
         config.write_text(config.read_text(encoding="utf-8") + "authorize:\n  - delete-branch:merged\n", encoding="utf-8")
         sha = subprocess.run(["git", "rev-parse", "done-a"], cwd=verify, check=True, capture_output=True, text=True).stdout.strip()
+        tools = base / "bin-pr"
+        real_git = shutil.which("git")
+        write_text(tools / "git", f"""#!/bin/sh
+if [ "$1 $2" = "remote get-url" ]; then
+  echo https://github.com/example/fixture.git
+  exit 0
+fi
+exec "{real_git}" "$@"
+""")
+        write_text(tools / "gh", """#!/bin/sh
+test "$1" = pr || exit 2
+test "$2" = list || exit 2
+test "$PR_STATE" = unavailable && exit 1
+if [ "$PR_STATE" = moved ]; then
+  echo '[{"headRefName":"other","baseRefName":"done-b"}]'
+  exit 0
+fi
+echo '[{"headRefName":"done-a","baseRefName":"done-b"}]'
+""")
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        network = {**env, "PATH": str(tools) + os.pathsep + env["PATH"]}
+        failed = run_keel(verify, "branches", "prune", env={**network, "PR_STATE": "unavailable"})
+        assert failed.returncode and "pull request" in failed.stderr, "unverified PRs permitted pruning"
+        protected = run_keel(verify, "branches", "prune", "--json", env=network)
+        assert protected.returncode == 0 and not json.loads(protected.stdout)["deleted"]
+        assert heads(verify, "refs/heads/") == local_before and heads(remote, "refs/heads/") == remote_before
+        # Move the remote to a different merged tip after the last fetch.
+        subprocess.run(["git", "update-ref", "refs/heads/done-a", sha, sha], cwd=remote, check=True)
+        newer = subprocess.check_output(["git", "rev-parse", "main"], cwd=rtl, text=True).strip()
+        subprocess.run(["git", "update-ref", "refs/heads/done-a", newer, sha], cwd=remote, check=True)
+        moved = run_keel(verify, "branches", "prune", "--json", env={**network, "PR_STATE": "moved"})
+        assert not json.loads(moved.stdout)["deleted"]
+        assert subprocess.check_output(["git", "rev-parse", "done-a"], cwd=remote, text=True).strip() == newer
+        subprocess.run(["git", "update-ref", "refs/heads/done-a", sha, newer], cwd=remote, check=True)
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=verify, check=True)
         pruned = run_keel(verify, "branches", "prune", env=env)
         if pruned.returncode != 0:
             report(f"{label} keel branches prune with the declaration exited {pruned.returncode}: {pruned.stdout!r} {pruned.stderr!r}")
             return 1
+        again = run_keel(verify, "branches", "prune", "--json", env=env)
+        assert again.returncode == 0 and not json.loads(again.stdout)["deleted"]
         gone = {"done-a", "done-b"}
         if heads(verify, "refs/heads/") != local_before - gone:
             report(f"{label} the local branches left are {sorted(heads(verify, 'refs/heads/'))!r}, not all but done-a and done-b.")

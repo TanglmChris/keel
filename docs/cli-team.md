@@ -20,6 +20,12 @@ Context and SessionStart show only the local note count and `keel note list`. Re
 
 For an unavailable workflow result, read delivery, execution and result separately. A blocked attempt can carry `resource-exhausted`, while a failed attempt can carry `model-unavailable`. Keep unknown outcomes open. Verify the original receipt and external effects with the owner. Subagent observations alone cannot establish completion.
 
+## Review temporary branches
+
+Use `keel branches inventory --json` after delivery to review local branches, cached origin tips, known owners and checkouts. Unknown PRs or stale refs require verification. A matching patch or tree is only a hint. Protect long-lived branches with `branches.keep` in keel/config.yaml. Inventory never fetches or deletes.
+
+Authorized `keel branches prune` checks GitHub open PR heads and bases via `gh` before deleting. Unknown network hosts, different fetch and push URLs, a failed lookup or 1,000 open PRs stop deletion. Local filesystem remotes need no hosting check. Changed tips and checked-out branches are retained. Review the printed restoration commands.
+
 ## Migrate an existing deployment
 
 Chat, mail, chat patrol, session shifts and local resource management are retired.
