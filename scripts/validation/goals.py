@@ -84,7 +84,9 @@ def validate_delivery_goals_scenario() -> int:
         entry["deliveries"]["release.a2"] = {"record": "release.a2", "expectResult": True,
                                              "state": "delivered", "sessionId": "fixture", "result": "built"}
         receipt.write_text(json.dumps(entry))
-        observed = run(repo, 32, "observe", "--id", "release", "--record", "release.a2")
+        assert run(repo, 32, "alerts", "--id", "release")["alerts"][0]["kind"] == "missing-receipt"
+        assert run(repo, 32, "alerts", "--id", "release", "--refresh")["alerts"] == []
+        observed = run(repo, 32, "show", "--id", "release")
         assert [e["phase"] for e in observed["attempts"][1]["events"]] == ["delivered", "completed", "received"]
         assert observed["alerts"] == [] and observed["acceptance"] is None, observed
         run(repo, 40, "accept", "--id", "release", "--actor", "owner", "--evidence", "signed",

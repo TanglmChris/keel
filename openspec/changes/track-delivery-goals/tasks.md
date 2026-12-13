@@ -35,6 +35,32 @@
     - Blocker: none
     - Reauthorizations: none
 
+- [x] 1.2 Refresh managed observations in the host polling command
+  - Covers:
+    - F1
+    - D2
+    - D3
+    - D4
+    - keel-delivery-goals / Alert checks are durable and actionable
+  - Touch:
+    - src/core/delivery-goals.js
+    - scripts/validation/goals.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: behavior
+    - M1: A polling host refreshes the original managed receipt before calculating due alerts. Failures yield one stable reminder, available receipts clear the missing-receipt warning, and the default alert check remains read-only.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:80da3e92c64b3ecb5ad0800b570a6e8b190e093acd64cd4bba63d45754b6489d (keel 6.1.0)
+    - M1: delivery-goals passed. The default check retained its prior snapshot and the explicit host poll refreshed the managed receipt and cleared the missing-receipt alert. The stable failure and acknowledgement tests also passed.
+    - Review:
+      - Status: pass
+      - Acceptance check: CLI proved the difference between a cached alert query and an opted-in poll using the original AGY workflow receipt.
+      - Scope check: Only the declared goal module, fixture and bilingual runbooks changed.
+      - Findings: Resolved here: M1
+    - Blocker: none
+    - Reauthorizations: none
+
 ## Invalidates
 
 - None.
@@ -42,4 +68,4 @@
 ## Expectation Coverage
 
 - E1: Stable budgets, evidence and inspections across handoffs (D1, D2). Covered by: 1.1
-- E2: Stable due alerts and host delegation (D3, D4). Covered by: 1.1
+- E2: Stable due alerts and host delegation (D3, D4). Covered by: 1.1, 1.2

@@ -36,7 +36,7 @@ Register each attempt from its delivery worktree with its managed role. Observe 
 
 Set `{"receiptThreshold": 0.5}` in `keel/delivery-goals.json` to choose the default fraction for new goals. Use `goal extend --id <id> --deadline <ISO timestamp> --reason <text>` to revise a deadline while preserving its history. `goal show` and `goal list` report elapsed time and the intervals that cannot be attributed to an attempt. They share the Git common directory across local worktrees and hosts.
 
-An existing trusted host can poll `keel workflow goal alerts --json`, recheck the alert before sending, use the ID as the channel's deduplication key and run `keel workflow goal ack --id <goal> --alert <alert-id>` after sending. Without host polling, the next `keel context` or alert check surfaces due items. `ack` records a handled alert. Business acceptance is a separate command.
+An existing trusted host can poll `keel workflow goal alerts --refresh --json`, recheck the alert before sending, use the ID as the channel's deduplication key and run `keel workflow goal ack --id <goal> --alert <alert-id>` after sending. Without host polling, the next `keel context` or alert check surfaces due items. `ack` records a handled alert. Business acceptance is a separate command.
 
 ## Review temporary branches
 

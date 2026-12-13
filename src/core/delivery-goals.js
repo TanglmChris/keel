@@ -12,7 +12,7 @@ const USAGE = [
   "keel workflow goal evidence --id <id> --evidence <reference>",
   "keel workflow goal accept --id <id> --actor <acceptor> --evidence <reference>",
   "keel workflow goal extend --id <id> --deadline <ISO timestamp> --reason <text>",
-  "keel workflow goal show --id <id> | list | alerts [--id <id>]",
+  "keel workflow goal show --id <id> | list | alerts [--id <id>] [--refresh]",
   "keel workflow goal ack --id <id> --alert <alert-id>",
   "All commands support --repo <path> and --json. Unsupported background delivery falls back to checking alerts on demand.",
 ].join("\n");
@@ -117,6 +117,15 @@ function getAttempt(goal, record) {
   const item = goal.attempts.find(attempt => attempt.record === record);
   if (!item) throw Error("attempt is not registered under this goal");
   return item;
+}
+
+async function observeManaged(where, attempt, observe) {
+  const source = store.requireLocation(attempt.worktree);
+  if (source.common !== where.common) throw Error("recorded attempt worktree changed repository");
+  const native = await observe(source, attempt.role, attempt.record, false, attempt.host);
+  return {phases: phases(native), evidence: {host: attempt.host, record: attempt.record,
+    delivery: native.delivery.state, execution: native.execution.state, result: native.result.state,
+    reason: native.execution.reason ?? native.result.reason ?? null}};
 }
 
 function alerts(goal, now) {
@@ -235,6 +244,27 @@ function pick(goal, options, now, observed) {
     item === attempt ? {...attempt, events: [...attempt.events, ...additions]} : item)};
 }
 
+async function refreshManagedGoals(where, goals, observe) {
+  store.requireExclusive(where);
+  const observationFailures = [];
+  for (const goal of goals) {
+    if (goal.acceptance) continue;
+    const file = path.join(directory(where), goal.id + ".json");
+    for (const attempt of goal.attempts) {
+      if (!attempt.role || attempt.events.some(event => event.phase === "received")) continue;
+      try {
+        const observed = await observeManaged(where, attempt, observe);
+        if (!observed.phases.length) continue;
+        update(where, file, current => current?.acceptance ? current
+          : pick(current, {action: "observe", record: attempt.record}, Date.now(), observed));
+      } catch (error) {
+        observationFailures.push({goal: goal.id, record: attempt.record, reason: error.message});
+      }
+    }
+  }
+  return observationFailures;
+}
+
 async function run(args, {observe, route}) {
   try {
     const [action, ...rest] = args;
@@ -246,6 +276,7 @@ async function run(args, {observe, route}) {
     const {values} = parseArgs({args: rest, options: {
       repo: {type: "string", default: process.cwd()}, json: {type: "boolean"},
       ...Object.fromEntries(FLAGS[action].map(key => [key, {type: "string"}])),
+      ...(action === "alerts" ? {refresh: {type: "boolean"}} : {}),
     }});
     const where = store.requireLocation(path.resolve(values.repo));
     const now = Date.now();
@@ -260,7 +291,11 @@ async function run(args, {observe, route}) {
     if (action === "list") result = readAll(where).map(goal => summary(goal, now));
     else if (action === "show") result = summary(read(), now);
     else if (action === "alerts") {
-      result = {delivery: "host-poll-or-next-check", alerts: (file ? [read()] : readAll(where)).flatMap(goal => alerts(goal, now))};
+      const currentGoals = () => file ? [read()] : readAll(where);
+      const observationFailures = values.refresh ? await refreshManagedGoals(where, currentGoals(), observe) : [];
+      const checkedAt = Date.now();
+      result = {delivery: "host-poll-or-next-check", alerts: currentGoals().flatMap(goal => alerts(goal, checkedAt)),
+        ...(observationFailures.length ? {observationFailures} : {})};
     } else {
       store.requireExclusive(where);
       if (action === "start") {
@@ -283,12 +318,7 @@ async function run(args, {observe, route}) {
           const attempt = getAttempt(read(), record);
           if (attempt.role) {
             if (values.phase || values.evidence) throw Error("managed attempts derive phases from the original workflow result");
-            const source = store.requireLocation(attempt.worktree);
-            if (source.common !== where.common) throw Error("recorded attempt worktree changed repository");
-            const native = await observe(source, attempt.role, record, false, attempt.host);
-            observed = {phases: phases(native), evidence: {host: attempt.host, record,
-              delivery: native.delivery.state, execution: native.execution.state, result: native.result.state,
-              reason: native.execution.reason ?? native.result.reason ?? null}};
+            observed = await observeManaged(where, attempt, observe);
           } else {
             if (!MANUAL_PHASES.has(values.phase)) throw Error("invalid manual phase");
             observed = {phases: [values.phase], evidence: required(values.evidence, "evidence")};

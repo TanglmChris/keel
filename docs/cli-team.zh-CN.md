@@ -36,7 +36,7 @@ keel workflow goal accept --id package-42 --actor release-owner --evidence qa/ru
 
 在 `keel/delivery-goals.json` 中设置 `{"receiptThreshold": 0.5}`，指定新目标的无回执提醒阈值。用 `goal extend --id <id> --deadline <ISO timestamp> --reason <text>` 追加延期记录。`goal show` 和 `goal list` 显示总用时和无法归因的间隔。数据通过 Git 公共目录在本机不同工作树和宿主间共享。
 
-受信宿主可轮询 `keel workflow goal alerts --json`，发送前重核状态，使用提醒 ID 去重，发送后执行 `keel workflow goal ack --id <goal> --alert <alert-id>`。宿主未启用轮询时，下次运行 `keel context` 或检查提醒时显示待处理项。`ack` 只确认提醒，业务签收用单独命令。
+受信宿主可轮询 `keel workflow goal alerts --refresh --json`，发送前重核状态，使用提醒 ID 去重，发送后执行 `keel workflow goal ack --id <goal> --alert <alert-id>`。宿主未启用轮询时，下次运行 `keel context` 或检查提醒时显示待处理项。`ack` 只确认提醒，业务签收用单独命令。
 
 ## 交付后盘点分支
 
