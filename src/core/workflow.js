@@ -26,6 +26,10 @@ async function deliver(where, role, record, text) {
   const {host, reason} = route(where, role);
   if (!host) return report(reason === "ownership-unverified" ? "unknown" : "refused", reason);
   const adapter = host === "codex" ? require("./codex-host") : require("./agy-host");
+  if (host === "codex") {
+    const refusal = adapter.generationRefusal(where, role, record);
+    if (refusal) return report("refused", refusal);
+  }
   if (host === "codex" && adapter.hasWorkflowAcknowledgement(where, role, record)) {
     return report("acknowledged");
   }

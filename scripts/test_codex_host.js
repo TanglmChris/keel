@@ -406,6 +406,14 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
    const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,status:{type:t.status||(t.loaded?'idle':'notLoaded'),activeFlags:t.activeFlags}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
    if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:userAgent()};}
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
+   else if(x.method==='thread/list'){
+    const candidate=threads.get(p.includedThreadIds?.[0]);
+    result={data:candidate && p.currentAccountOnly && (candidate.status==='archived')===p.archived
+      ? [{id:candidate.id}] : [],nextCursor:null};
+   }
+   else if(x.method==='thread/read' && t.omitPolicy)result={thread:reply().thread};
+   else if(x.method==='thread/queue/list')result={data:t.queue||[],nextCursor:null};
+   else if(x.method==='thread/goal/get')result={goal:t.goal||null};
    else if(x.method==='thread/turns/list')result={data:t.turns || [],nextCursor:null};
    else if(x.method==='thread/backgroundTerminals/list'){
     t.onBackgroundTerminals?.();
@@ -434,7 +442,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
   }});
  });
  await new Promise(r=>server.listen(sock,r));
- return {dir,sock,requests,threads,turnReviewers,dropStartReply:()=>{dropStartReply=true;},rejectPersistence:()=>{rejectPersistence=true;},mismatch:()=>{mismatch=true;},args:(reviewer='auto_review')=>['--socket',sock,'--repo',dir,'--role','reviewer-worker','--approvals-reviewer',reviewer,'--json'],close:async()=>{peers.forEach(p=>p.destroy());await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}};
+ return {dir,sock,requests,threads,turnReviewers,dropStartReply:()=>{dropStartReply=true;},rejectPersistence:()=>{rejectPersistence=true;},allowPersistence:()=>{rejectPersistence=false;},mismatch:()=>{mismatch=true;},args:(reviewer='auto_review')=>['--socket',sock,'--repo',dir,'--role','reviewer-worker','--approvals-reviewer',reviewer,'--json'],close:async()=>{peers.forEach(p=>p.destroy());await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('workflow result delivery enrolls only a new external attempt', async () => {
@@ -507,6 +515,148 @@ async function workflowResultFixture(t, options) {
   };
   return {host, native, thread, registry, deliver, read};
 }
+
+test('role doctor inspects health without activation', async t => {
+  const {host, native, registry} = await workflowResultFixture(t);
+  const role = 'reviewer-worker';
+  const args = ['--repo', host.dir, '--role', role, '--json'];
+  const check = async state => {
+    const bytes = fs.readFileSync(registry);
+    const cursor = host.requests.length;
+    const call = await run(args, 'doctor');
+    assert.equal(call.code, 0, call.err);
+    assert.equal(JSON.parse(call.out).state, state, call.out);
+    assert.deepEqual(fs.readFileSync(registry), bytes);
+    assert.ok(host.requests.slice(cursor).every(x => ['initialize','initialized','thread/read','thread/list',
+      'thread/turns/list','thread/queue/list','thread/goal/get','thread/backgroundTerminals/list'].includes(x.method)));
+  };
+  const original = fs.readFileSync(registry);
+  const change = fields => fs.writeFileSync(registry, JSON.stringify({...JSON.parse(original), ...fields}));
+  for (const state of ['idle', 'active', 'notLoaded', 'archived']) {
+    native.status = state;
+    await check(state);
+  }
+  native.status = 'idle';
+  native.queue = [{}]; await check('queued'); native.queue = [];
+  native.goal = {}; await check('goal'); native.goal = null;
+  native.backgroundTerminals = {data:[{}]}; await check('background'); delete native.backgroundTerminals;
+  change({deliveries: {pending: {state:'pending'}}}); await check('pending');
+  change({role:'wrong'}); await check('conflict');
+  change({state:'retired'}); await check('retired');
+  change({socket:host.sock+'.missing'}); await check('unreachable');
+  change({});
+  native.cwd = host.dir + '/wrong'; await check('identity-drift'); delete native.cwd;
+  host.mismatch(); await check('policy-drift');
+});
+
+test('role generation fences concurrent changes, preserves results and retires', async t => {
+  const {host, native, registry, deliver, read} = await workflowResultFixture(t);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const call = (action, token) => run([...args, ...(token ? ['--confirm', token] : [])], action);
+  const record = () => JSON.parse(fs.readFileSync(registry));
+  const put = entry => fs.writeFileSync(registry, JSON.stringify(entry));
+  const id = 'finished-01';
+  assert.equal((await deliver(id, '--expect-result')).code, 0);
+  native.status = 'idle';
+  native.turns = [{id:'reviewer-turn-1', status:'completed'}];
+  native.items = [{turnId:'reviewer-turn-1', item:{type:'agentMessage',phase:'final_answer',
+    text:JSON.stringify({attemptId:id,result:'checked'})}}];
+  native.omitPolicy = true;
+  const cursor = host.requests.length;
+  const original = record();
+  const preview = await call('reset');
+  assert.equal(preview.code, 0, preview.err);
+  assert.equal(host.requests.slice(cursor).some(x => x.method === 'thread/resume'), false);
+  assert.match(JSON.parse(preview.out).policyCheck, /excludeTurns/);
+  const token = JSON.parse(preview.out).confirm;
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.equal(host.threads.size, 1);
+  put({...original, registration:{plan:'frontend'}});
+  assert.notEqual((await call('reset', token)).code, 0);
+  put({...original, note:'other'});
+  assert.notEqual((await call('reset', token)).code, 0);
+  put(original);
+  native.queue = [{}];
+  assert.notEqual((await call('reset', token)).code, 0);
+  native.queue = [];
+  assert.equal(host.threads.size, 1);
+  const current = JSON.parse((await call('reset')).out).confirm;
+  const races = await Promise.all([call('reset',current),call('reset',current)]);
+  assert.equal(races.filter(x => x.code === 0).length, 1, JSON.stringify(races));
+  assert.equal(host.threads.size, 2);
+  const next = record();
+  assert.equal(next.generation, 1);
+  assert.notEqual(next.thread, original.thread);
+  assert.equal(next.socket, original.socket);
+  assert.equal(next.approvalsReviewer, original.approvalsReviewer);
+  assert.deepEqual(next.deliveries, original.deliveries);
+  assert.equal((await read(id)).resultObservation.text, 'checked');
+  assert.equal(host.turnReviewers.length, 1);
+  const portable = async record => {
+    const response = await run(['deliver', ...args, '--record', record, '--text', 'test'], 'workflow');
+    assert.equal(response.code, 0, response.err);
+    return JSON.parse(response.out).submission;
+  };
+  assert.deepEqual(await portable(id), {state:'refused', reason:'historical-attempt'});
+  const duplicate = await deliver(id, '--expect-result');
+  assert.notEqual(duplicate.code, 0);
+  assert.equal(host.turnReviewers.length, 1);
+  const fresh = host.threads.get(next.thread);
+  fresh.status = 'idle';
+  assert.equal((await deliver('new-02', '--expect-result')).code, 0);
+  fresh.turns = [{id:'reviewer-turn-2',status:'completed'}];
+  assert.equal(host.turnReviewers.length, 2);
+  const retire = JSON.parse((await call('retire')).out);
+  assert.equal((await call('retire', retire.confirm)).code, 0);
+  assert.equal(record().state, 'retired');
+  assert.deepEqual(await portable('third'), {state:'refused', reason:'role-retired'});
+  assert.notEqual((await deliver('third')).code, 0);
+  assert.equal((await read(id)).resultObservation.text,'checked');
+  const historical = await run(['result', ...args, '--record', id], 'workflow');
+  assert.equal(JSON.parse(historical.out).result.text, 'checked');
+  assert.equal(JSON.parse((await call('doctor')).out).state,'retired');
+  assert.equal(host.turnReviewers.length, 2);
+});
+
+test('role generation recovers only the exact journaled successor', async t => {
+  const {host, native, registry, deliver} = await workflowResultFixture(t);
+  native.status = 'idle';
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const plan = JSON.parse((await run(args, 'reset')).out);
+  host.rejectPersistence();
+  const failed = await run([...args,'--confirm',plan.confirm], 'reset');
+  assert.notEqual(failed.code, 0);
+  const pending = JSON.parse(fs.readFileSync(registry));
+  assert.ok(pending.generationChange.successor);
+  assert.notEqual((await deliver('during-change')).code, 0);
+  assert.equal(host.turnReviewers.length, 0);
+  host.allowPersistence();
+  const drift = await run([...args,'--confirm',plan.confirm], 'reset');
+  assert.notEqual(drift.code, 0);
+  assert.match(drift.err, /policy mismatch/);
+  // An independent owner restores the previously approved native policy.
+  const staged = host.threads.get(pending.generationChange.successor);
+  staged.savedReviewer = staged.reviewer = 'auto_review';
+  staged.status = 'idle';
+  const recovered = await run([...args,'--confirm',plan.confirm], 'reset');
+  assert.equal(recovered.code, 0, recovered.err);
+  assert.equal(JSON.parse(fs.readFileSync(registry)).thread,pending.generationChange.successor);
+  assert.equal(host.threads.size,2);
+});
+
+test('role generation refuses an unconfirmed successor after lost start', async t => {
+  const {host, native, registry, deliver} = await workflowResultFixture(t);
+  native.status = 'idle';
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const {confirm} = JSON.parse((await run(args, 'reset')).out);
+  const record = JSON.parse(fs.readFileSync(registry));
+  fs.writeFileSync(registry, JSON.stringify({...record, generationChange:{confirm}}));
+  const attempt = await run([...args,'--confirm',confirm], 'reset');
+  assert.notEqual(attempt.code, 0);
+  assert.equal(JSON.parse(attempt.out).state, 'transition-pending');
+  assert.notEqual((await deliver('held')).code, 0);
+  assert.equal(host.threads.size, 1);
+});
 
 test('workflow result read distinguishes native evidence from delivery', async t => {
   let loseReply = false;

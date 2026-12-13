@@ -112,6 +112,8 @@ Usage:
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
   keel codex refresh-hooks                           (reload shared settings only for stale hooks)
   keel codex skill [name]                            (list or read current skills in an open session)
+  keel codex reset|retire [--repo <path>] --role <name> [--confirm <digest>] [--json]   (preview first)
+  keel codex doctor [--repo <path>] --role <name> [--json]   (read-only, no resume)
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)

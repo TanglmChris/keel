@@ -332,7 +332,7 @@ function readWorkflowClaim(where, roleName, record) {
   const file = path.join(where.root, "codex-roles", roleName + ".json");
   const snapshot = fs.readFileSync(file, "utf8");
   const role = JSON.parse(snapshot);
-  if (role?.role !== roleName || role.state !== "managed") throw Error("managed role mismatch");
+  if (role?.role !== roleName || !["managed", "retired"].includes(role.state)) throw Error("managed role mismatch");
   const receipt = deliveryReceipt(role, record);
   const claim = role.deliveries?.[deliveryKey(record)];
   const source = claim?.workflowResultSource;
@@ -347,7 +347,9 @@ function readWorkflowClaim(where, roleName, record) {
     try {
       assertNoCompetingRegistration(where, roleName, "codex");
       const bound = Object.entries(store.readRoles(where.root)).filter(([, role]) => role === roleName);
-      return receipt.thread && receipt.thread === role.thread && (receipt.turn || pending) &&
+      const historic = role.history?.some(entry => entry.thread === receipt.thread &&
+        Number.isInteger(entry.generation) && entry.records?.includes(deliveryKey(record)));
+      return receipt.thread && (receipt.thread === role.thread || historic) && (receipt.turn || pending) &&
         role.worktree === where.worktree && source?.worktree === where.worktree &&
         bound.length === 1 && bound[0][0] === where.worktree &&
         store.canonicalRole(where.root, roleName) === roleName &&
@@ -416,9 +418,20 @@ async function confirmPendingWorkflowSubmission(where, roleName, record, text, t
   }
 }
 
+function generationRefusal(where, role, record) {
+  const store = require("./role-state");
+  const saved = store.readJson(path.join(where.root, "codex-roles", role + ".json"), null);
+  if (!saved || saved.role !== role || saved.worktree !== where.worktree) return null;
+  if (saved.state === "retired") return "role-retired";
+  if (saved.generationChange) return "transition-pending";
+  const claim = saved.deliveries?.[deliveryKey(record)];
+  return saved.generation && claim?.thread && claim.thread !== saved.thread ? "historical-attempt" : null;
+}
+
 function hasWorkflowAcknowledgement(where, roleName, record) {
   try {
-    const {receipt, ownsAttempt, qualified} = readWorkflowClaim(where, roleName, record);
+    const {receipt, ownsAttempt, qualified, role} = readWorkflowClaim(where, roleName, record);
+    if (role.state !== "managed" || role.generationChange || role.thread !== receipt.thread) return false;
     return !qualified && receipt.state === "delivered" &&
       !require("./role-state").historicChatRecordExists(where, record) && Boolean(ownsAttempt());
   } catch {
@@ -543,6 +556,8 @@ function listManagedRoles(where) {
     for (const key of ['worktree', 'thread', 'socket']) {
       if (typeof entry?.[key] === 'string' && entry[key]) row[key] = entry[key];
     }
+    if (entry?.state === 'retired') return {...row, error: 'retired'};
+    if (entry?.generationChange) return {...row, error: 'transition-pending'};
     if (entry?.state === 'creation-pending') return {...row, error: 'creation-pending'};
     if (entry?.state !== 'managed' || entry.role !== role || !row.worktree || !row.thread || !row.socket) {
       return {...row, error: 'invalid-registration'};
@@ -557,6 +572,7 @@ function listManagedRoles(where) {
 }
 
 async function run(args) {
+  if (["doctor", "reset", "retire"].includes(args[0])) return require("./codex-generation").run(args, {connect, initializeClient});
   const onboarding = require("./codex-onboarding");
   if (onboarding.actions.includes(args[0])) {
     const workflowHost = {
@@ -658,7 +674,11 @@ async function run(args) {
       if (action === "start" && store.currentRole(where) && store.currentRole(where) !== options.role) throw Error("worktree already belongs to a different role");
       if (action === "start" && recorded) throw Error(`managed role ${options.role} already exists; no new thread started`);
       if (action !== "start") {
-        if (!recorded || recorded.state !== "managed") throw Error("managed role not found or creation outcome unknown");
+        if (!recorded || (recorded.state !== "managed" &&
+            !(action === "status" && options.record && recorded.state === "retired"))) {
+          throw Error("managed role not found, retired or creation outcome unknown");
+        }
+        if (recorded.generationChange && action !== "status") throw Error("role transition pending");
         if (recorded.worktree !== where.worktree) throw Error("managed role worktree mismatch");
         if (explicitSocket && options.socket !== recorded.socket) throw Error("managed role endpoint mismatch");
         if (contract && options.thread && options.thread !== recorded.thread) throw Error("managed role thread mismatch");
@@ -710,10 +730,14 @@ async function run(args) {
       // A contender may have read before another process finished its claim.
       // The durable decision must be read under the lock this call now owns.
       recorded = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (recorded.generationChange || recorded.thread !== options.thread) throw Error("generation changed or transition pending");
       if (recorded.state !== "managed" || recorded.role !== options.role || recorded.worktree !== where.worktree || recorded.socket !== options.socket) throw Error("managed role identity changed before operation lock");
       if (action === "deliver") {
         if (!options.record || !options.text) throw Error("deliver needs --record and --text");
         priorReceipt = deliveryReceipt(recorded, options.record);
+        if (recorded.generation && priorReceipt.thread && priorReceipt.thread !== recorded.thread) {
+          throw Error("historical delivery is read-only; query its original result");
+        }
         if (priorReceipt.state === "unknown") {
           const turn = options.expectResult && !contract
             && await confirmPendingWorkflowSubmission(where, options.role, options.record, options.text, ms);
@@ -798,6 +822,9 @@ async function run(args) {
       verifyReviewerPolicy(started, requestedReviewer);
       await initializeThread(thread, requestedReviewer);
       const entry = {state: "managed", role: options.role, thread: thread.id, worktree: where.worktree, socket: options.socket, ...reviewerPolicy};
+      if (started.approvalPolicy && started.sandbox?.type && started.approvalsReviewer) {
+        entry.generationPolicy = onboarding.policyOf(started);
+      }
       store.writeJsonAtomic(where, file, entry);
       store.setRole(where, options.role);
       Object.assign(result, entry);
@@ -929,4 +956,4 @@ function deliverRecord(worktree, role, record, prompt, {expectResult = false} = 
   });
 }
 
-module.exports = {connect, refreshHooks, run, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement};
+module.exports = {connect, refreshHooks, run, observeWorkflowResult, deliverRecord, hasWorkflowAcknowledgement, generationRefusal};

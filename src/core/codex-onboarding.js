@@ -259,7 +259,7 @@ async function upgrade(action, options, {connect, timeout, clients, locks, workf
     managedOwner.assertNoCompetingRegistration(where, plan.role, 'codex');
     if (recorded.state !== 'managed' || recorded.role !== plan.role ||
         recorded.worktree !== plan.worktree || recorded.thread !== plan.thread ||
-        recorded.socket !== plan.socket || recorded.handover || migrationPending(where, plan.role) ||
+        recorded.socket !== plan.socket || recorded.handover || recorded.generationChange || migrationPending(where, plan.role) ||
         !fs.readFileSync(file).equals(bytes)) {
       throw Error('upgrade ownership or registry changed, incomplete or pending');
     }
@@ -357,7 +357,7 @@ async function migration(action, options, context) {
   acquire(file + '.lock', locks);
   binding(where, plan.role);
   const bytes = fs.readFileSync(file), recorded = JSON.parse(bytes);
-  if (recorded.state !== 'managed' || recorded.role !== plan.role || recorded.worktree !== where.worktree || !recorded.thread || !recorded.socket) throw Error('managed role identity or creation outcome unverified');
+  if (recorded.generationChange || recorded.state !== 'managed' || recorded.role !== plan.role || recorded.worktree !== where.worktree || !recorded.thread || !recorded.socket) throw Error('managed role identity or creation outcome unverified');
   if (!applying) {
     plan.thread = recorded.thread; plan.fromSocket = recorded.socket; plan.registryDigest = digest(bytes);
     if (plan.toSocket === plan.fromSocket) throw Error('migration target is already the recorded endpoint');

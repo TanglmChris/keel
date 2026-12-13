@@ -26,6 +26,16 @@ Use `keel branches inventory --json` after delivery to review local branches, ca
 
 Authorized `keel branches prune` checks GitHub open PR heads and bases via `gh` before deleting. Unknown network hosts, different fetch and push URLs, a failed lookup or 1,000 open PRs stop deletion. Local filesystem remotes need no hosting check. Changed tips and checked-out branches are retained. Review the printed restoration commands.
 
+## Managed Codex generations (development CLI)
+
+Run `keel codex doctor --role worker --json` in the registered checkout. This read never resumes a thread. Check the state and the separate policy field. A cold thread, missing identity, pending claim, competing owner, queue, goal or terminal blocks rotation. A frontend or upgraded registration requires separate authorization. A new chat after /clear does not transfer a role.
+
+1. Preview with `keel codex reset --role worker --json` or `keel codex retire --role worker --json`. Check the thread, generation, endpoint and checkout. Pause independent writers first.
+2. Repeat that command with `--confirm <digest>` from the preview. A changed source requires fresh review. When reads omit effective policy, confirmation allows `thread/resume` with `excludeTurns` on the verified idle source to compare policy. No cold source is activated. Reset creates an empty thread on the same host. No login files, old turns or handover note are copied.
+3. Recheck doctor. After retirement, writes stop. Query history with `keel workflow result --role worker --record <original-id> --json`. Never resend a historical attempt. If interrupted, preserve the journal. Only retry the original confirmation for the exact recorded successor after checking the cause. Missing identity, a stale process lock or policy drift requires manual reconciliation. Never delete a claim to retry.
+
+Native evidence covers an isolated Codex 0.177.4 blank thread. History, concurrency and interrupted recovery use an isolated host double. Raw frontend replacement and AGY rotation are outside this Codex command.
+
 ## Migrate an existing deployment
 
 Chat, mail, chat patrol, session shifts and local resource management are retired.
