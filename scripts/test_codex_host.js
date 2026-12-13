@@ -238,13 +238,17 @@ test('managed CLI lifecycle, explicit delivery and frame boundaries',async()=>{
  assert.equal(JSON.parse(started.out).role,'test-role');
  const again=await run(['--socket',sock,'--repo',dir,'--role','test-role'],'start');assert.notEqual(again.code,0);assert.match(again.err,/already|exists/);
  const own=await run(['--repo',dir,'--role','test-role','--json']);assert.equal(own.code,0,own.err);
-  assert.deepEqual(requestDetails.find(x=>x.method==='thread/name/set')?.params,{threadId:'fixture-thread-1',name:'test-role'},'successful start must persist its original identity through native naming');
+  const initialName = requestDetails.find(x=>x.method==='thread/name/set')?.params;
+  assert.equal(initialName?.threadId, 'fixture-thread-1');
+  assert.match(initialName?.name, /^test-role · G0 · \d{8}-\d{4} UTC$/);
  assert.equal(requests.filter(x=>x==='thread/start').length,1);
  const message=['--repo',dir,'--role','test-role','--record','fixture-record','--text','Run keel chat unread','--json'];
  const sent=await run(message,'deliver');assert.equal(sent.code,0,sent.err);
  const duplicate=await run(message,'deliver');assert.equal(duplicate.code,0,duplicate.err);assert.equal(requests.filter(x=>x==='turn/start').length,1);
  active=true;const waiting=await run(['--repo',dir,'--role','test-role','--note','finish fixture','--json'],'handover');assert.equal(waiting.code,0,waiting.err);assert.equal(JSON.parse(waiting.out).state,'waiting');assert.equal(serial,1);
- active=false;const handed=await run(['--repo',dir,'--role','test-role','--note','finish fixture','--json'],'handover');assert.equal(handed.code,0,handed.err);assert.equal(serial,2);assert.ok(requestDetails.some(x=>x.method==='thread/name/set'&&x.params.threadId==='fixture-thread-2'&&x.params.name==='test-role'),'successor must be persisted before handover succeeds');
+ active=false;const handed=await run(['--repo',dir,'--role','test-role','--note','finish fixture','--json'],'handover');assert.equal(handed.code,0,handed.err);assert.equal(serial,2);
+ const nextName = requestDetails.find(x=>x.method==='thread/name/set'&&x.params.threadId==='fixture-thread-2')?.params.name;
+ assert.match(nextName, /^test-role · [a-f0-9]{10} · \d{8}-\d{4} UTC$/);
  const receiptFile=path.join(dir,'.git/keel-chat/codex-roles/test-role.json');
  const receiptArgs=['--repo',dir,'--role','test-role','--json'];
  const inspectReceipt=async record=>{
@@ -403,7 +407,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
   let buf=Buffer.alloc(0), experimentalApi=false;s.on('end',()=>{for(const t of threads.values()){t.loaded=false;t.reviewer=t.savedReviewer;}});
   s.on('data',chunk=>{buf=Buffer.concat([buf,chunk]);while(buf.length>=6){let n=buf[1]&127,off=2;if(n===126){if(buf.length<8)return;n=buf.readUInt16BE(2);off=4;}else if(n===127){if(buf.length<14)return;n=Number(buf.readBigUInt64BE(2));off=10;}if(buf.length<off+4+n)return;const mask=buf.subarray(off,off+4),data=Buffer.from(buf.subarray(off+4,off+4+n));buf=buf.subarray(off+4+n);for(let i=0;i<data.length;i++)data[i]^=mask[i%4];const x=JSON.parse(data);requests.push(x);if(!x.id)continue;
    let result={},error;const p=x.params||{};let t=threads.get(p.threadId);
-   const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,status:{type:t.status||(t.loaded?'idle':'notLoaded'),activeFlags:t.activeFlags}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
+   const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,name:t.name,createdAt:Date.UTC(2026,11,13,8,24)/1000,status:{type:t.status||(t.loaded?'idle':'notLoaded'),activeFlags:t.activeFlags}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
    if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:userAgent()};}
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
    else if(x.method==='thread/list'){
@@ -421,7 +425,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
     else result=t.backgroundTerminals ?? {data:[],nextCursor:null};
    }
    else if(x.method==='thread/items/list')result={data:t.items || [],nextCursor:null};
-   else if(x.method==='thread/name/set'){}
+   else if(x.method==='thread/name/set'){t.name=p.name;}
    else if(x.method==='thread/settings/update'){if(rejectPersistence)error={message:'native reviewer persistence rejected'};else t.savedReviewer=t.reviewer=p.approvalsReviewer;}
    else if(x.method==='thread/read')result=reply();
    else if(x.method==='thread/resume'){if(p.runtimeWorkspaceRoots!==undefined&&!experimentalApi)error={message:'thread/resume.runtimeWorkspaceRoots requires experimentalApi capability'};else if(t.resumeError)error={message:t.resumeError};else {t.loaded=true;t.cwd=p.cwd||t.cwd;t.reviewer=p.approvalsReviewer||t.savedReviewer;result=reply();if(t.longHistory && !p.excludeTurns)result.thread.turns=[{text:"x".repeat(16*1024*1024)}];if(t.wrongResumeCwd)result.thread.cwd='/wrong-resumed-cwd';}}
@@ -595,6 +599,7 @@ test('role adoption confirms an exact foreground successor and fences old caller
     ['thread/start','thread/name/set','thread/settings/update','turn/start'].includes(x.method)));
   assert.notEqual((await adopt('--confirm', token)).code, 0);
   assert.equal(JSON.parse((await doctor('--thread', target, '--generation', '1')).out).matches.generation, true);
+  assert.match((await run([...args, '--note', 'must not replace adopted thread'], 'handover')).err, /separate successor authorization/);
   assert.equal((await read(historic)).resultObservation.state, 'available');
   const dispatch = (...flags) => run(['deliver', ...args, '--record', 'new-attempt', '--text', 'Work', ...flags], 'workflow');
   const turnCount = host.turnReviewers.length;
@@ -604,6 +609,29 @@ test('role adoption confirms an exact foreground successor and fences old caller
   assert.equal(host.turnReviewers.length, turnCount);
   assert.equal(JSON.parse((await dispatch('--generation', '1')).out).submission.state, 'acknowledged');
   assert.equal(host.requests.filter(x => x.method === 'turn/start').at(-1).params.threadId, target);
+});
+
+test('new Codex generations have stable UTC titles without renaming on recovery', async t => {
+  const {host, native, thread} = await workflowResultFixture(t);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  assert.equal(native.name, 'reviewer-worker · G0 · 20261213-0824 UTC');
+  let source = thread;
+  for (const generation of [1, 2]) {
+    host.threads.get(source).status = 'idle';
+    const preview = await run(args, 'reset');
+    assert.equal(preview.code, 0, preview.err);
+    const confirmation = await run([...args, '--confirm', JSON.parse(preview.out).confirm], 'reset');
+    assert.equal(confirmation.code, 0, confirmation.err);
+    source = JSON.parse(confirmation.out).thread;
+    assert.equal(host.threads.get(source).name, `reviewer-worker · G${generation} · 20261213-0824 UTC`);
+  }
+  const current = host.threads.get(source);
+  current.name = 'operator title';
+  current.status = undefined;
+  current.loaded = false;
+  const recovered = await run(args, 'recover');
+  assert.equal(recovered.code, 0, recovered.err);
+  assert.equal(current.name, 'operator title');
 });
 
 test('role generation fences concurrent changes, preserves results and retires', async t => {

@@ -8,6 +8,7 @@ const store = require("./role-state");
 const managed = require("./managed-role-owner");
 const onboarding = require("./codex-onboarding");
 const {migrationPending} = require("./managed-task-result");
+const {newThreadTitle} = require("./codex-thread-title");
 
 function ownership(where, record, role, allowFrontend = false) {
   const roles = store.readRoles(where.root);
@@ -282,6 +283,9 @@ async function run(args, {connect, initializeClient, workflowRegistration}) {
       assertUnique(file, successor);
       onboarding.verifyPolicy(started, policy);
       persist({...source, generationChange: {confirm, successor, policyDigest: digest(policy)}});
+      await client.call("thread/name/set", {
+        threadId: successor, name: newThreadTitle(role, started.thread, generation),
+      });
     }
     assertUnique(file, successor);
     if (successor === record.thread) throw Error("successor must be a new thread");
@@ -294,7 +298,6 @@ async function run(args, {connect, initializeClient, workflowRegistration}) {
       if (resumed.thread?.id !== successor || resumed.thread.cwd !== where.worktree) throw Error("successor identity changed");
       onboarding.verifyPolicy(resumed, policy);
     }
-    await client.call("thread/name/set", {threadId:successor, name:role});
     await client.call("thread/settings/update", {threadId:successor, approvalPolicy:"on-request",
       approvalsReviewer:policy.approvalsReviewer});
     const fresh = await inspect(client, replacement, host);

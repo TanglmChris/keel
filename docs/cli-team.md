@@ -46,6 +46,8 @@ Authorized `keel branches prune` checks GitHub open PR heads and bases via `gh` 
 
 ## Managed Codex generations (development CLI)
 
+New managed Codex threads show the role, generation and UTC creation minute. Legacy handover uses a short thread identifier in place of a generation. Existing titles survive recovery and compaction. Dispatch always uses the verified registration.
+
 Run `keel codex doctor --role worker --json` in the registered checkout. This read never resumes a thread. Check the state and the separate policy field. A cold thread, missing identity, pending claim, competing owner, queue, goal or terminal blocks rotation. A frontend or upgraded registration requires separate authorization. A new chat after /clear does not transfer a role.
 
 1. Preview with `keel codex reset --role worker --json` or `keel codex retire --role worker --json`. Check the thread, generation, endpoint and checkout. Pause independent writers first.

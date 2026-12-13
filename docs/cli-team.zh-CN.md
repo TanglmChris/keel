@@ -46,6 +46,8 @@ keel workflow goal accept --id package-42 --actor release-owner --evidence qa/ru
 
 ## 托管 Codex 角色换代（开发版）
 
+新建 Codex 托管线程的标题包含角色、代次和 UTC 创建时间，精确到分钟。旧 handover 命令用短线程标识表示接续。恢复和压缩都会保留已有标题。派工始终使用经核验的登记。
+
 在登记检出执行 `keel codex doctor --role worker --json`。只读检查不会恢复线程。分别看状态和策略核验结果。未加载、身份不明、待核回执、登记冲突、队列、目标或后台终端都会阻止换代。已登记前台或已升级登记需要单独审批。执行 /clear 新建聊天不会转移角色。
 
 1. 先暂停独立写入方，用 `keel codex reset --role worker --json` 或 `keel codex retire --role worker --json` 预览，核对线程、代次、端点和检出。

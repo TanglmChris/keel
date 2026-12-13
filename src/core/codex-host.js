@@ -795,7 +795,7 @@ async function run(args) {
       const fd = fs.openSync(candidate, "wx"); fs.closeSync(fd); registrationLock = candidate;
       if (fs.existsSync(file)) throw Error("managed role already exists or creation outcome unknown");
     }
-    if (action === "handover" && (recorded?.registration || recorded?.workflowUpgrades)) {
+    if (action === "handover" && (recorded?.registration || recorded?.workflowUpgrades || recorded?.adoption)) {
       throw Error("registered frontend handover requires separate successor authorization; no replacement started");
     }
     const savedPolicy = onboarding.policyFor(recorded);
@@ -813,10 +813,11 @@ async function run(args) {
       if (reply.approvalPolicy !== "on-request") throw Error("Codex thread approval policy mismatch; original identity retained");
       if (reply.sandbox?.type !== "workspaceWrite") throw Error("Codex thread sandbox mismatch; original identity retained");
     }
-    async function initializeThread(thread, reviewer) {
+    async function initializeThread(thread, reviewer, generation) {
       // Native metadata writes materialize fresh persistent threads without a
       // model turn. Blank thread/start alone has no durable rollout yet.
-      await client.call("thread/name/set", {threadId: thread.id, name: options.role});
+      const {newThreadTitle} = require("./codex-thread-title");
+      await client.call("thread/name/set", {threadId: thread.id, name: newThreadTitle(options.role, thread, generation)});
       if (reviewer) await client.call("thread/settings/update", {threadId: thread.id, approvalsReviewer: reviewer, approvalPolicy: "on-request"});
       const verified = (await client.call("thread/read", {threadId: thread.id, includeTurns: false})).thread;
       if (!verified || verified.id !== thread.id || verified.cwd !== where.worktree) {
@@ -835,7 +836,7 @@ async function run(args) {
       if (!thread || !thread.id || thread.cwd !== where.worktree) throw Error("Codex created thread with unexpected identity");
       store.writeJsonAtomic(where, file, {state: "creation-pending", role: options.role, thread: thread.id, worktree: where.worktree, socket: options.socket, ...reviewerPolicy});
       verifyReviewerPolicy(started, requestedReviewer);
-      await initializeThread(thread, requestedReviewer);
+      await initializeThread(thread, requestedReviewer, 0);
       const entry = {state: "managed", role: options.role, thread: thread.id, worktree: where.worktree, socket: options.socket, ...reviewerPolicy};
       if (started.approvalPolicy && started.sandbox?.type && started.approvalsReviewer) {
         entry.generationPolicy = onboarding.policyOf(started);
