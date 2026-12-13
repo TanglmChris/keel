@@ -190,13 +190,16 @@ const CONFIG_RELATIVE_PATH = path.join("keel", "config.yaml");
 // The declarations share keel/config.yaml with fast_check, so the reader stays
 // line-oriented rather than pulling in a YAML dependency for a format Keel
 // controls and keeps flat on purpose.
-function configList(repo, key) {
+function configList(repo, key, content) {
   const configPath = path.join(repo, "keel", "config.yaml");
   const entries = [];
-  if (!fs.existsSync(configPath)) return entries;
+  if (content === undefined) {
+    if (!fs.existsSync(configPath)) return entries;
+    content = fs.readFileSync(configPath, "utf8");
+  }
   const opener = new RegExp(`^${key}\\s*:\\s*$`);
   let inBlock = false;
-  for (const line of fs.readFileSync(configPath, "utf8").split(/\r?\n/)) {
+  for (const line of content.split(/\r?\n/)) {
     if (/^\s*#/.test(line)) continue;
     if (opener.test(line)) {
       inBlock = true;
@@ -443,7 +446,7 @@ function readStandingAuthorization(repo, options = {}) {
   // `chat-reply` may be declared once per group, so its scopes are kept as a
   // list, and `scopes` carries them joined for the surfaces that print one.
   const chatReplyGroups = [];
-  for (const entry of configList(repo, "authorize")) {
+  for (const entry of configList(repo, "authorize", options.configText)) {
     const classified = classifyAuthorizationEntry(entry);
     if (classified.ok) {
       entries.push(classified);

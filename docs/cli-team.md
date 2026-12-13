@@ -38,6 +38,32 @@ Set `{"receiptThreshold": 0.5}` in `keel/delivery-goals.json` to choose the defa
 
 An existing trusted host can poll `keel workflow goal alerts --refresh --json`, recheck the alert before sending, use the ID as the channel's deduplication key and run `keel workflow goal ack --id <goal> --alert <alert-id>` after sending. Without host polling, the next `keel context` or alert check surfaces due items. `ack` records a handled alert. Business acceptance is a separate command.
 
+## Reconcile a delivery package
+
+Before a merge or handoff, save the package as JSON and register it with `keel workflow closeout track --file package.json --json`.
+
+```json
+{
+  "issue": "team/project#42",
+  "task": "1.1",
+  "candidate": "35dde50fb85f1e74a52e40dca28bbbd5a42db29a",
+  "prs": [{"pr": "team/project#46", "target": "main", "head": "35dde50fb85f1e74a52e40dca28bbbd5a42db29a"}],
+  "related": [{"issue": "team/dependency#21", "state": "closed"}],
+  "change": "prepare-package",
+  "goal": "package-42",
+  "attempt": "package-42.a1",
+  "owner": "maint",
+  "trigger": "Verify the installed package and obtain release-owner sign-off.",
+  "refs": ["refs/heads/scratch/package-42"]
+}
+```
+
+Use `closeout check --dry-run --json` to read live GitHub evidence through `gh` and inspect the original goal receipt. List additional required merges in `prs`, parent or child issue dependencies in `related`, and local temporary Git refs in `refs`. Keel reports kept and checked-out refs and dirty worktrees. Set `change` to `null` for work without OpenSpec. For an OpenSpec change, check from a checkout that retains the candidate's original change evidence. An archive without its original evidence is a reported gap.
+
+After verifying the exact candidate, the named goal acceptor registers and signs the check's `acceptanceReference` using `workflow goal evidence` and `workflow goal accept`. A new candidate needs new acceptance. Use each risk ID as the deduplication key. Run `closeout recover --id <id> --ack <risk-id>` after handling a reminder to record the current issue observation and acknowledgement locally. Use `closeout disposition --id <id> --state <state> --reference <decision>` to record a deferred, duplicate or superseded decision. Context shows the journal pointer without polling.
+
+The original issue's repository must grant `issue-close:owner/repo` in the default branch's `keel/config.yaml`, optionally scoped to a worktree role. Run `closeout close --id <id> --dry-run`, review the current evidence, and use `closeout close --id <id> --confirm <digest>` only after confirming that issue's close. Changed evidence or authorization needs a fresh preview. Designate one writer per issue. Keel journals the request before sending it and reads the issue back. After an interruption or reopen, use `closeout check` to review the journal and current issue state. Preserve the journal and resolve ambiguity with the issue owner before taking any new action.
+
 ## Review temporary branches
 
 Use `keel branches inventory --json` after delivery to review local branches, cached origin tips, known owners and checkouts. Unknown PRs or stale refs require verification. A matching patch or tree is only a hint. Protect long-lived branches with `branches.keep` in keel/config.yaml. Inventory never fetches or deletes.

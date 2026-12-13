@@ -38,6 +38,32 @@ keel workflow goal accept --id package-42 --actor release-owner --evidence qa/ru
 
 受信宿主可轮询 `keel workflow goal alerts --refresh --json`，发送前重核状态，使用提醒 ID 去重，发送后执行 `keel workflow goal ack --id <goal> --alert <alert-id>`。宿主未启用轮询时，下次运行 `keel context` 或检查提醒时显示待处理项。`ack` 只确认提醒，业务签收用单独命令。
 
+## 核对交付收尾
+
+合入或交接前将交付包保存为 JSON，用 `keel workflow closeout track --file package.json --json` 登记。
+
+```json
+{
+  "issue": "team/project#42",
+  "task": "1.1",
+  "candidate": "35dde50fb85f1e74a52e40dca28bbbd5a42db29a",
+  "prs": [{"pr": "team/project#46", "target": "main", "head": "35dde50fb85f1e74a52e40dca28bbbd5a42db29a"}],
+  "related": [{"issue": "team/dependency#21", "state": "closed"}],
+  "change": "prepare-package",
+  "goal": "package-42",
+  "attempt": "package-42.a1",
+  "owner": "maint",
+  "trigger": "核验安装包并取得 release-owner 签收。",
+  "refs": ["refs/heads/scratch/package-42"]
+}
+```
+
+用 `closeout check --dry-run --json` 通过 `gh` 读取 GitHub 当前状态并检查目标的原始回执。附加的合入条件填入 `prs`，父子单依赖填入 `related`，本地临时 Git 引用填入 `refs`。Keel 会报告保留引用、检出引用和有未提交改动的工作树。无需 OpenSpec 的工作将 `change` 设为 `null`。使用 OpenSpec 时，在保留候选原始变更证据的检出中检查。只有归档而缺少原始证据时，检查会列出缺口。
+
+审阅确切候选后，已登记的签收人用 `workflow goal evidence` 和 `workflow goal accept` 登记并签收检查输出的 `acceptanceReference`。换候选后重新签收。用风险 ID 去重，处理提醒后执行 `closeout recover --id <id> --ack <risk-id>` 保存当前 issue 状态和提醒确认。延期、重复或被取代的决定用 `closeout disposition --id <id> --state <state> --reference <decision>` 记录。`context` 仅读取本地对账入口。
+
+原 issue 所属仓的默认分支须在 `keel/config.yaml` 声明 `issue-close:owner/repo`，可限定工作树角色。用 `closeout close --id <id> --dry-run` 检查当前证据，逐次确认关单后执行 `closeout close --id <id> --confirm <digest>`。证据或权限变更后重新预览。每张 issue 指定一位操作者。Keel 先持久记录请求再提交，并回读 issue。中断或重开后，用 `closeout check` 核对日志和当前状态。保留日志并由 issue 负责人核实结果，再决定后续操作。
+
 ## 交付后盘点分支
 
 交付后用 `keel branches inventory --json` 查看本地分支、缓存的 origin 提交、已知负责人和检出。手动核实开放 PR 和远端时效。补丁或目录树相同仅是线索。长期分支用 keel/config.yaml 的 `branches.keep` 保护。盘点不拉取、不删除。

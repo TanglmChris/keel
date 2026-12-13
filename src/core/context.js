@@ -924,6 +924,12 @@ function resolveContext(repo, options) {
         context.warnings.push("Delivery goal alerts are unavailable. Check `keel workflow goal alerts`.");
       }
       try {
+        const closeout = require("./delivery-closeout").pending(where);
+        if (closeout) context.deliveryCloseout = closeout;
+      } catch {
+        context.warnings.push("Delivery closeout is unavailable. Check `keel workflow closeout check`.");
+      }
+      try {
         const status = require("./protocol-upgrade").contextStatus(where);
         if (status) context.protocolUpgrade = status;
       } catch {
@@ -1116,6 +1122,10 @@ function renderContext(result) {
   ];
   if (result.notes) lines.push(`Local notes (${result.notes.count}): keel note list`);
   if (result.goalAlerts) lines.push(`Delivery goal alerts (${result.goalAlerts.count}): ${result.goalAlerts.command}`);
+  if (result.deliveryCloseout) {
+    const {count, busy, command} = result.deliveryCloseout;
+    lines.push(`Delivery closeout (${count} tracked${busy ? ", journal busy or interrupted" : ""}): ${command}`);
+  }
   if (result.superseded?.length) lines.push(`Change retirements (${result.superseded.length}): keel change status`);
   if (result.protocolUpgrade) {
     const {protocol, target, state, reason} = result.protocolUpgrade;
