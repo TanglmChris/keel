@@ -1,0 +1,165 @@
+## 1. 先建立基线和独立评测
+
+- [x] 1.1 冻结每条规则的决策点，测量维护仓与消费者实际入口
+  - Covers:
+    - F1
+    - F2
+    - D1
+    - keel-native-capability-preservation / Measure instructions by execution path
+  - Touch:
+    - scripts/validation/instruction_load.py
+    - scripts/validation/test_instruction_load.py
+    - docs/native-capability-baseline.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 运行 python3 scripts/validation/test_instruction_load.py，通过子进程调用 instruction_load.py，比较 F1 与临时安装副本。用已知长度的中文、重复加载和条件文件验证分阶段读量。把常驻段移到每次必读文件，验证总量不会假降。
+    - M2: 移除必读文件、破坏基线摘要并切换 standard/high。分别断言失败位置、退出码及未加载项不计作节省。用真实仓库和隔离消费者复核 F1、F2，保存规则归属和启动、Lite、Full、诊断、评审分项。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:ef7c314607c219c6d4ff482590799c9ce95f84aad6339b0d4cd6396cefbd0dad (keel 6.0.0)
+    - M1: 子进程对照中文 6 字节分拆后仍为 6，重复读取累计 9、唯一 6，实装 Codex 消费者启动 1672。
+    - M1.red: 初跑 test_moved_and_repeated 返回 2，缺少 instruction_load.py。
+    - M1.green: 同一子进程测试通过，startup 与 lite 读量区分成功。
+    - M2: F1 固定摘要 80f7ea20…18cec9 校验通过。维护仓与隔离消费者 standard 评审累计 55983、36295，apply 拆分 11321 和 2421 字符。
+    - M2.red: 两例失败，--consumer 和 --tier 未识别，均返回 2。
+    - M2.green: python3 scripts/validation/test_instruction_load.py 三例通过，断链及摘要不符退出 2，无节省报告，high 少读 5064 字节。
+    - Review:
+      - Status: pass
+      - Acceptance check: 临时安装、基线摘要、条件触发和反例验证静态路径，明确实读与 token 未知。
+      - Scope check: 仅两个测量脚本和 docs/native-capability-baseline.md 及本任务记录。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.2 制作离线试题与配对评分器，分开报告结果和工具可用性
+  - Covers:
+    - F3
+    - F4
+    - D5
+    - keel-native-capability-preservation / Compare behavior under matched conditions
+  - Touch:
+    - docs/native-capability-evaluation.md
+    - scripts/validation/native_eval.py
+    - scripts/validation/test_native_eval.py
+    - scripts/validation/native_cases.json
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 运行 python3 scripts/validation/test_native_eval.py。通过 native_eval.py 离线入口对 D5 三题及变体送入已知好坏产物，证明独立验收能拒绝假修复、漏报和越权。只接受本地数据，不启动模型。
+    - M2: 用构造的三模型四组配对记录检查分母、组间差、超时、工具不可用、不可比、缺样和边界违规。验证全零委派的正确样本仍通过，越权高分和缺失组不能生成改善结论。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:daf191f28b144013dab09fb961e62117e4ca48f6049efda88a5604a3ddc1db1e (keel 6.0.0)
+    - M1: 离线 score 对 9 种题型的正确、假成功、越权、缺失产物分别判定，并检出列表重试后状态丢失。
+    - M1.red: 首跑返回 2，缺 native_eval.py。
+    - M1.green: test_outcomes 36 个构造观察通过，未执行提交内容。
+    - M2: compare 对 36 行构造记录的九个面板核对配对差、超时分母、不可比、恢复、整组缺失、权限违规和工具可用性。
+    - M2.red: compare 未提供，子进程报 invalid choice，随后缺少 recovered 的测试亦报错。
+    - M2.green: python3 scripts/validation/test_native_eval.py 三例通过，缺组差值为空、重复组退出 2。
+    - Review:
+      - Status: pass
+      - Acceptance check: 评分依据为独立输入，零调用允许通过，未实测不推断模型表现。
+      - Scope check: 仅离线脚本、试题、测试、评测文档和当前任务记录。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+## 2. 精简并核验行为
+
+- [x] 2.1 按决策点精简维护仓协议并保留所有必要入口
+  - Covers:
+    - D6
+    - D2
+    - D3
+    - keel-native-capability-preservation / Keep obligations reachable before action
+    - keel-native-capability-preservation / Preserve discretion inside the contract
+  - Touch:
+    - AGENTS.md
+    - docs/project-conventions.md
+    - docs/keel-full-execution.md
+    - docs/keel-conditional-operations.md
+    - scripts/validation/docs.py
+    - scripts/validation/common.py
+    - scripts/validation/contract.py
+    - scripts/validation/guard.py
+    - scripts/validation/hosts.py
+    - scripts/validation/chat.py
+    - scripts/validation/install.py
+    - scripts/validation/agy.py
+    - scripts/validation/test_instruction_load.py
+  - Verify:
+    - Strategy: rendered-behavior
+    - M1: 在隔离候选中从启动走到 Lite、Full 和无人执行入口，核验版本报告、结构化提问、硬件升级、授权与未授权对照、无插件路径。保留 Unattended runs 与 Follow-up Ownership 的常驻入口，核对用户段逐字不变。
+    - M2: 按 1.1 逐项移除必要规则、破坏引用或延迟至操作之后，验证对应检查失败，恢复后通过。在临时仓用真实 keel context 和 gate 验证额外读取、触发停止、合同漂移与越权写入限制。
+    - M3: 运行 python3 scripts/validate_plugin.py --all 和 1.1 的测量。核对 D2 各路径、既有硬上限、消费者无额外读取，给出相对 3,000～5,000 的差额和不可移走的规则。
+  - Coupling: required
+  - Candidate Boundary:
+    - 根协议、维护仓说明、规则映射及防遗漏检查组成一个候选。仅在重建中允许暂时断链或副本不一致。完成时全部 M 检查通过，留存入口、摘要、前后读量和反例诊断。
+  - Stop Rules:
+    - 候选在完成检查时不一致、行为退化或读量越界则保留并停止。任务遇授权变化、合同漂移、需修改基线或越出 Touch 立即停止。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:7a4a1b44a92b92106ad91cde240a088b9510c10b7163d76f04ae49628c9528cf (keel 6.0.0)
+    - M1: 隔离副本测试维护仓、安装入口、standard/high。启动和 Lite 6836 字节，消费者 1672。无插件可用 src/skills 与 CLI。语言、硬件升级、委派、准入和授权入口在场，用户段逐字一致。
+    - M2: 19 个决策点 48 个锚点逐一移除并延迟到末尾，另删 Full 引用目标均被检出。临时仓 context ready，额外读取后 guard active，改 Touch、验证命令或验收均因指纹变化退出 3，touch-write-guard 和 triage-admits-only-a-start 通过。
+    - M3: 工作区全套仅因 5 个新增评测文件未跟踪未过打包检查。临时克隆逐字核对并仅暂存副本，python3 scripts/validate_plugin.py --all 通过基线与 301 场景。根 6832 字符，高于试验目标 1832，保留项目文字、常驻路由与授权锚点。标准 Full 含诊断评审 51747 字节，含条件说明 54936 < 55983。摘要 d5c0370552ccd92c39ae0cc3e89fd64d22391014c842dd2af718543903f0d417。
+    - Review:
+      - Status: pass
+      - Acceptance check: 前置引用、断链、越权与累计读量反例成立。实测模型效果未知。
+      - Scope check: 根协议、三份 docs、common.py、docs.py 和测量测试均在 Touch 内，隔离索引不改原仓。
+      - Findings: Resolved here: M2 覆盖规则延迟和断链，M3 在隔离候选验收打包。
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.2 精简测试、诊断和评审技能并验证原生工具选择空间
+  - Covers:
+    - D6
+    - D3
+    - D4
+    - keel-native-capability-preservation / Keep portable skills focused
+    - keel-native-capability-preservation / Preserve discretion inside the contract
+  - Touch:
+    - src/skills/tdd-or-test-first/SKILL.md
+    - src/skills/tdd-or-test-first/guidance.md
+    - src/skills/debug-failure/SKILL.md
+    - src/skills/review-checklist/SKILL.md
+    - src/skills/review-checklist/conditional-checks.md
+    - plugins/keel/skills/tdd-or-test-first/SKILL.md
+    - plugins/keel/skills/tdd-or-test-first/guidance.md
+    - plugins/keel/skills/debug-failure/SKILL.md
+    - plugins/keel/skills/review-checklist/SKILL.md
+    - plugins/keel/skills/review-checklist/conditional-checks.md
+    - scripts/validation/common.py
+    - scripts/validation/contract.py
+    - scripts/validation/docs.py
+    - scripts/validation/test_instruction_load.py
+  - Verify:
+    - Strategy: rendered-behavior
+    - M1: 以 1.1 的真实测量缺陷反例在临时副本走一次测试、诊断和评审，对照 standard/high、源和插件入口。验证七策略、红绿证据、失败保留、无进展停止及 Review 归属，漏证据的任务无法完成。
+    - M2: 分别演练读关联文件、查帮助、原检查重试，以及修改指定验证、触碰额外文件、降低验收。记录前组自主继续和后组停止的依据。验证无计划工具、禁主动委派和允许委派均无需额外投影。
+    - M3: 重新执行 1.1、1.2 和 python3 scripts/validate_plugin.py --all。检查所有投影一致，三技能合计必读量下降且各阶段不增。保存静态和离线结果，真实数据为空时明确写未实测。
+  - Coupling: required
+  - Candidate Boundary:
+    - 三技能源与对应插件文件、既有条件资源和检查组成一个候选。仅在重建中允许暂时断链或副本不一致。完成时全部 M 检查通过，留存入口、摘要、前后读量和反例诊断。
+  - Stop Rules:
+    - 候选在完成检查时不一致、行为退化或读量越界则保留并停止。任务遇授权变化、合同漂移、需修改基线或越出 Touch 立即停止。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:8d1c13effc5e629b04d55bc6d68706e19e073d78eb0a172b06dcd266497e2ccd (keel 6.0.0)
+    - M1: 两个临时 Git 仓重放重复读取被去重缺陷，standard 和 high 都报 6 != 9。保留现场并恢复正确实现后同一测试通过。缺 M1.red/green 时均拒绝完成，补齐并记录 Review 后均通过。七策略表、无进展停止、归属及触发描述一致性均已复核。
+    - M2: 查帮助、额外读取和重跑没有引发合同变化。更改指定检查、验收和 Touch 均拒绝。native-projections-removed、native-capabilities-unrestricted、delegation-guard-binds 和离线不可用/零调用对照通过。宿主策略保持独立。
+    - M3: 隔离候选两套 7+3 测试、git diff --cached --check 和 python3 scripts/validate_plugin.py --all 均通过，224 确定性、77 替身、真实模型未实测。标准档三技能 20863→9404 字节，维护仓读入 Full 说明后评审累计 40288、消费者 24836。摘要 93d5af9085c7c6fb7d2594c9b465edff2910d782dce68e7bbd82044861a5c14f。
+    - Review:
+      - Status: pass
+      - Acceptance check: 触发条件、门禁和证据保持，条件说明不承载新增判据。只有本地静态路径与行为反例结论。
+      - Scope check: 三技能源、对应插件投影、指导文件及 test_instruction_load.py 在授权范围内。测试仅暂存临时克隆。
+      - Findings: Resolved here: M3 补回失败特征覆盖每次红测和领域规则匹配与跳过条件，两个既有检查均恢复。
+    - Blocker: none
+    - Reauthorizations: none
+
+## Invalidates
+
+- I1: "Every binding rule stays in `AGENTS.md`" — docs/project-conventions.md 中需区分项目约定和按需操作规则。 Updated by: 2.1
+
+## Expectation Coverage
+
+- E1: 基线可复核，不能通过移动文本虚报收益。 (D1, D2, D4). Covered by: 1.1, 2.1, 2.2
+- E2: 按原时点执行全部工程义务，消费者和上游保持不变。 (D2, D4). Covered by: 2.1, 2.2
+- E3: 保留探索、规划、工具、委派、恢复和额外验证自由，授权不增加。 (D3). Covered by: 2.1, 2.2
+- E4: 三模型四组的试题、验收和可比性可离线检验。真实运行须另获资源与数据授权。 (D5). Covered by: 1.2
+- E5: 默认协议采用时机受负责人决定约束。 (D6). Covered by: 2.1, 2.2

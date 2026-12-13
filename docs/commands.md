@@ -25,7 +25,7 @@ In AGY, invoke the workflow skills explicitly as `/keel:context`, `/keel:start`,
 
 ## Skills only the model invokes
 
-These do not appear in the slash menu. The protocol has the model run them at fixed points: `debug-failure` when a task's command or check fails, `review-checklist` at completion gates, and `tdd-or-test-first` before a task's implementation when it needs tests or evidence first. On Codex they read as `keel:<name>`.
+These skills stay off the slash menu. Ordinary features can use explicit `Strategy: behavior` and test in either order. Use `tdd-or-test-first` for test-first or specialist work, `debug-failure` for unexplained failures or stop decisions, and `review-checklist` at completion gates. On Codex they appear as `keel:<name>`.
 
 ## Retired
 

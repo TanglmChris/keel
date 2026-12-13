@@ -533,22 +533,31 @@ function capsuleSlots(compiled) {
   return slots;
 }
 
+// Compile the provisional bare slots in memory. Context and --record must
+// derive the same slots without exposing a trial write to other readers.
+function planRecordSlots(repo, change, content, task) {
+  const trial = withEvidenceSlots(content, task, basicSlots(task));
+  const candidate = trial.added.length
+    ? parseTasks(trial.content).find((item) => item.line === task.line)
+    : task;
+  const compiled = compileTaskContract(repo, change, candidate);
+  if (compiled.diagnostics.length) return { content, added: [] };
+  return withEvidenceSlots(content, task, capsuleSlots(compiled));
+}
+
+function previewRecordedStart(repo, change, content, task) {
+  const plan = planRecordSlots(repo, change, content, task);
+  if (!plan.added.length) return null;
+  const tasks = parseTasks(plan.content);
+  const candidate = tasks.find((item) => item.line === task.line);
+  const compiled = compileTaskContract(repo, change, candidate);
+  const problems = startProblems(repo, { change, content: plan.content, tasks }, candidate, compiled);
+  return problems.length ? { ...compiled, diagnostics: problems } : compiled;
+}
+
 function fillRecordSlots(repo, options) {
-  const first = loadSelection(repo, options);
-  const original = first.content;
-  const tasksPath = first.tasksPath;
-  // A trial write of the bare slots only, so the task can compile: the
-  // capsule is the authority for everything else, and it compiles from disk.
-  const trial = withEvidenceSlots(original, first.selected[0], basicSlots(first.selected[0]));
-  if (trial.added.length > 0) fs.writeFileSync(tasksPath, trial.content, "utf8");
-  const second = loadSelection(repo, options);
-  const compiled = compileTaskContract(repo, second.change, second.selected[0]);
-  if (trial.added.length > 0) fs.writeFileSync(tasksPath, original, "utf8");
-  if (compiled.diagnostics.length > 0) {
-    // The capsule has an authoring error of its own; slots would only hide it.
-    return { original, tasksPath, added: [] };
-  }
-  const full = withEvidenceSlots(original, first.selected[0], capsuleSlots(compiled));
+  const { change, content: original, tasksPath, selected } = loadSelection(repo, options);
+  const full = planRecordSlots(repo, change, original, selected[0]);
   if (full.added.length > 0) fs.writeFileSync(tasksPath, full.content, "utf8");
   return {
     original,
@@ -580,15 +589,19 @@ function taskStart(repo, options) {
   return result;
 }
 
-function taskStartChecked(repo, options) {
-  const selection = loadSelection(repo, options);
-  const task = selection.selected[0];
-  const compiled = compileTaskContract(repo, selection.change, task);
-  const problems = [
+function startProblems(repo, selection, task, compiled) {
+  return [
     ...compiled.diagnostics,
     ...invalidationProblems(repo, selection.content, selection.tasks, selection.change),
     ...equivalenceEscapeProblems(repo, selection, task, compiled),
   ];
+}
+
+function taskStartChecked(repo, options) {
+  const selection = loadSelection(repo, options);
+  const task = selection.selected[0];
+  const compiled = compileTaskContract(repo, selection.change, task);
+  const problems = startProblems(repo, selection, task, compiled);
   // Recording the current fingerprint is idempotent: --record replaces the
   // selected task's Contract anchor whatever it holds, so reauthorizing a task
   // whose authority changed — the path the guard's own drift messages direct
@@ -2489,6 +2502,7 @@ function renderGate(result) {
 
 module.exports = {
   GateInputError,
+  previewRecordedStart,
   field,
   parseTasks,
   renderGate,

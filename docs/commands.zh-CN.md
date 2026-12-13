@@ -25,7 +25,7 @@
 
 ## 只由模型调用的技能
 
-这些技能不出现在 slash 菜单里，由协议安排模型在固定节点调用：`debug-failure` 用在任务的命令或检查失败时，`review-checklist` 用在完成门禁，`tdd-or-test-first` 用在任务需要先有测试或证据的实现之前。在 Codex 上它们显示为 `keel:<名字>`。
+这些技能不出现在 slash 菜单里。普通新功能可显式选择 `Strategy: behavior`，自行决定测试顺序。测试先行或专项验证用 `tdd-or-test-first`，遇到原因不明的失败或需要判断是否停止时用 `debug-failure`，完成门禁仍用 `review-checklist`。在 Codex 上它们显示为 `keel:<名字>`。
 
 ## 已退役
 

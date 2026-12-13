@@ -25,6 +25,7 @@ const {
 } = require("./config");
 const { isKeelSourceRepo } = require("./capabilities");
 const { guardHolds } = require("./guard");
+const { previewRecordedStart } = require("./gates");
 const { diagnoseDrift, driftCause } = require("./drift");
 
 const NEXT_ACTIONS = new Set([
@@ -37,8 +38,10 @@ const NEXT_ACTIONS = new Set([
 ]);
 
 function taskRecords(tasksPath) {
-  return parseTasks(fs.readFileSync(tasksPath, "utf8")).map((task) => ({
+  const content = fs.readFileSync(tasksPath, "utf8");
+  return parseTasks(content).map((task) => ({
     ...task,
+    content,
     complete: task.checked,
   }));
 }
@@ -152,7 +155,13 @@ function driftSearchSet(contract) {
 
 function taskSelection(repo, change, record, source, requestedAction = null) {
   const tasksPath = path.join(repo, "openspec", "changes", change, "tasks.md");
-  const contract = compileTaskContract(repo, change, record);
+  // Only a wholly absent record on a fresh compact task can be inferred.
+  // Partial records, malformed anchors and explicit completion stay strict.
+  const canRecord = !record.checked && (!requestedAction || requestedAction === "task-start")
+    && record.fields.has("Verify") && !record.fields.has("Commands")
+    && !/^\s*-\s*(?:Evidence\b|Contract\s*:)/im.test(record.body);
+  const preview = canRecord && previewRecordedStart(repo, change, record.content, record);
+  const contract = preview || compileTaskContract(repo, change, record);
   if (contract.diagnostics.length > 0) {
     return blocked(
       `Task contract is invalid for ${change}#${record.id}: ${contract.diagnostics
@@ -174,7 +183,7 @@ function taskSelection(repo, change, record, source, requestedAction = null) {
       [relativePath(repo, tasksPath)]
     );
   }
-  return result(
+  const context = result(
     "ready",
     { source, change, task: record.id },
     requestedAction || (
@@ -186,6 +195,8 @@ function taskSelection(repo, change, record, source, requestedAction = null) {
     [],
     contract
   );
+  if (preview) context.nextAction.command += " --record";
+  return context;
 }
 
 function changeArtifacts(changePath) {
