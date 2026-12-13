@@ -7,6 +7,7 @@ const {registeredHosts} = require("./managed-role-owner");
 const USAGE = [
   "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]",
   "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--generation <n>] [--json]",
+  "       keel workflow goal --help",
 ].join("\n");
 
 function route(where, role) {
@@ -47,7 +48,7 @@ async function deliver(where, role, record, text, generation) {
   }
 }
 
-async function observe(where, role, record, observeNative) {
+async function observe(where, role, record, observeNative, expectedHost) {
   const identity = {record, role};
   const nativeEvidence = (receipt = {}) => observeNative ? {
     backgroundTerminals: receipt.backgroundTerminals ?? "unknown",
@@ -63,6 +64,7 @@ async function observe(where, role, record, observeNative) {
   const {host, reason} = route(where, role);
   if (reason === "no-managed-role") return unresolved("unavailable", "no-result-enabled-receipt", "unobserved");
   if (reason) return unresolved("unknown", reason);
+  if (expectedHost && expectedHost !== host) return unresolved("unknown", "original-host-unavailable");
 
   const codex = host === "codex";
   const receipt = codex
@@ -86,6 +88,7 @@ async function observe(where, role, record, observeNative) {
 async function run(args) {
   try {
     const [action, ...options] = args;
+    if (action === "goal") return require("./delivery-goals").run(options, {observe, route});
     const submit = action === "deliver";
     if (action === "--help" || ((submit || action === "result") && options.length === 1 && options[0] === "--help")) {
       process.stdout.write(USAGE + "\n");

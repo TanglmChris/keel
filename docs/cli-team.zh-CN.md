@@ -20,6 +20,24 @@ context 和 SessionStart 仅提示本地便条数和 `keel note list`。主动�
 
 工作流结果不可用时，分开核对投递、执行和结果。阻塞原因可能为 `resource-exhausted`，失败原因可能为 `model-unavailable`。未知状态保留待核，和负责人核对原回执及外部效果。子代理的观测不能单独证明完成。
 
+## 跟踪交付目标
+
+接单时创建目标。截止时间使用带时区的 ISO 格式，预计耗时单独填写，两项均可省略。
+
+```bash
+keel workflow goal start --id package-42 --title 'Deliver package' --owner maint --acceptor release-owner --criteria 'Package smoke test and sign-off' --deadline 2026-12-14T09:30:00+08:00 --estimate-minutes 45
+keel workflow goal attempt --id package-42 --record package-42.a1 --role worker
+keel workflow goal observe --id package-42 --record package-42.a1
+keel workflow goal evidence --id package-42 --evidence qa/run-42.json
+keel workflow goal accept --id package-42 --actor release-owner --evidence qa/run-42.json
+```
+
+在派工所用工作树上登记每次尝试的托管角色。随后可从同一份本地仓库的任一工作树检查。角色的原工作流结果提供执行和回执证据。手工任务登记时省略角色。使用 `observe --phase received --evidence <reference>` 记回执，或用 `--phase failed` 记失败。项目负责核验签收人和证据。收到回执后，目标仍待签收。
+
+在 `keel/delivery-goals.json` 中设置 `{"receiptThreshold": 0.5}`，指定新目标的无回执提醒阈值。用 `goal extend --id <id> --deadline <ISO timestamp> --reason <text>` 追加延期记录。`goal show` 和 `goal list` 显示总用时和无法归因的间隔。数据通过 Git 公共目录在本机不同工作树和宿主间共享。
+
+受信宿主可轮询 `keel workflow goal alerts --json`，发送前重核状态，使用提醒 ID 去重，发送后执行 `keel workflow goal ack --id <goal> --alert <alert-id>`。宿主未启用轮询时，下次运行 `keel context` 或检查提醒时显示待处理项。`ack` 只确认提醒，业务签收用单独命令。
+
 ## 交付后盘点分支
 
 交付后用 `keel branches inventory --json` 查看本地分支、缓存的 origin 提交、已知负责人和检出。手动核实开放 PR 和远端时效。补丁或目录树相同仅是线索。长期分支用 keel/config.yaml 的 `branches.keep` 保护。盘点不拉取、不删除。

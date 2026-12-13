@@ -20,6 +20,24 @@ Context and SessionStart show only the local note count and `keel note list`. Re
 
 For an unavailable workflow result, read delivery, execution and result separately. A blocked attempt can carry `resource-exhausted`, while a failed attempt can carry `model-unavailable`. Keep unknown outcomes open. Verify the original receipt and external effects with the owner. Subagent observations alone cannot establish completion.
 
+## Track a delivery goal
+
+Start a goal as soon as the owner accepts the work. Use an ISO timestamp with timezone for a firm deadline. The estimate is separate and optional.
+
+```bash
+keel workflow goal start --id package-42 --title 'Deliver package' --owner maint --acceptor release-owner --criteria 'Package smoke test and sign-off' --deadline 2026-12-14T09:30:00+08:00 --estimate-minutes 45
+keel workflow goal attempt --id package-42 --record package-42.a1 --role worker
+keel workflow goal observe --id package-42 --record package-42.a1
+keel workflow goal evidence --id package-42 --evidence qa/run-42.json
+keel workflow goal accept --id package-42 --actor release-owner --evidence qa/run-42.json
+```
+
+Register each attempt from its delivery worktree with its managed role. Observe it from any worktree in the same local repository. The role's original workflow result supplies execution and receipt evidence. For a manual attempt, omit the role and use `observe --phase received --evidence <reference>`, or record a failure with `--phase failed`. The project verifies the named acceptor and the referenced evidence. A receipt alone leaves the goal open.
+
+Set `{"receiptThreshold": 0.5}` in `keel/delivery-goals.json` to choose the default fraction for new goals. Use `goal extend --id <id> --deadline <ISO timestamp> --reason <text>` to revise a deadline while preserving its history. `goal show` and `goal list` report elapsed time and the intervals that cannot be attributed to an attempt. They share the Git common directory across local worktrees and hosts.
+
+An existing trusted host can poll `keel workflow goal alerts --json`, recheck the alert before sending, use the ID as the channel's deduplication key and run `keel workflow goal ack --id <goal> --alert <alert-id>` after sending. Without host polling, the next `keel context` or alert check surfaces due items. `ack` records a handled alert. Business acceptance is a separate command.
+
 ## Review temporary branches
 
 Use `keel branches inventory --json` after delivery to review local branches, cached origin tips, known owners and checkouts. Unknown PRs or stale refs require verification. A matching patch or tree is only a hint. Protect long-lived branches with `branches.keep` in keel/config.yaml. Inventory never fetches or deletes.

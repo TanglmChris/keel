@@ -904,6 +904,14 @@ function resolveContext(repo, options) {
     } catch {
       // An unavailable advisory store cannot change the task or its permissions.
     }
+    if (where) {
+      try {
+        const count = require("./delivery-goals").dueCount(where);
+        if (count) context.goalAlerts = {count, command: "keel workflow goal alerts"};
+      } catch {
+        context.warnings.push("Delivery goal alerts are unavailable. Check `keel workflow goal alerts`.");
+      }
+    }
     context.role = store.boundRole(where);
     if (where) {
       const override = (process.env.KEEL_CHAT_ROLE || process.env.KEEL_MAIL_ROLE || "").trim();
@@ -1089,6 +1097,7 @@ function renderContext(result) {
     `Next action: ${result.nextAction.kind}`,
   ];
   if (result.notes) lines.push(`Local notes (${result.notes.count}): keel note list`);
+  if (result.goalAlerts) lines.push(`Delivery goal alerts (${result.goalAlerts.count}): ${result.goalAlerts.command}`);
   if (result.workspace) {
     const {path: root, branch} = result.workspace;
     lines.push(`Checkout: ${JSON.stringify(root)} (${branch || "detached"}), role: ${result.role || "none"}`);

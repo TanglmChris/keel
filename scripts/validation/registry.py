@@ -14,6 +14,7 @@ from validation import feedback
 from validation import sync
 from validation import codexhost
 from validation import agy
+from validation import goals
 
 
 
@@ -26,6 +27,7 @@ SCENARIOS: tuple = (
     ("idle-recent-issues", shift.validate_idle_recent_issues_scenario),
     ("portable-project-check", hosts.validate_portable_project_scenario),
     ("worktree-notes", shift.validate_worktree_notes_scenario),
+    ("delivery-goals", goals.validate_delivery_goals_scenario),
     ("session-role-identity", shift.validate_session_role_identity_scenario),
     ("core-gates", contract.validate_core_gates_scenario),
     ("scope-rename-attribution", contract.validate_scope_rename_attribution_scenario),

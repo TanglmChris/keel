@@ -110,6 +110,7 @@ Usage:
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--generation <n>] [--json]
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
+  keel workflow goal --help                          (track repository delivery targets and alerts)
   keel codex refresh-hooks                           (reload shared settings only for stale hooks)
   keel codex skill [name]                            (list or read current skills in an open session)
   keel codex reset|retire [--repo <path>] --role <name> [--confirm <digest>] [--json]   (preview first)
