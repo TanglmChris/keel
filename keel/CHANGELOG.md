@@ -1,5 +1,16 @@
 # Keel Changelog
 
+## 6.2.0 - Verified role adoption and repository coordination
+
+- Inspect Codex roles with `doctor`, reset or retire verified self-owned roles, and explicitly adopt a named idle foreground successor. A registered restrictive policy must match exactly. The successor needs its own qualification for E1, and new deliveries require the current generation. Original results remain visible by attempt ID (#628, #634).
+- Discover and share worktree roles without sharing execution authority, find project acceptance methods, and store local handoff notes (#621, #622, #625).
+- Inventory branches offline and verify open GitHub reviews and unchanged tips before deleting authorized branches (#623).
+- Track delivery goals across local worktrees with preserved deadlines, independent evidence and refreshable alerts for a polling host (#630).
+- Reconcile delivery packages across GitHub repositories with exact candidates, original receipts, independent sign-off and preserved temporary refs. Scoped target authorization and explicit confirmation guard each issue close, with a durable request and readback (#636).
+- Apply a maintainer-reviewed protocol patch in eligible worktrees only after opt-in. Independent Codex hooks preserve protocol diagnostics without reporting the separately versioned bundle as a missing plugin (#632, #633).
+- Record a superseded change with its original unchecked tasks and evidence, and exclude that change from Keel's active task selection (#635).
+- The independent Codex hooks are 1.2.0. Review and install that bundle separately. OpenSpec stays at 1.14.0 and the minimum Node version stays at 22.20.0.
+
 ## 6.1.0 - Lighter OpenSpec tasks and flexible test order
 
 - Choose `Strategy: behavior` explicitly for ordinary features. Test in either order and record each public outcome once. Missing strategies still fail. Keep regression-first for defects and preserve specialist checks and review.

@@ -8,13 +8,13 @@
 
 用 `keel role` 和 `keel context` 核对当前检出。把项目指南和验收脚本纳入 Git，换宿主后直接复跑。上一个 tick 结束后可由调用方切换执行端，新尝试分配新 record。遇异常先核对原 record、外部效果和验收证据，由负责人决定是否继续。
 
-绑定 `review` 的检出可在 `keel/roles/review.md` 链接项目方法。开发版 context 和 SessionStart 只提示路径，索引应在检出内且可读。例如评审者阅读项目技能，只检查 `result.txt`，交由负责人签收。在无插件的项目中，把 `grep -Fxq ready result.txt` 写进 `check.sh`，让文件只有一行 `pending`，运行 `sh check.sh` 应退出 1，改成 `ready` 后应退出 0。
+绑定 `review` 的检出可在 `keel/roles/review.md` 链接项目方法。从 Keel 6.2.0 起，context 和 SessionStart 只提示路径，索引应在检出内且可读。例如评审者阅读项目技能，只检查 `result.txt`，交由负责人签收。在无插件的项目中，把 `grep -Fxq ready result.txt` 写进 `check.sh`，让文件只有一行 `pending`，运行 `sh check.sh` 应退出 1，改成 `ready` 后应退出 0。
 
-开发版（6.1.0 之后）用 `keel worktrees --role review` 列路径，星号指当前检出。到目标目录用 `keel role --expect review` 核对，失配返回非零，目录不变。Codex CLI 0.177.4 的 /cd 按 manual 处理，未证实规则重载和可写根切换。有疑问时用 `codex -C "/绝对路径"` 新开会话，核对 `pwd`、项目指令与可写范围，重跑 `keel context`。
+从 Keel 6.2.0 起，用 `keel worktrees --role review` 列路径，星号指当前检出。到目标目录用 `keel role --expect review` 核对，失配返回非零，目录不变。Codex CLI 0.177.4 的 /cd 按 manual 处理，未证实规则重载和可写根切换。有疑问时用 `codex -C "/绝对路径"` 新开会话，核对 `pwd`、项目指令与可写范围，重跑 `keel context`。
 
 在另一检出执行 `keel role --share review` 可共享职责，可重复执行。失效时核对原绑定。共享不授予角色权限或托管执行身份。
 
-开发版 · 换会话前运行 `keel note check` 核对本地改动、上游和任务状态。用 `printf '先等试点确认，再重构' | keel note save --title 试点` 保存决定。用 `keel note list` 和 `keel note show <id>` 复核分支、基线或角色变化。仅 `keel note clear <id>` 清除该份。便条保存在工作树私有 Git 目录，独立于提交和旧 shift。删除工作树前先复制需要的内容。
+换会话前运行 `keel note check` 核对本地改动、上游和任务状态。用 `printf '先等试点确认，再重构' | keel note save --title 试点` 保存决定。用 `keel note list` 和 `keel note show <id>` 复核分支、基线或角色变化。仅 `keel note clear <id>` 清除该份。便条保存在工作树私有 Git 目录，独立于提交和旧 shift。删除工作树前先复制需要的内容。
 
 context 和 SessionStart 仅提示本地便条数和 `keel note list`。主动查看正文，便条不会选择任务或覆盖 HANDOFF。
 
@@ -38,13 +38,39 @@ keel workflow goal accept --id package-42 --actor release-owner --evidence qa/ru
 
 受信宿主可轮询 `keel workflow goal alerts --refresh --json`，发送前重核状态，使用提醒 ID 去重，发送后执行 `keel workflow goal ack --id <goal> --alert <alert-id>`。宿主未启用轮询时，下次运行 `keel context` 或检查提醒时显示待处理项。`ack` 只确认提醒，业务签收用单独命令。
 
+## 核对交付收尾
+
+合入或交接前将交付包保存为 JSON，用 `keel workflow closeout track --file package.json --json` 登记。
+
+```json
+{
+  "issue": "team/project#42",
+  "task": "1.1",
+  "candidate": "35dde50fb85f1e74a52e40dca28bbbd5a42db29a",
+  "prs": [{"pr": "team/project#46", "target": "main", "head": "35dde50fb85f1e74a52e40dca28bbbd5a42db29a"}],
+  "related": [{"issue": "team/dependency#21", "state": "closed"}],
+  "change": "prepare-package",
+  "goal": "package-42",
+  "attempt": "package-42.a1",
+  "owner": "maint",
+  "trigger": "核验安装包并取得 release-owner 签收。",
+  "refs": ["refs/heads/scratch/package-42"]
+}
+```
+
+用 `closeout check --dry-run --json` 通过 `gh` 读取 GitHub 当前状态并检查目标的原始回执。附加的合入条件填入 `prs`，父子单依赖填入 `related`，本地临时 Git 引用填入 `refs`。Keel 会报告保留引用、检出引用和有未提交改动的工作树。无需 OpenSpec 的工作将 `change` 设为 `null`。使用 OpenSpec 时，在保留候选原始变更证据的检出中检查。只有归档而缺少原始证据时，检查会列出缺口。
+
+审阅确切候选后，已登记的签收人用 `workflow goal evidence` 和 `workflow goal accept` 登记并签收检查输出的 `acceptanceReference`。换候选后重新签收。用风险 ID 去重，处理提醒后执行 `closeout recover --id <id> --ack <risk-id>` 保存当前 issue 状态和提醒确认。延期、重复或被取代的决定用 `closeout disposition --id <id> --state <state> --reference <decision>` 记录。`context` 仅读取本地对账入口。
+
+原 issue 所属仓的默认分支须在 `keel/config.yaml` 声明 `issue-close:owner/repo`，可限定工作树角色。用 `closeout close --id <id> --dry-run` 检查当前证据，逐次确认关单后执行 `closeout close --id <id> --confirm <digest>`。证据或权限变更后重新预览。每张 issue 指定一位操作者。Keel 先持久记录请求再提交，并回读 issue。中断或重开后，用 `closeout check` 核对日志和当前状态。保留日志并由 issue 负责人核实结果，再决定后续操作。
+
 ## 交付后盘点分支
 
 交付后用 `keel branches inventory --json` 查看本地分支、缓存的 origin 提交、已知负责人和检出。手动核实开放 PR 和远端时效。补丁或目录树相同仅是线索。长期分支用 keel/config.yaml 的 `branches.keep` 保护。盘点不拉取、不删除。
 
 已授权的 `keel branches prune` 在删除前通过 `gh` 核验 GitHub 开放 PR 的源和目标。未知网络托管方、拉推地址不一致、查询失败或开放 PR 达 1000 个时停止删除。本地文件远端无需托管查询。保留提交已变化或已检出的分支。核对输出的恢复命令。
 
-## 托管 Codex 角色换代（开发版）
+## Keel 6.2.0 的托管 Codex 角色换代
 
 新建 Codex 托管线程的标题包含角色、代次和 UTC 创建时间，精确到分钟。旧 handover 命令用短线程标识表示接续。恢复和压缩都会保留已有标题。派工始终使用经核验的登记。
 
@@ -57,6 +83,14 @@ keel workflow goal accept --id package-42 --actor release-owner --evidence qa/ru
 原生证据来自隔离的 Codex 0.177.4 空线程。历史、并发和中断恢复用隔离宿主替身验证。
 
 前台接任获得单独批准后，请先暂停两个线程的独立写入方。用 `keel codex adopt --role worker --thread <id> --generation <n> --json` 检查目标、端点和当前代次，再追加 `--confirm <digest>`。两个线程须在原端点空闲，目标须见于当前账号。若只读接口没有返回有效权限，确认时可对已加载线程用 `thread/resume` 的 `excludeTurns` 核验。操作保留目标的设置和会话记录。接任后用 `keel codex doctor --role worker --thread <id> --generation <n> --json` 核对新登记。两种投递命令都须为该角色传入 `--generation <n>`。历史结果继续用原编号查询。接任线程需单独核验才能使用部署专用工作流契约。
+
+对已登记且使用 Codex 0.173.0 的 E1 角色，接任保留原登记已核准的受限权限配置。核对两个线程的有效策略与原登记一致，并用 `keel codex inspect-upgrade` 和 `keel codex upgrade` 对接任线程单独完成 E1 登记。历史结果继续按原编号读取。新投递使用新登记凭据，并传入 `--generation <n>`。
+
+可用隔离原生样本复核：
+
+```bash
+KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 python3 -B scripts/test_codex_workflow_e1_native.py --adopt
+```
 
 ## 从旧版迁移
 

@@ -33,7 +33,7 @@ function ownership(where, record, role, allowFrontend = false) {
   return null;
 }
 
-async function inspect(client, record, host, requireIndexed = false) {
+async function inspect(client, record, host, {requireIndexed = false, preserveRegistered = false} = {}) {
   const threadId = record.thread;
   const filter = {includedThreadIds: [threadId], currentAccountOnly: true,
     modelProviders: [], sourceKinds: ["appServer", "cli", "vscode", "exec"], limit: 2};
@@ -91,33 +91,36 @@ async function inspect(client, record, host, requireIndexed = false) {
   if (!reply.approvalPolicy) return {state, turns, policy: null};
   let policy;
   try {
-    policy = onboarding.policyOf(reply);
-    const expected = record.generationPolicy || onboarding.policyFor(record);
-    if (expected) onboarding.verifyPolicy(reply, expected);
+    policy = verifiedPolicy(reply, record, preserveRegistered);
   } catch {
-    return {state: reply.approvalPolicy ? "policy-drift" : "policy-unverified"};
+    return {state: "policy-drift"};
   }
-  if (!supportedPolicy(policy, record)) return {state: "policy-drift"};
   return {state, policy, turns};
 }
 
-function supportedPolicy(policy, record) {
-  const reviewer = (record.generationPolicy || onboarding.policyFor(record))?.approvalsReviewer ||
-    record.approvalsReviewer || "user";
-  return policy.approvalPolicy === "on-request" && policy.sandbox.type === "workspaceWrite" &&
-    policy.approvalsReviewer === reviewer;
+function verifiedPolicy(reply, record, preserveRegistered) {
+  const policy = onboarding.policyOf(reply);
+  const registered = onboarding.policyFor(record);
+  // A separately recorded native policy defines the scope of this takeover.
+  // The legacy factory may create only its standard workspace-write policy.
+  if (preserveRegistered && registered) {
+    onboarding.verifyPolicy(reply, registered);
+    return policy;
+  }
+  const expected = record.generationPolicy || registered;
+  if (expected) onboarding.verifyPolicy(reply, expected);
+  const reviewer = expected?.approvalsReviewer || record.approvalsReviewer || "user";
+  if (policy.approvalPolicy !== "on-request" || policy.sandbox.type !== "workspaceWrite" ||
+      policy.approvalsReviewer !== reviewer) throw Error("policy drift");
+  return policy;
 }
 
-async function effectivePolicy(client, record, facts) {
+async function effectivePolicy(client, record, facts, preserveRegistered = false) {
   if (facts.policy) return facts.policy;
   const reply = await client.call("thread/resume", {threadId: record.thread, excludeTurns: true});
   if (reply.thread?.id !== record.thread || reply.thread.cwd !== record.worktree ||
       reply.thread.status?.type !== "idle") throw Error("idle thread identity changed");
-  const policy = onboarding.policyOf(reply);
-  const expected = record.generationPolicy || onboarding.policyFor(record);
-  if (expected) onboarding.verifyPolicy(reply, expected);
-  if (!supportedPolicy(policy, record)) throw Error("policy drift");
-  return policy;
+  return verifiedPolicy(reply, record, preserveRegistered);
 }
 
 function digest(value) {
@@ -215,7 +218,8 @@ async function run(args, {connect, initializeClient, workflowRegistration}) {
       host = await initializeClient(client, true);
     } catch { return report("unreachable"); }
     let facts;
-    try { facts = await inspect(client, record, host); } catch { return report("unknown"); }
+    const checks = {preserveRegistered: adopt || doctor};
+    try { facts = await inspect(client, record, host, checks); } catch { return report("unknown"); }
     if (facts.state !== "idle") return report(facts.state);
     if (doctor) return report("idle", {policy: facts.policy ? "verified" : "unverified"});
     const {generationChange, ...source} = record;
@@ -225,7 +229,7 @@ async function run(args, {connect, initializeClient, workflowRegistration}) {
     let targetFacts = null;
     if (adopt) {
       assertUnique(file, candidate.thread);
-      targetFacts = await inspect(client, candidate, host, true);
+      targetFacts = await inspect(client, candidate, host, {...checks, requireIndexed: true});
       if (targetFacts.state !== "idle") return report("successor-unverified", {successorState: targetFacts.state});
       if (facts.policy && targetFacts.policy && digest(facts.policy) !== digest(targetFacts.policy)) {
         return report("policy-drift");
@@ -236,7 +240,7 @@ async function run(args, {connect, initializeClient, workflowRegistration}) {
     if (!confirm) return report("preview", {...plan, confirm: token,
       policyCheck: facts.policy ? "verified" : "confirm to inspect loaded policy with excludeTurns"});
     if (confirm !== token) throw Error("stale confirmation; inspect the role again");
-    const policy = await effectivePolicy(client, record, facts);
+    const policy = await effectivePolicy(client, record, facts, adopt);
     if (pending && digest(policy) !== pending.policyDigest) throw Error("source policy changed");
     const persist = update => {
       if (fs.readFileSync(file, "utf8") !== bytes || ownership(where, record, role, adopt) ||
@@ -247,10 +251,10 @@ async function run(args, {connect, initializeClient, workflowRegistration}) {
     };
     const generation = plan.generation + 1;
     if (adopt) {
-      const targetPolicy = await effectivePolicy(client, candidate, targetFacts);
+      const targetPolicy = await effectivePolicy(client, candidate, targetFacts, true);
       if (digest(targetPolicy) !== digest(policy)) throw Error("successor policy differs");
-      if (digest(await inspect(client, record, host)) !== digest(facts) ||
-          digest(await inspect(client, candidate, host, true)) !== digest(targetFacts)) {
+      if (digest(await inspect(client, record, host, checks)) !== digest(facts) ||
+          digest(await inspect(client, candidate, host, {...checks, requireIndexed: true})) !== digest(targetFacts)) {
         throw Error("source or successor changed before adoption");
       }
       assertUnique(file, candidate.thread);

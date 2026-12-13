@@ -340,4 +340,17 @@ function dueCount(where) {
   return readAll(where).reduce((count, goal) => count + alerts(goal, Date.now()).length, 0);
 }
 
-module.exports = {run, dueCount};
+async function closeoutEvidence(where, id, record, observe) {
+  const goal = readGoal(path.join(directory(where), key(id, "id") + ".json"));
+  if (!goal) return {receipt: "unknown", acceptance: null};
+  const attempt = getAttempt(goal, record);
+  const native = attempt.role ? await observeManaged(where, attempt, observe) : null;
+  const manual = !native && attempt.events.find(event => event.phase === "received");
+  return {
+    receipt: native ? native.evidence.result : manual ? "available" : "unknown",
+    observation: native?.evidence ?? (manual ? {reference: manual.evidence} : null),
+    acceptance: goal.acceptance,
+  };
+}
+
+module.exports = {run, dueCount, closeoutEvidence};

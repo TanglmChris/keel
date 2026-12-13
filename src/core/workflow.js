@@ -8,6 +8,7 @@ const USAGE = [
   "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]",
   "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--generation <n>] [--json]",
   "       keel workflow goal --help",
+  "       keel workflow closeout --help",
 ].join("\n");
 
 function route(where, role) {
@@ -89,6 +90,7 @@ async function run(args) {
   try {
     const [action, ...options] = args;
     if (action === "goal") return require("./delivery-goals").run(options, {observe, route});
+    if (action === "closeout") return await require("./delivery-closeout").run(options, {observe});
     const submit = action === "deliver";
     if (action === "--help" || ((submit || action === "result") && options.length === 1 && options[0] === "--help")) {
       process.stdout.write(USAGE + "\n");
