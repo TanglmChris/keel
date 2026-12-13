@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 "use strict";
 
-// Keel plugin SessionStart projection: disposable context only.
-// OpenSpec and Git stay the durable authority; this script never writes
-// state, selects an ambiguous owner, records a fingerprint, creates a goal,
-// or blocks the session. It always exits 0.
+// SessionStart returns disposable context. A separately enabled repository
+// policy can run the reviewed protocol CLI step before projection. OpenSpec
+// and Git stay the durable authority for work selection and evidence.
 //
 // The projection is source-aware: a compact start reinjects the recomputed
 // task pointer (selection, recorded Contract fingerprint, next command) that
@@ -183,7 +182,7 @@ function pluginManifest() {
         : path.join(__dirname, "..", "plugin.json");
       const metadata = JSON.parse(fs.readFileSync(manifest, "utf8"));
       // The standalone Codex hooks have their own lifecycle, independent of the CLI.
-      if (metadata.name === "keel-hooks") return { version: null, remedy };
+      if (metadata.name === "keel-hooks") return { version: null, independent: true };
       const value = metadata.version;
       if (typeof value === "string" && value.trim()) {
         return { version: value.trim(), remedy };
@@ -282,13 +281,13 @@ function keelSourceRepo(cwd) {
 // stamped into its managed block. Keel reports the disagreement and stops
 // there — installing and updating are the host's, which already has commands
 // for both.
-function versionReport(cwd, cli, pathCli = null) {
+function versionReport(cwd, cli, pathCli = null, reviewedUpgrade = false) {
   const plugin = pluginManifest();
   const found = [
-    ["plugin", plugin.version],
     ["CLI", cli],
     ["protocol", protocolVersion(cwd)],
   ];
+  if (!plugin.independent) found.unshift(["plugin", plugin.version]);
   // A PATH copy is compared only when it exists. Its absence is the
   // plugin-only install, which is not drift and not an unread version.
   if (pathCli) found.push(["PATH keel", pathCli]);
@@ -315,7 +314,7 @@ function versionReport(cwd, cli, pathCli = null) {
   // The host puts the user's PATH ahead of plugin `bin/` directories, so a
   // global install is what the agent's own `keel` commands run even though
   // this hook ran the plugin's. Both remedies are named; neither is run.
-  const pending = pendingInstall(plugin.version);
+  const pending = plugin.independent ? null : pendingInstall(plugin.version);
   // With an installed update pending, the PATH copy is judged against what
   // the reload will load: one that matches it shadows nothing afterwards, and
   // aligning with the loaded plugin would be a downgrade (#172).
@@ -335,19 +334,27 @@ function versionReport(cwd, cli, pathCli = null) {
   const runtimeBehind = [plugin.version, cli].some((value) => value && olderVersion(value, newest));
   const protocol = found.find(([name]) => name === "protocol")[1];
   const protocolBehind = Boolean(protocol) && olderVersion(protocol, newest);
+  if (reviewedUpgrade && protocolBehind && !runtimeBehind && !shadow) return null;
   const parts = [];
-  if (pending) parts.push(`The host has already installed plugin ${pending}, so nothing needs updating.`);
+  if (plugin.independent) {
+    if (runtimeBehind) parts.push("Update the CLI with `keel --update`.");
+  } else if (pending) parts.push(`The host has already installed plugin ${pending}, so nothing needs updating.`);
   else if (runtimeBehind || !protocolBehind) parts.push(`Updating is ${plugin.remedy}, which Keel names and does not run.`);
   if (protocolBehind && keelSourceRepo(cwd)) {
     // #446 D2: a refresh is not the remedy here, and `keel context` prints no
     // Protocol: line in this repository.
     parts.push("This is Keel's source repository, whose protocol block is the checked-out branch's own version: "
       + "an older one means the branch is behind its default branch, so start from that branch rather than refreshing.");
+  } else if (protocolBehind && reviewedUpgrade) {
+    parts.push("The repository's protocol block is behind. Check the reviewed patch with `keel protocol status`.");
   } else if (protocolBehind) {
     parts.push(`The repository's protocol block is behind: refresh it with \`keel --install --target ${installedTarget(cwd)}\`, `
       + "the command `keel context` names on its Protocol: line.");
   }
   const remedy = parts.join(" ");
+  if (plugin.independent) {
+    return `runtime versions disagree: ${named}${missing}. ${remedy}${shadow}`.trimEnd();
+  }
   const reloadAdvice = agyMode
     ? "at the next session start."
     : "after `/reload-plugins` or at the next session start.";
@@ -619,6 +626,21 @@ function main() {
   }
 
   const source = typeof event.source === "string" ? event.source : "";
+  let protocolStep;
+  if (context.protocolUpgrade?.auto && performance.now() + 2000 < deadline &&
+      ["startup", "resume", "compact", "clear", ""].includes(source)) {
+    const checked = runKeel(cwd, ["protocol", "on-session-start", "--json"], cli.command, deadline);
+    try {
+      if (checked.status === 0 && checked.stdout.trim()) protocolStep = JSON.parse(checked.stdout);
+      else if (checked.status !== 0) protocolStep = {state: "deferred", reason: "upgrade-check-failed"};
+      if (protocolStep?.changed) {
+        const updated = runKeel(cwd, ["context", "--json"], cli.command, deadline);
+        if (!contextFailure(updated)) context = JSON.parse(updated.stdout);
+      }
+    } catch {
+      protocolStep = {state: "deferred", reason: "upgrade-recheck-unavailable"};
+    }
+  }
   const reinject = source === "compact" || source === "resume";
   const header = source === "compact"
     ? "Keel post-compaction reinjection (disposable; recomputed from OpenSpec and Git):"
@@ -699,7 +721,8 @@ function main() {
   const drift = versionReport(
     cwd,
     versionMatch[1],
-    cli.packaged ? pathCliVersion(cwd, deadline) : null
+    cli.packaged ? pathCliVersion(cwd, deadline) : null,
+    Boolean(context.protocolUpgrade)
   );
   const adoption = adoptionReport();
   if (adoption) {
@@ -721,6 +744,22 @@ function main() {
   if (context.ownerLanguage && context.ownerLanguageRule) {
     lines.push(`- ${context.ownerLanguageRule}`);
   }
+  if (context.notes) lines.push(`Local notes (${context.notes.count}): keel note list`);
+  if (context.goalAlerts?.count) lines.push(`Delivery goal alerts (${context.goalAlerts.count}): keel workflow goal alerts`);
+  if (context.protocolUpgrade) {
+    const {protocol, target, state, reason} = {...context.protocolUpgrade, ...protocolStep};
+    const report = `Protocol upgrade: disk ${protocol || "unknown"}, target ${target}, ${state}`
+      + `${reason ? ` (${reason})` : ""}. Session protocol unverified. See \`keel protocol status\`.`;
+    lines.push(report);
+    if (protocolStep?.changed || protocolStep?.recovered) human.splice(human.length - 1, 0, report);
+  }
+  if (context.workspace) {
+    const {path: root, branch} = context.workspace;
+    lines.push(`Checkout: ${JSON.stringify(root)} (${branch || "detached"}), role: ${context.role || "none"}`);
+    if (context.processRole) lines.push(`Process role differs: ${context.processRole}`);
+  }
+  if (context.guideError) lines.push(`- ${context.guideError}`);
+  if (context.guide) lines.push(`- project guide: ${context.guide}`);
   if (context.role) lines.push(`- worktree role: ${context.role}.`);
   else if (context.roleReminder) lines.push("- This worktree has no bound role. Use `keel role --set <name>` to bind one.");
   const pointer = precedentPointer(cwd);

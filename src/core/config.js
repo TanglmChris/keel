@@ -149,14 +149,13 @@ function classifyAuthorizationEntry(entry) {
 
 // The chat role of the session reading the declaration (#378 D2): the
 // override, else the worktree's binding, read through any rename.
-function sessionChatRole(repo) {
+function sessionChatRole(where) {
   for (const variable of ["KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE"]) {
     const value = (process.env[variable] || "").trim();
     if (value) return value;
   }
   try {
     const store = require("./role-state");
-    const where = store.locate(repo);
     if (!where) return null;
     const bound = store.readRoles(where.root)[where.worktree];
     return bound ? store.canonicalRole(where.root, bound) : null;
@@ -191,13 +190,16 @@ const CONFIG_RELATIVE_PATH = path.join("keel", "config.yaml");
 // The declarations share keel/config.yaml with fast_check, so the reader stays
 // line-oriented rather than pulling in a YAML dependency for a format Keel
 // controls and keeps flat on purpose.
-function configList(repo, key) {
+function configList(repo, key, content) {
   const configPath = path.join(repo, "keel", "config.yaml");
   const entries = [];
-  if (!fs.existsSync(configPath)) return entries;
+  if (content === undefined) {
+    if (!fs.existsSync(configPath)) return entries;
+    content = fs.readFileSync(configPath, "utf8");
+  }
   const opener = new RegExp(`^${key}\\s*:\\s*$`);
   let inBlock = false;
-  for (const line of fs.readFileSync(configPath, "utf8").split(/\r?\n/)) {
+  for (const line of content.split(/\r?\n/)) {
     if (/^\s*#/.test(line)) continue;
     if (opener.test(line)) {
       inBlock = true;
@@ -426,7 +428,10 @@ function standingAuthorizationUnknownMessage(unknown, problems = []) {
 }
 
 function readStandingAuthorization(repo, options = {}) {
-  const role = Object.prototype.hasOwnProperty.call(options, "role") ? options.role : sessionChatRole(repo);
+  const store = require("./role-state");
+  const where = store.locate(repo);
+  const role = store.isShared(where) ? null
+    : Object.prototype.hasOwnProperty.call(options, "role") ? options.role : sessionChatRole(where);
   // Entries for other roles (#378 D2): read, checked, and left out of what
   // this session is granted; `push-protected` prints its own role instead.
   const otherRoles = [];
@@ -441,7 +446,7 @@ function readStandingAuthorization(repo, options = {}) {
   // `chat-reply` may be declared once per group, so its scopes are kept as a
   // list, and `scopes` carries them joined for the surfaces that print one.
   const chatReplyGroups = [];
-  for (const entry of configList(repo, "authorize")) {
+  for (const entry of configList(repo, "authorize", options.configText)) {
     const classified = classifyAuthorizationEntry(entry);
     if (classified.ok) {
       entries.push(classified);

@@ -7,7 +7,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const store = require("./role-state");
 
-const USAGE = "keel worktrees [--repo <path>] [--issues <file>] [--json]";
+const USAGE = "keel worktrees [--repo <path>] [--issues <file>] [--role <name>] [--json]";
 const ADD_USAGE = "keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]";
 class WorktreesError extends Error {}
 
@@ -92,7 +92,21 @@ function readIssues(file) {
   }
 }
 
-function inspect(where, row, base, roles, times) {
+function candidates(where, role) {
+  store.checkName(role, "Role");
+  const roles = store.readRoles(where.root);
+  return listWorktrees(where.worktree).flatMap(row => {
+    const missing = !fs.existsSync(row.path);
+    const real = missing ? row.path : fs.realpathSync(row.path);
+    const location = !missing && store.locate(real);
+    if (location && (location.common !== where.common || location.worktree !== real)) return [];
+    const name = location ? store.boundRole(location) : roles[real];
+    if (!store.validName(name) || store.canonicalRole(where.root, name) !== role) return [];
+    return [{ ...row, role, missing, current: real === where.worktree }];
+  });
+}
+
+function inspect(row, base, times) {
   if (!fs.existsSync(row.path)) {
     return { path: row.path, missing: true, locked: row.locked, prunable: row.prunable };
   }
@@ -112,7 +126,7 @@ function inspect(where, row, base, roles, times) {
     lastCommit = { subject: last[0], time: last[1] };
   }
   const dirty = git(row.path, ["status", "--porcelain"]).split("\n").filter(Boolean).length;
-  const bound = roles[fs.realpathSync(row.path)];
+  const bound = store.boundRole(store.requireLocation(row.path));
   const role = typeof bound === "string" && new RegExp(store.NAME_PATTERN_TEXT).test(bound) ? bound : null;
   const issues = head ? branchIssues(row.path, base).sort((a, b) => a - b) : [];
   const result = {
@@ -162,7 +176,7 @@ function addWorktree(where, options) {
 
 function runWorktrees(argv) {
   const add = argv[0] === "add";
-  const optionNames = add ? ["--repo", "--path", "--branch", "--base"] : ["--repo", "--issues"];
+  const optionNames = add ? ["--repo", "--path", "--branch", "--base"] : ["--repo", "--issues", "--role"];
   const options = { repo: process.cwd(), issues: null, json: false };
   try {
     for (let index = add ? 1 : 0; index < argv.length; index += 1) {
@@ -183,16 +197,23 @@ function runWorktrees(argv) {
     const where = store.locate(options.repo);
     if (!where) throw new WorktreesError(`Not a git repository: ${options.repo}`);
     if (add) return addWorktree(where, options);
+    if (options.role) {
+      const worktrees = candidates(where, options.role);
+      const text = worktrees.map(row =>
+        `${row.current ? "* " : "  "}${row.path} (${row.branch || "detached"})${row.missing ? " missing" : ""}`
+      ).join("\n");
+      process.stdout.write((options.json ? JSON.stringify({worktrees}) : text || "No matching worktrees.") + "\n");
+      return 0;
+    }
     const base = defaultBranch(where.worktree);
-    const roles = store.readJsonFile(path.join(where.root, "roles.json"));
     const result = {
       defaultBranch: base,
-      worktrees: listWorktrees(where.worktree).map((row) => inspect(where, row, base, roles, times)),
+      worktrees: listWorktrees(where.worktree).map((row) => inspect(row, base, times)),
     };
     process.stdout.write(`${options.json ? JSON.stringify(result, null, 2) : render(result)}\n`);
     return 0;
   } catch (error) {
-    if (error instanceof WorktreesError) {
+    if (error instanceof WorktreesError || error instanceof store.RoleStateError) {
       process.stderr.write(`keel worktrees: ${error.message}\n`);
       return 1;
     }
@@ -200,4 +221,4 @@ function runWorktrees(argv) {
   }
 }
 
-module.exports = { WorktreesError, runWorktrees, branchIssues, defaultBranch, listWorktrees, git };
+module.exports = { candidates, WorktreesError, runWorktrees, branchIssues, defaultBranch, listWorktrees, git };

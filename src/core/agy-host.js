@@ -546,6 +546,7 @@ async function run(rawArgs) {
     const promptTimeoutMs = options.timeout || envMs('KEEL_AGY_PROMPT_TIMEOUT_MS', DEFAULT_PROMPT_TIMEOUT_MS);
     const where = store.requireLocation(path.resolve(options.repo));
 
+    if (options.action !== 'list') store.requireExclusive(where);
     if (options.action === 'result') {
       if (!options.role || !options.record) throw Error('result needs --role and --record');
       store.checkName(options.role, 'Role');

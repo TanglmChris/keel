@@ -266,6 +266,13 @@ function readPushGlobs(top) {
 // The chat role bound to the worktree at `top` (#245), for a role-limited
 // protected branch (#280 D3). Read directly: this hook never spawns the CLI.
 function sessionRole(top) {
+  const dir = gitOut(top, ["rev-parse", "--absolute-git-dir"]);
+  if (!dir) return null;
+  try {
+    if (fs.lstatSync(path.join(dir, "keel-shared-role.json"), {throwIfNoEntry: false})) return null;
+  } catch {
+    return null;
+  }
   for (const variable of ["KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE"]) {
     const value = (process.env[variable] || "").trim();
     if (value) return value;

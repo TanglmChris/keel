@@ -245,6 +245,8 @@ function startGuard(repo, options) {
   if (!options.change || !options.task) {
     throw new GuardInputError("guard start requires --change and --task");
   }
+  const retirement = require("./change-retirement").disposition(repo, options.change);
+  if (retirement) throw new GuardInputError(`change ${options.change} is ${retirement.state}; see keel change status`);
   const loaded = loadTaskContract(repo, options.change, options.task);
   if (!loaded) {
     throw new GuardInputError(
@@ -309,6 +311,8 @@ function startGuard(repo, options) {
     authority: hashAuthority(repo, paths),
     ...(startedDirty === undefined ? {} : { startedDirty }),
   };
+  const latestRetirement = require("./change-retirement").disposition(repo, options.change);
+  if (latestRetirement) throw new GuardInputError(`change ${options.change} is ${latestRetirement.state}; see keel change status`);
   fs.mkdirSync(path.join(repo, "keel"), { recursive: true });
   fs.writeFileSync(
     manifestFile(repo),
