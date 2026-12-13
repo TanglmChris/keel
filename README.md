@@ -600,6 +600,32 @@ reviewer opens is the file you meant.
 
 ## Verification layering
 
+For an ordinary feature choose `Strategy: behavior` explicitly. Write tests before or after the implementation. Check observable output and record each result once. Missing strategies still fail.
+
+```md
+## 1. CLI
+
+- [ ] 1.1 Show the version
+  - Covers:
+    - E1: The CLI prints its package version on request.
+  - Touch:
+    - src/cli.js
+    - test/cli.js
+  - Verify:
+    - Strategy: behavior
+    - M1: Run node test/cli.js. Check that --version prints the package version and --help still lists options.
+
+## Invalidates
+
+- None.
+
+## Expectation Coverage
+
+- E1: Version output and existing help. Covered by: 1.1
+```
+
+Run `keel context` and follow its `keel gate task-start --record` command. It creates the missing Evidence block and records the fingerprint before implementation. Fill the results and Review before completion. Keep existing records. Defects use `regression-first`. Keep hardware, permissions, safety, equivalence and explicit test-first requirements. Upgrade all Keel clients before using the new strategy.
+
 Keel splits verification into two layers so a slow suite never blocks your push:
 
 - **Fast inner-loop check** — seconds, run at a local pre-push and during iteration. It catches

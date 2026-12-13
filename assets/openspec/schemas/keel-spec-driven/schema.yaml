@@ -41,9 +41,8 @@ artifacts:
     description: Technical design document with implementation details
     template: design.md
     instruction: >
-      Create design.md when the change has cross-module behavior, external
-      dependencies, data model changes, security/performance/migration
-      complexity, or decisions that should be recorded before coding.
+      Keep design.md brief for routine work. Expand cross-module decisions,
+      dependencies, data changes, security, performance and migrations as needed.
 
       Include context, goals/non-goals, decisions with rationale, risks and
       mitigations, migration/rollback notes when relevant, and open questions.
@@ -69,112 +68,25 @@ artifacts:
     generates: tasks.md
     description: Implementation checklist with Keel execution contracts
     template: tasks.md
-    instruction: >
-      Create tasks.md as the implementation checklist and execution contract.
+    instruction: |
+      Use compact v4. Replace the template example with one checkbox per vertical slice.
+      Name source expectations in Covers (including relevant D/F/A/Q identifiers), exact writable paths in Touch and ordered public checks in Verify.
+      Use keel-task-capsule/v1 defaults for implementation Mode, initial Read context, Acceptance from Covers, hard-stop Autonomy boundary subject to standing authorization and no Coupling.
+      Declare only exceptions, including extra Stop if limits. Execution recommendation and Rationale are advisory. Legacy v3 Commands must agree with Verify. Omit invariant Report fields.
+      Leave out the entire Evidence block on fresh tasks. task-start --record generates it and anchors the contract before implementation. Preserve existing records.
 
-      Every executable task MUST be a checkbox authored in the compact v4 form
-      from the template: Covers, Touch, Verify (Strategy plus ordered M<n>
-      public checks), and an Evidence anchor with its Contract line, per-check
-      results, semantic Review, and Blocker state. `task-start --record` writes
-      the compiled fingerprint into that Contract line, and task-complete
-      refuses a task that recorded none: without an anchor there is nothing for
-      completion to compare against, so the task has no drift detection. Omitted fields inherit
-      versioned keel-task-capsule/v1 defaults: Mode is implementation, Read is the change artifacts plus
-      discovered repository context, Acceptance derives from the resolved
-      Covers authority, the Autonomy boundary is hard-stop, and Coupling is
-      none. Exceptional boundaries are declared only when they differ from
-      those defaults: Mode, extra Read paths, a task-specific Acceptance
-      delta, Execution recommendation and Rationale, a pre-authorized
-      fallback in the Autonomy boundary, Coupling with its Candidate Boundary
-      and candidate Stop Rules, or extra Stop if limits.
-      Compatible expanded v3 tasks compile through the same parser, but
-      explicit legacy fields (including Commands or a Report section) must
-      agree with the v4 defaults and conditional rules; contradictions fail
-      with migration diagnostics, and newly authored tasks use only the
-      compact form.
-      Verify selects the least-cost strategy that still proves the resolved
-      Acceptance: vertical-tdd, regression-first, characterization,
-      snapshot-characterization, rendered-behavior, evidence-first, or
-      equivalence (which also declares `Base:` and `Fields:`).
-      Red-green strategies record per-label `.red` and `.green` Evidence in
-      addition to the bare `M<n>` Evidence, which is always required; all three
-      must be concrete before completion. An `M<n>` may carry a comma-separated
-      tag set after its label, drawn from `fast`, `full`, and `regression`.
-      `fast`/`full` marks which checks the fast inner-loop pre-push runs.
-      `regression` marks a check asserting that something already green stays
-      green: it has no honest red, so it is exempt from `.red`/`.green` while
-      still needing its bare `M<n>` Evidence, and a red-green strategy must keep
-      at least one check untagged.
-      The Task Authoring Gate requires every relevant critical expectation to
-      be covered by a slice, deferred to a durable owner, or explicitly
-      discarded with rationale before the slice can be selected for execution.
-      Accepted hidden-knowledge assumptions from risk-triggered deep
-      alignment or a domain lens are critical expectations when they
-      affect completion definition or execution boundaries.
-      Covers references the relevant D/F/A/Q identifiers. A Q<n> that opens a
-      Covers entry is an open question and blocks implementation without an
-      authorized fallback; the same identifier named inside an entry whose
-      subject is a fact is a citation and does not block, so a resolved question
-      can be cited beside the fact that closed it.
-      A new or materially expanded dedicated skill remains non-executable until
-      design or task evidence identifies authoritative sources, provenance and license
-      implications, realistic positive and negative trigger cases, and
-      required real-task evidence. Portable source authority and declared target
-      projections must also be named when they affect Touch or Commands.
+      Explicit Strategy is required. Choose the simplest check that could falsify Acceptance.
+      Ordinary new features may use behavior in either test order. Record each M<n> outcome once.
+      Preserve user, hardware, permissions, safety and domain requirements. Use regression-first for defects, vertical-tdd for chosen or required test-first features, characterization or snapshot-characterization for exact outputs, rendered-behavior for UI, evidence-first with Reason: when no red is meaningful, and equivalence (which also declares `Base:` and `Fields:`) for unchanged results.
+      Red-green checks need .red/.green in addition to bare results. A (regression) check protects already passing behavior and needs only the bare result. Keep at least one check untagged for red-green. Optional fast/full tags select cost.
 
-      Execution recommendation and Rationale are advisory notes for whoever
-      executes the task. A subagent is the model's choice and is treated as the
-      main agent is; the gates and the `Touch` write guard bind every step.
-      Autonomy boundary defaults to hard-stop for every action the repository
-      has not standing-authorized in `keel/config.yaml`; a declared action is
-      inherited only by a task that authored no boundary of its own, and the
-      capsule names the declaration as that entry's source. A pre-authorized
-      fallback must state an exact reversible bound and the evidence required
-      after use.
+      Task Authoring Gate: cover every critical expectation, including accepted hidden-knowledge assumptions from a domain lens, through a slice, durable owner or justified discard.
+      A Q<n> opening an entry blocks without authorized fallback. A citation inside a fact does not.
+      A new or materially expanded dedicated skill needs authoritative sources, provenance and license review, positive and negative trigger cases, real-task evidence, portable authority and target projections.
+      Coupling: required needs the design contract, a Candidate Boundary with provisional failures, final assertions, completion gate and evidence, and Stop Rules separating candidate failures from immediate stops.
 
-      Use `Coupling: none` by default. When `Coupling: required`, define one
-      complete candidate, its allowed provisional failures, completion gate,
-      final assertions, immediate task-stop conditions, and
-      evidence. The task must agree with design.md's Coupled Iteration Contract.
-
-      `openspec-apply-change` works through the unchecked tasks of this file in order. Any
-      repository file may be read needed for the selected task; Read lists required
-      starting context, not a read allowlist. The Slice Start Gate requires each
-      selected current slice or contiguous slice group to name source
-      expectations and compile to a capsule whose Read, Touch, Acceptance,
-      verification checks, and Stop/Autonomy boundaries are sufficient to
-      execute without guessing. Rough
-      future slices may remain drafts, but cannot be selected for
-      implementation or marked complete. Only files listed under Touch for the
-      selected task may be modified. If implementation requires files
-      outside Touch, broader design work, or an interface/security boundary
-      change not covered by design.md, stop and report an Out-of-scope Need.
-      Before task completion, Evidence records the semantic
-      Review with Status, Acceptance check, Scope check, and Findings. Status is
-      one of pass, passed, complete, completed, ok, or done. Findings
-      are `none` or carry a disposition — `Resolved here:` naming a check this
-      task declares or a path that exists, or a durable owner: a `Discard reason:`/`Discard
-      rationale:` prefix, an absolute `https://…` reference, or any
-      repo-relative path that exists, named after `Durable owner:` so it reads
-      as the owner rather than a file the finding mentions;
-      `keel/HANDOFF.md` is never the owner.
-      tasks.md carries two change-level sections beside its tasks.
-      `## Invalidates` is required by task-start, before any task of the
-      change runs: one `- I<n>: "the wording that is now wrong" — where it lives.`
-      line per statement this change makes stale, closed by `Updated by: <task
-      ids>` naming tasks of this change, a `Durable owner:`, or a `Discard
-      reason:`, or `- None.` when the change makes no existing statement wrong.
-      A `Durable owner:` is an absolute `https://…` reference or any
-      repo-relative path that exists; a path with no file behind it is refused,
-      and `keel/HANDOFF.md` is a pointer override rather than an owner.
-      Quote the wording a reader would search for rather than only listing
-      files, because the text that goes stale is the text the author was not
-      already holding in mind; naming it while tasks are authored is what lets
-      the affected paths be declared in Touch instead of forcing a
-      reauthorization mid-task. `## Expectation Coverage` is required by
-      change-close: one `- E<n>: <expectation> Covered by: <task ids>` line per
-      critical expectation (or a `Durable owner:` / `Discard reason:` closure),
-      or `- None.` when the change has no critical expectations.
+      Before start include ## Invalidates with each stale quote and location, closed by Updated by: task ids, Durable owner: or Discard reason:. Before close include ## Expectation Coverage with Covered by: task ids or the same ownership/discard options. Use - None. only when empty.
+      Review records Status (one of pass, passed, complete, completed, ok, or done.), Acceptance check, Scope check and Findings. Findings are none or carry a disposition. Use `Resolved here:` with a declared check or existing repo path for fixes. For open work use a durable https URL or any repo-relative path that exists outside this change, never HANDOFF. Explain deliberate discards.
     requires:
       - specs
       - design
@@ -183,22 +95,9 @@ apply:
     - tasks
   tracks: tasks.md
   instruction: |
-    Use the `openspec-apply-change` skill as the implementation entry for Keel-managed work.
-
-    Apply workflow:
-    1. Read the current change's proposal.md, specs, design.md when present, and tasks.md.
-    2. Take the first unchecked task of tasks.md; later ones follow in order (step 8).
-    3. Run the Task Authoring Gate: every relevant critical expectation must be covered by a selected slice, deferred to a durable owner, or explicitly discarded with rationale.
-    4. Run the Slice Start Gate: every selected current slice must name source expectations and compile to a complete keel-task-capsule/v1 contract from its compact Covers, Touch, Verify, and Evidence fields plus any declared exceptional Mode, Read, Acceptance delta, Autonomy boundary, Coupling/Candidate Boundary, or Stop if clauses.
-    5. If a selected task lacks an execution contract, source expectations, or accepted hidden-knowledge assumptions raised by risk-triggered deep alignment or a domain lens, update OpenSpec first instead of starting implementation.
-    6. Rough future slices may remain non-executable drafts, but they cannot be selected for implementation or marked complete.
-    7. Treat any Execution recommendation as an advisory implementation note, not as a completion gate.
-    8. Work through the unchecked tasks of an approved `tasks.md` in order, each through its own `keel gate task-start` and `keel gate task-complete`; every stop trigger still halts. A subagent is the model's choice and is treated as the main agent is.
-    9. Use the current checkout and selected task contract. Verification failure or context pressure preserves the checkout; continue from evidence, record a blocker, or explicitly roll back to last-green only when authorized.
-    10. When `Coupling: required`, verify design.md contains a Coupled Iteration Contract and that the task defines a complete candidate, completion gate, and evidence. If not, update OpenSpec instead of execution.
-    11. Any repository file needed for the selected task may be read; reading does not expand write authority.
-    12. Modify only files listed under Touch. If modifying any other file is required, stop and report an Out-of-scope Need with file or area, why needed, consequence if unchanged, minimal proposed change, and evidence.
-    13. Do not commit or push unless the selected task, a human instruction, or a standing authorization in `keel/config.yaml` allows it.
-    14. After each iteration, compare Changed Files and command evidence with the selected task contract before checking tasks complete.
-    15. Run `review-checklist` only at completion gates: after a complete task group, before `openspec-sync-specs` or `openspec-archive-change` for `openspec/changes/<change>/tasks.md`, before meaningful handoff, or when implementation reports risks, follow-ups, or out-of-scope need. No hook gates completion; running the gates is the agent's own step.
-    16. Before archive or handoff, unresolved follow-ups must be owned by current OpenSpec tasks, a new OpenSpec change, archive evidence, or an explicit discard reason.
+    Use openspec-apply-change. Read the required context on entry. Refresh progress after each checkbox and revisit changed or uncertain inputs.
+    Follow approved `tasks.md` in order. Slice Start Gate: confirm source expectations, authority and a complete contract. Rough future slices cannot be selected for implementation or marked complete. Return missing authority to authoring.
+    Run keel gate task-start --record for each task. Honor stops and coupled candidate rules. A subagent is the model's choice and is treated as the main agent is.
+    Modify only files listed under Touch. Additional reading does not expand write authority. Report an Out-of-scope Need before widening. Preserve the checkout on failure. Repository actions require authorization.
+    Ordinary behavior tasks choose test order. Retain specialist obligations. Compare actual changes and observed results with Acceptance. Record semantic Review, use review-checklist at completion gates and pass keel gate task-complete before checking off. No hook gates completion.
+    Before sync or archive run change-close and review. Before archive or handoff unresolved follow-ups must be owned or explicitly discarded.

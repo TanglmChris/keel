@@ -460,6 +460,32 @@ executor_tier: high
 
 ## 验证分层
 
+普通新功能可显式选择 `Strategy: behavior`。先写测试或先实现都可以。每项检查只记录一次可观察的结果。未写策略仍会报错。
+
+```md
+## 1. CLI
+
+- [ ] 1.1 Show the version
+  - Covers:
+    - E1: The CLI prints its package version on request.
+  - Touch:
+    - src/cli.js
+    - test/cli.js
+  - Verify:
+    - Strategy: behavior
+    - M1: Run node test/cli.js. Check that --version prints the package version and --help still lists options.
+
+## Invalidates
+
+- None.
+
+## Expectation Coverage
+
+- E1: Version output and existing help. Covered by: 1.1
+```
+
+运行 `keel context` 并执行它给出的 `keel gate task-start --record` 命令，在实现前生成缺失的 Evidence 并记录指纹。完成前补齐结果与评审。保留已有记录。缺陷用 `regression-first`，硬件、权限、安全、等价性及明确要求的测试先行仍按专项规则执行。团队升级所有 Keel 客户端后再采用新策略。
+
 Keel 把验证分成两层，让慢测试套件永远不会卡住你的 push：
 
 - **快速内环检查（fast inner-loop）** —— 秒级，在本地 pre-push 和迭代时跑，无需等待就能挡住明显的破坏。
