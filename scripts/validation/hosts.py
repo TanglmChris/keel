@@ -2204,6 +2204,10 @@ def validate_runtime_version_drift_scenario() -> int:
             extra_env={"CLAUDE_PLUGIN_ROOT": ""},
         )
         degraded_context = session_start_context(degraded) or ""
+        for text in (degraded_context, session_start_message(degraded) or ""):
+            if "plugin undiscovered, not compared" not in text:
+                report(f"runtime-version-drift missing plugin manifest went unreported: {text!r}")
+                return 1
         if degraded.returncode != 0:
             report(
                 "runtime-version-drift an unreadable plugin manifest stopped "
@@ -2219,6 +2223,34 @@ def validate_runtime_version_drift_scenario() -> int:
                     f"{degraded_context!r}"
                 )
                 return 1
+
+        standalone = tmp / "standalone-hooks"
+        shutil.copytree(ROOT / PLUGIN_ROOT / "codex-hooks", standalone)
+        protocol = repo / "AGENTS.md"
+        cli = fake_keel_cli(tmp / "standalone-cli.js", "6.1.0")
+        for source in ("startup", "compact"):
+            for version in ("6.0.0", "6.1.0"):
+                write_text(protocol, f"<!-- keel:start version={version} -->\n<!-- keel:end -->\n")
+                result = run_session_start_hook(
+                    repo, {**codex_event, "source": source},
+                    keel_cli=cli, plugin_root=standalone,
+                )
+                if result.returncode:
+                    report(f"runtime-version-drift standalone hook failed on {source}: {result.stderr}")
+                    return 1
+                for text in (session_start_context(result) or "", session_start_message(result) or ""):
+                    if version == "6.1.0":
+                        if VERSION_DRIFT_STATEMENT in text:
+                            report(f"runtime-version-drift standalone hook warned on alignment: {text!r}")
+                            return 1
+                    elif (
+                        "CLI 6.1.0, protocol 6.0.0" not in text
+                        or "keel --install --target codex" not in text
+                        or "undiscovered" in text
+                        or "/reload-plugins" in text
+                    ):
+                        report(f"runtime-version-drift standalone hook misdiagnosed {source}: {text!r}")
+                        return 1
 
     report("runtime-version-drift scenario passed.")
     return 0

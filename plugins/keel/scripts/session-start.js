@@ -183,7 +183,7 @@ function pluginManifest() {
         : path.join(__dirname, "..", "plugin.json");
       const metadata = JSON.parse(fs.readFileSync(manifest, "utf8"));
       // The standalone Codex hooks have their own lifecycle, independent of the CLI.
-      if (metadata.name === "keel-hooks") return { version: null, remedy };
+      if (metadata.name === "keel-hooks") return { version: null, independent: true };
       const value = metadata.version;
       if (typeof value === "string" && value.trim()) {
         return { version: value.trim(), remedy };
@@ -285,10 +285,10 @@ function keelSourceRepo(cwd) {
 function versionReport(cwd, cli, pathCli = null) {
   const plugin = pluginManifest();
   const found = [
-    ["plugin", plugin.version],
     ["CLI", cli],
     ["protocol", protocolVersion(cwd)],
   ];
+  if (!plugin.independent) found.unshift(["plugin", plugin.version]);
   // A PATH copy is compared only when it exists. Its absence is the
   // plugin-only install, which is not drift and not an unread version.
   if (pathCli) found.push(["PATH keel", pathCli]);
@@ -315,7 +315,7 @@ function versionReport(cwd, cli, pathCli = null) {
   // The host puts the user's PATH ahead of plugin `bin/` directories, so a
   // global install is what the agent's own `keel` commands run even though
   // this hook ran the plugin's. Both remedies are named; neither is run.
-  const pending = pendingInstall(plugin.version);
+  const pending = plugin.independent ? null : pendingInstall(plugin.version);
   // With an installed update pending, the PATH copy is judged against what
   // the reload will load: one that matches it shadows nothing afterwards, and
   // aligning with the loaded plugin would be a downgrade (#172).
@@ -336,7 +336,9 @@ function versionReport(cwd, cli, pathCli = null) {
   const protocol = found.find(([name]) => name === "protocol")[1];
   const protocolBehind = Boolean(protocol) && olderVersion(protocol, newest);
   const parts = [];
-  if (pending) parts.push(`The host has already installed plugin ${pending}, so nothing needs updating.`);
+  if (plugin.independent) {
+    if (runtimeBehind) parts.push("Update the CLI with `keel --update`.");
+  } else if (pending) parts.push(`The host has already installed plugin ${pending}, so nothing needs updating.`);
   else if (runtimeBehind || !protocolBehind) parts.push(`Updating is ${plugin.remedy}, which Keel names and does not run.`);
   if (protocolBehind && keelSourceRepo(cwd)) {
     // #446 D2: a refresh is not the remedy here, and `keel context` prints no
@@ -348,6 +350,9 @@ function versionReport(cwd, cli, pathCli = null) {
       + "the command `keel context` names on its Protocol: line.");
   }
   const remedy = parts.join(" ");
+  if (plugin.independent) {
+    return `runtime versions disagree: ${named}${missing}. ${remedy}${shadow}`.trimEnd();
+  }
   const reloadAdvice = agyMode
     ? "at the next session start."
     : "after `/reload-plugins` or at the next session start.";
