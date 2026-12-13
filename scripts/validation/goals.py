@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from .common import ROOT, report
+from validation.common import ROOT, report
 
 
 def validate_delivery_goals_scenario() -> int:

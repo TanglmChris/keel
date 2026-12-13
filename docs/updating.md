@@ -132,6 +132,22 @@ Without `--adopt`, `keel --update` prints one `claude sessions` line naming the 
 
 The refresh brings the overlays of every target the project carries forward, not only the target the session runs on. `keel --doctor` reports an overlay left at another version as `stale`.
 
+### Share one reviewed upgrade across worktrees
+
+In the maintenance checkout, generate the protocol update with the current CLI and review it as a dedicated Git commit. The commit must advance the managed stamp to the running CLI version. Include only Keel protocol carriers, OpenSpec config and templates, or the managed OpenSpec skill overlays. Keel checks that project prose outside managed blocks is unchanged. Keep unrelated code, permissions changes and host settings out of the reviewed commit.
+
+```bash
+keel protocol prepare --commit <reviewed-commit>
+keel protocol status
+keel protocol apply
+```
+
+This records one patch under the common Git directory. A clean compatible checkout can apply it without a merge or commit. The worktree keeps the resulting diff for review. To enable application from supported SessionStart events, the maintainer repeats prepare with `--auto`. `keel protocol disable` returns the shared plan to manual mode. A pinned checkout can use `keel protocol pin` and later `keel protocol unpin`.
+
+Codex and Claude check on supported startup, resume and compact events. A host with no observable clear event checks on its next supported boundary. The hook updates the checkout it starts in and reports the disk version separately from session and plugin state. Open a new session to verify that the host has read the updated instructions. For a host without a supported hook, use `keel protocol status` and `keel protocol apply`.
+
+Dirty, detached, locked, guarded and managed-role worktrees defer. A differing baseline stays on its current version until a maintenance checkout prepares a compatible reviewed diff. Retry a deferred checkout after clearing the reason shown by status. A finished patch can be recovered after an interrupted receipt write. If Git shows a partial edit, compare it with the reviewed commit before resolving it manually. `keel protocol rollback` reverses the verified applied image when those files still match and are unstaged. It pauses automatic reapplication in that worktree.
+
 ## What a running session picks up
 
 | Event | Claude Code | Codex |

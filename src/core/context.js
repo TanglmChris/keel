@@ -911,6 +911,12 @@ function resolveContext(repo, options) {
       } catch {
         context.warnings.push("Delivery goal alerts are unavailable. Check `keel workflow goal alerts`.");
       }
+      try {
+        const status = require("./protocol-upgrade").contextStatus(where);
+        if (status) context.protocolUpgrade = status;
+      } catch {
+        context.warnings.push("The reviewed protocol plan is unavailable. Check `keel protocol status`.");
+      }
     }
     context.role = store.boundRole(where);
     if (where) {
@@ -998,7 +1004,7 @@ function resolveContext(repo, options) {
   context.executorTier = executor.tier;
   if (executor.unknown.length > 0) context.warnings.push(executor.message);
 
-  const protocol = protocolRefresh(repo, keelVersion(), authorization);
+  const protocol = context.protocolUpgrade ? null : protocolRefresh(repo, keelVersion(), authorization);
   if (protocol) context.protocol = protocol;
   // Set here rather than by the caller, so every consumer of the projection —
   // text, JSON, and any host reading it — carries the version without having
@@ -1098,6 +1104,10 @@ function renderContext(result) {
   ];
   if (result.notes) lines.push(`Local notes (${result.notes.count}): keel note list`);
   if (result.goalAlerts) lines.push(`Delivery goal alerts (${result.goalAlerts.count}): ${result.goalAlerts.command}`);
+  if (result.protocolUpgrade) {
+    const {protocol, target, state, reason} = result.protocolUpgrade;
+    lines.push(`Protocol upgrade: disk ${protocol || "unknown"}, target ${target}, ${state}${reason ? ` (${reason})` : ""}. See \`keel protocol status\`.`);
+  }
   if (result.workspace) {
     const {path: root, branch} = result.workspace;
     lines.push(`Checkout: ${JSON.stringify(root)} (${branch || "detached"}), role: ${result.role || "none"}`);
