@@ -408,7 +408,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
    else if(x.method==='thread/list'){
     const candidate=threads.get(p.includedThreadIds?.[0]);
-    result={data:candidate && p.currentAccountOnly && (candidate.status==='archived')===p.archived
+    result={data:candidate && !candidate.foreign && p.currentAccountOnly && (candidate.status==='archived')===p.archived
       ? [{id:candidate.id}] : [],nextCursor:null};
    }
    else if(x.method==='thread/read' && t.omitPolicy)result={thread:reply().thread};
@@ -547,6 +547,63 @@ test('role doctor inspects health without activation', async t => {
   change({});
   native.cwd = host.dir + '/wrong'; await check('identity-drift'); delete native.cwd;
   host.mismatch(); await check('policy-drift');
+});
+
+test('role adoption confirms an exact foreground successor and fences old callers', async t => {
+  const {host, native, thread, registry, deliver, read} = await workflowResultFixture(t);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const historic = 'old-attempt';
+  assert.equal((await deliver(historic, '--expect-result')).code, 0);
+  native.status = 'idle';
+  native.turns = [{id:'reviewer-turn-1', status:'completed'}];
+  native.items = [{turnId:'reviewer-turn-1', item:{type:'agentMessage', phase:'final_answer',
+    text:JSON.stringify({attemptId:historic, result:'old evidence'})}}];
+  const target = 'chosen-frontend';
+  const foreground = {...native, id:target, turns:[{id:'front-turn',status:'completed'}], items:[]};
+  host.threads.set(target, foreground);
+  const original = fs.readFileSync(registry);
+  const doctor = (...checks) => run([...args, ...checks], 'doctor');
+  const adopt = (...checks) => run([...args, '--thread', target, '--generation', '0', ...checks], 'adopt');
+  const start = host.requests.length;
+  const observed = await doctor('--thread', thread, '--generation', '0');
+  assert.equal(observed.code, 0, observed.err);
+  assert.equal(JSON.parse(observed.out).matches.thread, true);
+  assert.equal(JSON.parse(observed.out).matches.generation, true);
+  assert.equal(JSON.parse((await doctor('--thread', target, '--generation', '1')).out).matches.thread, false);
+  assert.ok(!host.requests.slice(start).some(x => x.method === 'thread/resume'));
+  const preview = await adopt();
+  assert.equal(preview.code, 0, preview.err);
+  const token = JSON.parse(preview.out).confirm;
+  foreground.status = 'active';
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.status = 'idle';
+  foreground.cwd = host.dir + '/other';
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.cwd = native.cwd;
+  foreground.foreign = true;
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.foreign = false;
+  foreground.reviewer = foreground.savedReviewer = native.reviewer === 'user' ? 'auto_review' : 'user';
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.reviewer = foreground.savedReviewer = native.reviewer;
+  assert.deepEqual(fs.readFileSync(registry), original);
+  const before = host.requests.length;
+  const accepted = await adopt('--confirm', token);
+  assert.equal(accepted.code, 0, accepted.err);
+  assert.equal(JSON.parse(accepted.out).thread, target);
+  assert.ok(!host.requests.slice(before).some(x =>
+    ['thread/start','thread/name/set','thread/settings/update','turn/start'].includes(x.method)));
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  assert.equal(JSON.parse((await doctor('--thread', target, '--generation', '1')).out).matches.generation, true);
+  assert.equal((await read(historic)).resultObservation.state, 'available');
+  const dispatch = (...flags) => run(['deliver', ...args, '--record', 'new-attempt', '--text', 'Work', ...flags], 'workflow');
+  const turnCount = host.turnReviewers.length;
+  assert.equal(JSON.parse((await dispatch()).out).submission.reason, 'generation-required');
+  assert.equal(JSON.parse((await dispatch('--generation', '0')).out).submission.reason, 'generation-mismatch');
+  assert.notEqual((await deliver('old-caller', '--generation', '0')).code, 0);
+  assert.equal(host.turnReviewers.length, turnCount);
+  assert.equal(JSON.parse((await dispatch('--generation', '1')).out).submission.state, 'acknowledged');
+  assert.equal(host.requests.filter(x => x.method === 'turn/start').at(-1).params.threadId, target);
 });
 
 test('role generation fences concurrent changes, preserves results and retires', async t => {

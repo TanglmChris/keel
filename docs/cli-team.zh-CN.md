@@ -34,7 +34,9 @@ context 和 SessionStart 仅提示本地便条数和 `keel note list`。主动�
 2. 在同一命令上追加预览返回的 `--confirm <digest>`。原状态有变请重新检查。若只读接口不提供有效权限，确认后可对已核验且已加载的空闲原线程使用带 `excludeTurns` 的 `thread/resume` 比对权限。不会激活冷原线程。换代在同一宿主创建空线程，不复制登录材料、旧对话或交接便条。
 3. 再次检查 doctor。退休后禁止投递。历史结果用 `keel workflow result --role worker --record <原编号> --json` 查询。中断后保留日志，核对原因后仅可用原确认值接续已记录的接任线程。缺失身份、残留进程锁或权限漂移时需要人工核实。不要删除声明重发。
 
-原生证据来自隔离的 Codex 0.177.4 空线程。历史、并发和中断恢复用隔离宿主替身验证。本命令不替换前台，也不切换 AGY 会话。
+原生证据来自隔离的 Codex 0.177.4 空线程。历史、并发和中断恢复用隔离宿主替身验证。
+
+前台接任获得单独批准后，请先暂停两个线程的独立写入方。用 `keel codex adopt --role worker --thread <id> --generation <n> --json` 检查目标、端点和当前代次，再追加 `--confirm <digest>`。两个线程须在原端点空闲，目标须见于当前账号。若只读接口没有返回有效权限，确认时可对已加载线程用 `thread/resume` 的 `excludeTurns` 核验。操作保留目标的设置和会话记录。接任后用 `keel codex doctor --role worker --thread <id> --generation <n> --json` 核对新登记。两种投递命令都须为该角色传入 `--generation <n>`。历史结果继续用原编号查询。接任线程需单独核验才能使用部署专用工作流契约。
 
 ## 从旧版迁移
 

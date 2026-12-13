@@ -244,6 +244,7 @@ function workflowRegistration(where, roleName, role) {
   if (role.workflowUpgrades !== undefined) {
     return require("./codex-onboarding").upgradeId(where, role, WORKFLOW_HOST_VERSION);
   }
+  if (role.adoption) return null;
   if (!role.nativePolicy || !SHA256.test(role.registration?.plan ?? "") ||
       role.endpointMigrations?.length) return null;
   return role.registration.plan;
@@ -347,7 +348,7 @@ function readWorkflowClaim(where, roleName, record) {
     try {
       assertNoCompetingRegistration(where, roleName, "codex");
       const bound = Object.entries(store.readRoles(where.root)).filter(([, role]) => role === roleName);
-      const historic = role.history?.some(entry => entry.thread === receipt.thread &&
+      const historic = role.history?.find(entry => entry.thread === receipt.thread &&
         Number.isInteger(entry.generation) && entry.records?.includes(deliveryKey(record)));
       return receipt.thread && (receipt.thread === role.thread || historic) && (receipt.turn || pending) &&
         role.worktree === where.worktree && source?.worktree === where.worktree &&
@@ -359,7 +360,8 @@ function readWorkflowClaim(where, roleName, record) {
         !role.handover && !migrationPending(where, roleName) &&
         (!pending || !store.historicChatRecordExists(where, record)) &&
         (!receipt.workflow || (receipt.workflow.contract === WORKFLOW_CONTRACT &&
-          receipt.workflow.registration === workflowRegistration(where, roleName, role))) &&
+          receipt.workflow.registration === (historic
+            ? historic.workflowRegistration : workflowRegistration(where, roleName, role)))) &&
         fs.readFileSync(file, "utf8") === snapshot;
     } catch {
       return false;
@@ -418,14 +420,21 @@ async function confirmPendingWorkflowSubmission(where, roleName, record, text, t
   }
 }
 
-function generationRefusal(where, role, record) {
+function generationMismatch(saved, generation) {
+  if (saved.adoption && generation === undefined) return "generation-required";
+  if (generation !== undefined && generation !== (saved.generation ?? 0)) return "generation-mismatch";
+  return null;
+}
+
+function generationRefusal(where, role, record, generation) {
   const store = require("./role-state");
   const saved = store.readJson(path.join(where.root, "codex-roles", role + ".json"), null);
   if (!saved || saved.role !== role || saved.worktree !== where.worktree) return null;
   if (saved.state === "retired") return "role-retired";
   if (saved.generationChange) return "transition-pending";
   const claim = saved.deliveries?.[deliveryKey(record)];
-  return saved.generation && claim?.thread && claim.thread !== saved.thread ? "historical-attempt" : null;
+  if (saved.generation && claim?.thread && claim.thread !== saved.thread) return "historical-attempt";
+  return generationMismatch(saved, generation);
 }
 
 function hasWorkflowAcknowledgement(where, roleName, record) {
@@ -572,7 +581,9 @@ function listManagedRoles(where) {
 }
 
 async function run(args) {
-  if (["doctor", "reset", "retire"].includes(args[0])) return require("./codex-generation").run(args, {connect, initializeClient});
+  if (["doctor", "reset", "retire", "adopt"].includes(args[0])) {
+    return require("./codex-generation").run(args, {connect, initializeClient, workflowRegistration});
+  }
   const onboarding = require("./codex-onboarding");
   if (onboarding.actions.includes(args[0])) {
     const workflowHost = {
@@ -604,7 +615,7 @@ async function run(args) {
       if (flag === "--json") options.json = true;
       else if (flag === "--observe") options.observe = true;
       else if (flag === "--expect-result") options.expectResult = true;
-      else if (["--socket", "--thread", "--timeout", "--role", "--repo", "--record", "--text", "--note", "--approvals-reviewer", "--workflow-contract", "--registration", "--request-digest"].includes(flag)) {
+      else if (["--socket", "--thread", "--timeout", "--role", "--repo", "--record", "--text", "--note", "--approvals-reviewer", "--workflow-contract", "--registration", "--request-digest", "--generation"].includes(flag)) {
         const value = args.shift();
         if (!value || value.startsWith("--")) throw Error(`${flag} needs a value`);
         options[flag.slice(2)] = value;
@@ -618,6 +629,8 @@ async function run(args) {
     if (options.expectResult && action !== "deliver") {
       throw Error("--expect-result is only accepted by deliver");
     }
+    if (options.generation !== undefined && action !== "deliver") throw Error("--generation is only accepted by deliver");
+    const generation = require("./codex-generation").parseGeneration(options.generation);
     const contract = options["workflow-contract"];
     const registration = options.registration;
     const requestDigest = options["request-digest"];
@@ -734,6 +747,8 @@ async function run(args) {
       if (recorded.state !== "managed" || recorded.role !== options.role || recorded.worktree !== where.worktree || recorded.socket !== options.socket) throw Error("managed role identity changed before operation lock");
       if (action === "deliver") {
         if (!options.record || !options.text) throw Error("deliver needs --record and --text");
+        const refusal = generationMismatch(recorded, generation);
+        if (refusal) throw Error(refusal + "; check the active registration with doctor");
         priorReceipt = deliveryReceipt(recorded, options.record);
         if (recorded.generation && priorReceipt.thread && priorReceipt.thread !== recorded.thread) {
           throw Error("historical delivery is read-only; query its original result");
@@ -934,13 +949,14 @@ async function run(args) {
     if (sharedRegistrationLock) require("node:fs").rmSync(sharedRegistrationLock, {force: true});
   }
 }
-function deliverRecord(worktree, role, record, prompt, {expectResult = false} = {}) {
+function deliverRecord(worktree, role, record, prompt, {expectResult = false, generation} = {}) {
   const {execFile} = require('node:child_process');
   return new Promise(resolve => {
     execFile(process.execPath, [
       path.resolve(__dirname, '../../bin/keel.js'), 'codex', 'deliver',
       '--repo', worktree, '--role', role, '--record', record, '--text', prompt, '--json',
       ...(expectResult ? ['--expect-result'] : []),
+      ...(generation !== undefined ? ['--generation', String(generation)] : []),
     ], {encoding: 'utf8', timeout: 40000}, (error, stdout, stderr) => {
       if (error) {
         // The child error's command includes the addressed message.

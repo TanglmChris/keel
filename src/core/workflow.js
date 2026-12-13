@@ -6,7 +6,7 @@ const store = require("./role-state");
 const {registeredHosts} = require("./managed-role-owner");
 const USAGE = [
   "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]",
-  "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]",
+  "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--generation <n>] [--json]",
 ].join("\n");
 
 function route(where, role) {
@@ -19,7 +19,7 @@ function route(where, role) {
   }
 }
 
-async function deliver(where, role, record, text) {
+async function deliver(where, role, record, text, generation) {
   const report = (state, reason) => ({
     record, role, submission: {state, ...(reason ? {reason} : {})},
   });
@@ -27,13 +27,13 @@ async function deliver(where, role, record, text) {
   if (!host) return report(reason === "ownership-unverified" ? "unknown" : "refused", reason);
   const adapter = host === "codex" ? require("./codex-host") : require("./agy-host");
   if (host === "codex") {
-    const refusal = adapter.generationRefusal(where, role, record);
+    const refusal = adapter.generationRefusal(where, role, record, generation);
     if (refusal) return report("refused", refusal);
-  }
+  } else if (generation !== undefined) return report("refused", "generation-unsupported");
   if (host === "codex" && adapter.hasWorkflowAcknowledgement(where, role, record)) {
     return report("acknowledged");
   }
-  const response = await adapter.deliverRecord(where.worktree, role, record, text, {expectResult: true});
+  const response = await adapter.deliverRecord(where.worktree, role, record, text, {expectResult: true, generation});
   switch (response.state) {
     case "delivered":
     case "already-delivered":
@@ -97,7 +97,7 @@ async function run(args) {
       role: {type: "string"},
       record: {type: "string"},
       json: {type: "boolean"},
-      ...(submit ? {text: {type: "string"}} : {observe: {type: "boolean"}}),
+      ...(submit ? {text: {type: "string"}, generation: {type: "string"}} : {observe: {type: "boolean"}}),
     }});
     if (!values.role || !values.record?.trim() || (submit && !values.text?.trim())) throw Error(USAGE);
     store.checkName(values.role, "Role");
@@ -106,7 +106,8 @@ async function run(args) {
     store.requireExclusive(where);
     if (submit) {
       if (/[\\/]/.test(values.record)) throw Error("workflow attempt ID must not contain path separators");
-      const response = await deliver(where, values.role, values.record, values.text);
+      const generation = require("./codex-generation").parseGeneration(values.generation);
+      const response = await deliver(where, values.role, values.record, values.text, generation);
       const {state, reason} = response.submission;
       const detail = reason ? ` (${reason})` : "";
       process.stdout.write((values.json ? JSON.stringify(response)

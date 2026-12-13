@@ -22,7 +22,7 @@
 
 交付后用 `keel branches inventory` 只读盘点。清理联网远端前需由 `gh` 核实 GitHub 开放 PR，核验失败时拒绝删除。
 
-用 `keel codex doctor --role worker` 只读核对已登记角色。对已核验、自有且空闲的托管角色，用 `keel codex reset --role worker` 预览干净换代，或用 `keel codex retire --role worker` 预览退休。检查端点、工作树和代次，确认后在同一命令追加 `--confirm <digest>`。待核回执或队列未清空时暂停。前台接任须单独审批。
+用 `keel codex doctor --role worker` 只读核对已登记角色。对已核验、自有且空闲的托管角色，用 `keel codex reset --role worker` 预览干净换代，或用 `keel codex retire --role worker` 预览退休。检查端点、工作树和代次，确认后在同一命令追加 `--confirm <digest>`。待核回执或队列未清空时暂停。前台接任须单独审批。用 `keel codex adopt --role worker --thread <id> --generation <n>` 预览并确认准确方案。接任后派工必须带当前代次。
 
 ### 派工与查询投递
 

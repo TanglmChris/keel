@@ -9,7 +9,7 @@ const managed = require("./managed-role-owner");
 const onboarding = require("./codex-onboarding");
 const {migrationPending} = require("./managed-task-result");
 
-function ownership(where, record, role) {
+function ownership(where, record, role, allowFrontend = false) {
   const roles = store.readRoles(where.root);
   const bound = Object.keys(roles).filter(key => store.canonicalRole(where.root, roles[key]) === role);
   if (record.role !== role || record.worktree !== where.worktree || !record.thread ||
@@ -24,7 +24,7 @@ function ownership(where, record, role) {
   if (record.generation !== undefined && (!Number.isSafeInteger(record.generation) ||
       record.generation < 0 || record.generation >= Number.MAX_SAFE_INTEGER)) return "conflict";
   if (record.state !== "managed") return "conflict";
-  if (record.registration || record.workflowUpgrades || record.nativePolicy) return "frontend-protected";
+  if (!allowFrontend && (record.registration || record.workflowUpgrades || record.nativePolicy)) return "frontend-protected";
   if (record.handover) return "pending";
   const claims = record.deliveries ?? {};
   if (typeof claims !== "object" || Array.isArray(claims) ||
@@ -32,7 +32,7 @@ function ownership(where, record, role) {
   return null;
 }
 
-async function inspect(client, record, host) {
+async function inspect(client, record, host, requireIndexed = false) {
   const threadId = record.thread;
   const filter = {includedThreadIds: [threadId], currentAccountOnly: true,
     modelProviders: [], sourceKinds: ["appServer", "cli", "vscode", "exec"], limit: 2};
@@ -44,6 +44,7 @@ async function inspect(client, record, host) {
     if (!Array.isArray(archived.data) || archived.nextCursor) return {state: "unknown"};
     if (archived.data.some(row => row.id === threadId)) return {state: "archived"};
   }
+  if (!listed && requireIndexed) return {state: "identity-drift"};
   const reply = await client.call("thread/read", {threadId, includeTurns: false});
   const thread = reply.thread;
   if (thread?.id !== threadId || thread.cwd !== record.worktree) return {state: "identity-drift"};
@@ -95,9 +96,15 @@ async function inspect(client, record, host) {
   } catch {
     return {state: reply.approvalPolicy ? "policy-drift" : "policy-unverified"};
   }
-  if (policy.approvalPolicy !== "on-request" || policy.sandbox.type !== "workspaceWrite" ||
-      policy.approvalsReviewer !== (record.approvalsReviewer || "user")) return {state: "policy-drift"};
+  if (!supportedPolicy(policy, record)) return {state: "policy-drift"};
   return {state, policy, turns};
+}
+
+function supportedPolicy(policy, record) {
+  const reviewer = (record.generationPolicy || onboarding.policyFor(record))?.approvalsReviewer ||
+    record.approvalsReviewer || "user";
+  return policy.approvalPolicy === "on-request" && policy.sandbox.type === "workspaceWrite" &&
+    policy.approvalsReviewer === reviewer;
 }
 
 async function effectivePolicy(client, record, facts) {
@@ -108,8 +115,7 @@ async function effectivePolicy(client, record, facts) {
   const policy = onboarding.policyOf(reply);
   const expected = record.generationPolicy || onboarding.policyFor(record);
   if (expected) onboarding.verifyPolicy(reply, expected);
-  if (policy.approvalPolicy !== "on-request" || policy.sandbox.type !== "workspaceWrite" ||
-      policy.approvalsReviewer !== (record.approvalsReviewer || "user")) throw Error("policy drift");
+  if (!supportedPolicy(policy, record)) throw Error("policy drift");
   return policy;
 }
 
@@ -135,17 +141,31 @@ function endpoint(socket) {
   return [stat.dev, stat.ino];
 }
 
-async function run(args, {connect, initializeClient}) {
+function parseGeneration(value) {
+  if (value === undefined) return undefined;
+  if (!/^(0|[1-9]\d*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw Error("generation must be a nonnegative safe integer");
+  }
+  return Number(value);
+}
+
+async function run(args, {connect, initializeClient, workflowRegistration}) {
   const action = args[0];
   const doctor = action === "doctor";
+  const adopt = action === "adopt";
   const locks = [];
   let client;
   try {
     const {values} = parseArgs({args: args.slice(1), options: {
       repo: {type:"string", default:process.cwd()}, role: {type:"string"}, json: {type:"boolean"},
       ...(!doctor ? {confirm: {type:"string"}} : {}),
+      ...(doctor || adopt ? {thread: {type:"string"}, generation: {type:"string"}} : {}),
     }});
     const {role, confirm} = values;
+    const expectedGeneration = parseGeneration(values.generation);
+    if (adopt && (!values.thread?.trim() || expectedGeneration === undefined)) {
+      throw Error("adopt needs --thread and --generation");
+    }
     store.checkName(role, "Role");
     if (confirm !== undefined && !/^[a-f0-9]{64}$/.test(confirm)) throw Error("invalid confirmation");
     const where = store.requireLocation(path.resolve(values.repo));
@@ -158,10 +178,19 @@ async function run(args, {connect, initializeClient}) {
     }
     let bytes = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
     const record = store.readJson(file, null);
+    const registeredGeneration = record?.generation ?? 0;
     const report = (state, fields = {}) => {
-      const result = {role, state, generation: record?.generation ?? 0, ...fields};
+      const result = {role, state, generation: registeredGeneration, ...fields};
+      if (doctor) {
+        result.thread = record?.thread ?? null;
+        if (values.thread !== undefined || expectedGeneration !== undefined) {
+          result.matches = {};
+          if (values.thread !== undefined) result.matches.thread = values.thread === record?.thread;
+          if (expectedGeneration !== undefined) result.matches.generation = Boolean(record && expectedGeneration === registeredGeneration);
+        }
+      }
       console.log(JSON.stringify(result, null, values.json ? 0 : 2));
-      return doctor || ["preview", "retired-now", "reset"].includes(state) ? 0 : 1;
+      return doctor || ["preview", "retired-now", "reset", "adopted"].includes(state) ? 0 : 1;
     };
     if (!record) return report(bytes === null ? "unregistered" : "conflict");
     if (!fs.lstatSync(file).isFile() || JSON.stringify(record) !== JSON.stringify(JSON.parse(bytes))) return report("conflict");
@@ -171,10 +200,12 @@ async function run(args, {connect, initializeClient}) {
     }
     let problem;
     try {
-      problem = ownership(where, record, role);
+      problem = ownership(where, record, role, doctor || adopt);
       if (!problem) assertUnique(file, record.thread);
     } catch { return report("conflict"); }
     if (problem) return report(problem);
+    if (adopt && expectedGeneration !== registeredGeneration) return report("generation-mismatch");
+    if (adopt && values.thread === record.thread) return report("already-active");
     if (!confirm && fs.existsSync(file + ".lock")) return report("busy");
     let socketId, host;
     try {
@@ -188,21 +219,52 @@ async function run(args, {connect, initializeClient}) {
     if (doctor) return report("idle", {policy: facts.policy ? "verified" : "unverified"});
     const {generationChange, ...source} = record;
     const plan = {action, role, thread: record.thread, worktree: where.worktree, socket: record.socket,
-      host: host.userAgent, socketId, generation: record.generation ?? 0};
-    const token = digest([plan, facts, source]);
+      host: host.userAgent, socketId, generation: registeredGeneration};
+    const candidate = adopt ? {...source, thread: values.thread, deliveries: {}} : null;
+    let targetFacts = null;
+    if (adopt) {
+      assertUnique(file, candidate.thread);
+      targetFacts = await inspect(client, candidate, host, true);
+      if (targetFacts.state !== "idle") return report("successor-unverified", {successorState: targetFacts.state});
+      if (facts.policy && targetFacts.policy && digest(facts.policy) !== digest(targetFacts.policy)) {
+        return report("policy-drift");
+      }
+      plan.successor = candidate.thread;
+    }
+    const token = digest([plan, facts, source, ...(adopt ? [targetFacts] : [])]);
     if (!confirm) return report("preview", {...plan, confirm: token,
       policyCheck: facts.policy ? "verified" : "confirm to inspect loaded policy with excludeTurns"});
     if (confirm !== token) throw Error("stale confirmation; inspect the role again");
     const policy = await effectivePolicy(client, record, facts);
     if (pending && digest(policy) !== pending.policyDigest) throw Error("source policy changed");
     const persist = update => {
-      if (fs.readFileSync(file, "utf8") !== bytes || ownership(where, record, role) ||
+      if (fs.readFileSync(file, "utf8") !== bytes || ownership(where, record, role, adopt) ||
           digest(endpoint(record.socket)) !== digest(socketId)) throw Error("registration changed");
       const text = JSON.stringify(update, null, 2) + "\n";
       store.writeAtomic(where.root, file, text);
       bytes = text;
     };
     const generation = plan.generation + 1;
+    if (adopt) {
+      const targetPolicy = await effectivePolicy(client, candidate, targetFacts);
+      if (digest(targetPolicy) !== digest(policy)) throw Error("successor policy differs");
+      if (digest(await inspect(client, record, host)) !== digest(facts) ||
+          digest(await inspect(client, candidate, host, true)) !== digest(targetFacts)) {
+        throw Error("source or successor changed before adoption");
+      }
+      assertUnique(file, candidate.thread);
+      const history = [...(record.history || []), {
+        thread: record.thread, generation: plan.generation, records: Object.keys(record.deliveries || {}),
+        registration: record.registration, workflowRegistration: workflowRegistration(where, role, record),
+        replacedAt: new Date().toISOString(),
+      }];
+      const next = {...source, thread: candidate.thread, history, generation,
+        generationPolicy: policy, nativePolicy: policy, adoption: {confirm: token, thread: candidate.thread}};
+      delete next.note;
+      delete next.registration;
+      persist(next);
+      return report("adopted", {generation, thread: candidate.thread});
+    }
     if (action === "retire") {
       if (digest(await inspect(client, record, host)) !== digest(facts)) throw Error("source changed before retirement");
       persist({...source, state:"retired", generation, retiredAt:new Date().toISOString()});
@@ -223,7 +285,7 @@ async function run(args, {connect, initializeClient}) {
     }
     assertUnique(file, successor);
     if (successor === record.thread) throw Error("successor must be a new thread");
-    const candidate = {...source, thread:successor, generationPolicy:policy, deliveries:{}};
+    const replacement = {...source, thread:successor, generationPolicy:policy, deliveries:{}};
     if (pending) {
       const probe = await client.call("thread/read", {threadId:successor, includeTurns:false});
       if (probe.thread?.id !== successor || probe.thread.cwd !== where.worktree ||
@@ -235,8 +297,8 @@ async function run(args, {connect, initializeClient}) {
     await client.call("thread/name/set", {threadId:successor, name:role});
     await client.call("thread/settings/update", {threadId:successor, approvalPolicy:"on-request",
       approvalsReviewer:policy.approvalsReviewer});
-    const fresh = await inspect(client, candidate, host);
-    if (fresh.state !== "idle" || fresh.turns.length || digest(await effectivePolicy(client, candidate, fresh)) !== digest(policy)) {
+    const fresh = await inspect(client, replacement, host);
+    if (fresh.state !== "idle" || fresh.turns.length || digest(await effectivePolicy(client, replacement, fresh)) !== digest(policy)) {
       throw Error("successor must be empty and match the verified policy");
     }
     if (digest(await inspect(client, record, host)) !== digest(facts)) throw Error("source changed before activation");
@@ -255,4 +317,4 @@ async function run(args, {connect, initializeClient}) {
   }
 }
 
-module.exports = {run};
+module.exports = {run, parseGeneration};
