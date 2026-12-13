@@ -24,6 +24,8 @@ After delivery, review `keel branches inventory` offline. Network pruning requir
 
 Use `keel protocol status` to review one shared protocol upgrade across worktrees. Apply the maintainer-reviewed patch with `keel protocol apply`.
 
+Use `keel change status` to review active and superseded OpenSpec changes. An owner can explicitly confirm a retirement while preserving the original contract and evidence.
+
 Inspect a registration with `keel codex doctor --role worker` without loading the session. For a verified, idle, self-owned role, preview a clean replacement with `keel codex reset --role worker` or retirement with `keel codex retire --role worker`. Review the endpoint, checkout and generation before repeating the command with `--confirm <digest>`. Pending claims or queued work block the operation. For an independently approved frontend successor, preview `keel codex adopt --role worker --thread <id> --generation <n>` and confirm the exact plan. After adoption, dispatch requires the current generation.
 
 ### Assign a task and check delivery

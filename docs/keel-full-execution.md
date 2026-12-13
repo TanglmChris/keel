@@ -55,3 +55,15 @@ Resolve the selected task before writing. With no plugin use the CLI and the can
 ## token discipline
 - Keep resident files concise and route detail into official OpenSpec artifacts or archive evidence.
 - A skill's stepwise guidance lives in `guidance.md` beside its `SKILL.md` and is read before proceeding unless `keel/config.yaml` declares `executor_tier: high` (absent/unreadable reads it); tier affects only guidance and never gates, criteria, evidence, or Review, and a guidance file states no criterion, which is checked rather than promised.
+
+## Superseded changes
+
+Use `keel change status` to see active and retired changes in a local Git repository. A successor decision uses a separate terminal state with its own audit record. Record the actual decision and a durable replacement reference. Preview and review the exact evidence before confirming it.
+
+```bash
+keel change retire --change old-plan --by openspec/changes/new-plan --authority 'Owner review reference' --scope 'Old deployment plan' --reason 'New plan adopted' --evidence 'Original acceptance artifact covers task 1.1'
+```
+
+Repeat the preview command with `--confirm <digest>` after the owner confirms. Keel checks guards, linked copies and unfinished dependent tasks. It moves only the original checkout's change into a superseded archive. It keeps checked and unchecked tasks, findings, original proposed specs and evidence. Previously tracked evidence that the destination ignores is staged to preserve it. Commit the retirement separately where authorized. Linked worktrees retain their files and recognize the retirement through the Git common directory. Fresh clones read the committed archive record.
+
+After interruption, check `keel change status --change old-plan` and retry the exact confirmation in its original worktree. A changed snapshot needs reconciliation. Use the usual completion and change-close gates for an accepted archive.

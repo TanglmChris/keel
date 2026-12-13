@@ -112,6 +112,7 @@ Usage:
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
   keel workflow goal --help                          (track repository delivery targets and alerts)
   keel protocol --help                               (coordinate reviewed worktree protocol upgrades)
+  keel change --help                                 (review or retire superseded OpenSpec changes)
   keel codex refresh-hooks                           (reload shared settings only for stale hooks)
   keel codex skill [name]                            (list or read current skills in an open session)
   keel codex reset|retire [--repo <path>] --role <name> [--confirm <digest>] [--json]   (preview first)
@@ -3313,6 +3314,22 @@ function runAction(options) {
   }
 
   if (options.action === "openspec") {
+    const [openSpecAction, ...openSpecFlags] = options.openspecArgs;
+    if (openSpecAction === "archive" &&
+        !openSpecFlags.some(flag => flag === "--store" || flag.startsWith("--store="))) {
+      const name = openSpecFlags.find(flag => !flag.startsWith("-"));
+      const retirements = require("../src/core/change-retirement").decisions(process.cwd());
+      const retirement = retirements.get(name);
+      if (retirement) {
+        process.stderr.write(`keel: change ${name} is ${retirement.state}; see keel change status\n`);
+        return 1;
+      }
+      if (!name && [...retirements.keys()].some(change =>
+        fs.existsSync(path.join(process.cwd(), "openspec", "changes", change)))) {
+        process.stderr.write("keel: name an active change explicitly; this checkout also contains retired changes\n");
+        return 1;
+      }
+    }
     const openspec = findOpenSpecCommand();
     if (!openspec) {
       process.stderr.write(
@@ -3598,6 +3615,7 @@ function main() {
   }
   if (action === "note") return require("../src/core/worktree-notes").run(process.argv.slice(3));
   if (action === "protocol") return require("../src/core/protocol-upgrade").run(process.argv.slice(3));
+  if (action === "change") return require("../src/core/change-retirement").run(process.argv.slice(3));
   if (process.argv[2] === "role") {
     return require("../src/core/role-state").runRole(process.argv.slice(3));
   }

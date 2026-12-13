@@ -16,6 +16,7 @@ from validation import codexhost
 from validation import agy
 from validation import goals
 from validation import protocol_upgrade
+from validation import retirement
 
 
 
@@ -30,6 +31,7 @@ SCENARIOS: tuple = (
     ("worktree-notes", shift.validate_worktree_notes_scenario),
     ("delivery-goals", goals.validate_delivery_goals_scenario),
     ("reviewed-protocol-upgrade", protocol_upgrade.validate_protocol_upgrade_scenario),
+    ("superseded-change", retirement.validate_superseded_change_scenario),
     ("session-role-identity", shift.validate_session_role_identity_scenario),
     ("core-gates", contract.validate_core_gates_scenario),
     ("scope-rename-attribution", contract.validate_scope_rename_attribution_scenario),

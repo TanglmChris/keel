@@ -277,13 +277,22 @@ function selectionForChange(repo, change, source) {
   return taskSelection(repo, change, next, source);
 }
 
-function resolveExplicit(repo, change, task) {
+function retirementContext(record) {
+  const reason = record.state === "superseded" ? `Change ${record.change} was superseded.`
+    : `Retirement of ${record.change} requires review.`;
+  const read = record.archive ? [record.archive] : [];
+  return result(record.state, {source: "explicit", change: record.change, task: null},
+    "none", read, [reason + " See `keel change status` for its disposition."]);
+}
+
+function resolveExplicit(repo, change, task, retirements) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(change)) {
     return blocked(`Invalid explicit change: ${change}`);
   }
   if (task && !/^\d+(?:\.\d+)+$/.test(task)) {
     return blocked(`Invalid explicit task: ${task}`);
   }
+  if (retirements.has(change)) return retirementContext(retirements.get(change));
   // A pause is skipped by inference and never by explicit selection: the owner
   // has said which change they mean. It is still reported, because a session
   // resuming into a paused change should know that is what it is.
@@ -316,12 +325,12 @@ function resolveExplicit(repo, change, task) {
   return taskSelection(repo, change, record, "explicit");
 }
 
-function activeChanges(repo) {
+function activeChanges(repo, retirements) {
   const changesPath = path.join(repo, "openspec", "changes");
   if (!fs.existsSync(changesPath)) return [];
   return fs
     .readdirSync(changesPath, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== "archive")
+    .filter((entry) => entry.isDirectory() && entry.name !== "archive" && !retirements.has(entry.name))
     .map((entry) => entry.name)
     .sort();
 }
@@ -465,8 +474,8 @@ function elsewhereLine(entry) {
 
 // Inference over the changes that belong here, with the rest attached as
 // context (#241 D3).
-function inferContext(repo) {
-  const changes = activeChanges(repo);
+function inferContext(repo, retirements) {
+  const changes = activeChanges(repo, retirements);
   if (changes.length === 0) return inferOwnContext(repo, changes);
   const facts = ownershipFacts(repo);
   const own = [];
@@ -665,7 +674,7 @@ function readHandoff(repo) {
   return { kind: "v1", path: handoffPath, fields };
 }
 
-function resolveHandoff(repo, handoff) {
+function resolveHandoff(repo, handoff, retirements) {
   const read = [relativePath(repo, handoff.path)];
   if (handoff.kind === "legacy") {
     return result(
@@ -696,6 +705,7 @@ function resolveHandoff(repo, handoff) {
     );
   }
   const [, change, artifact, anchor] = owner;
+  if (retirements.has(change)) return retirementContext(retirements.get(change));
   const ownerPath = path.join(
     repo,
     "openspec",
@@ -865,14 +875,16 @@ function readOnlyContext(repo, readOnly) {
 function resolveContext(repo, options) {
   let context;
   const readOnly = readReadOnlyRoles(repo);
+  const retirements = require("./change-retirement").decisions(repo);
   if (options.change) {
-    context = resolveExplicit(repo, options.change, options.task);
+    context = resolveExplicit(repo, options.change, options.task, retirements);
   } else {
     const handoff = readHandoff(repo);
     context = handoff
-      ? resolveHandoff(repo, handoff)
-      : readOnlyContext(repo, readOnly) || inferContext(repo);
+      ? resolveHandoff(repo, handoff, retirements)
+      : readOnlyContext(repo, readOnly) || inferContext(repo, retirements);
   }
+  if (retirements.size) context.superseded = [...retirements.values()].map(({change, state, archive}) => ({change, state, archive}));
   if (readOnly.message) context.warnings.push(readOnly.message);
   // The chat role is the session's identity (#245): other sessions address it
   // by role, and Keel cannot see the host's session title. A worktree with no
@@ -1104,6 +1116,7 @@ function renderContext(result) {
   ];
   if (result.notes) lines.push(`Local notes (${result.notes.count}): keel note list`);
   if (result.goalAlerts) lines.push(`Delivery goal alerts (${result.goalAlerts.count}): ${result.goalAlerts.command}`);
+  if (result.superseded?.length) lines.push(`Change retirements (${result.superseded.length}): keel change status`);
   if (result.protocolUpgrade) {
     const {protocol, target, state, reason} = result.protocolUpgrade;
     lines.push(`Protocol upgrade: disk ${protocol || "unknown"}, target ${target}, ${state}${reason ? ` (${reason})` : ""}. See \`keel protocol status\`.`);
