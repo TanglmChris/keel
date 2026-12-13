@@ -65,9 +65,10 @@ function gateResult(
 function changeNames(repo) {
   const root = path.join(repo, "openspec", "changes");
   if (!fs.existsSync(root)) return [];
+  const retirements = require("./change-retirement").decisions(repo);
   return fs
     .readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== "archive")
+    .filter((entry) => entry.isDirectory() && entry.name !== "archive" && !retirements.has(entry.name))
     .map((entry) => entry.name)
     .sort();
 }
@@ -77,6 +78,8 @@ function selectChange(repo, explicit) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(explicit)) {
       throw new GateInputError(`invalid change name: ${explicit}`);
     }
+    const retirement = require("./change-retirement").disposition(repo, explicit);
+    if (retirement) throw new GateInputError(`change ${explicit} is ${retirement.state}; see keel change status`);
     return explicit;
   }
   const changes = changeNames(repo);

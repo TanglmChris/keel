@@ -6,7 +6,8 @@ const store = require("./role-state");
 const {registeredHosts} = require("./managed-role-owner");
 const USAGE = [
   "Usage: keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]",
-  "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]",
+  "       keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--generation <n>] [--json]",
+  "       keel workflow goal --help",
 ].join("\n");
 
 function route(where, role) {
@@ -19,17 +20,21 @@ function route(where, role) {
   }
 }
 
-async function deliver(where, role, record, text) {
+async function deliver(where, role, record, text, generation) {
   const report = (state, reason) => ({
     record, role, submission: {state, ...(reason ? {reason} : {})},
   });
   const {host, reason} = route(where, role);
   if (!host) return report(reason === "ownership-unverified" ? "unknown" : "refused", reason);
   const adapter = host === "codex" ? require("./codex-host") : require("./agy-host");
+  if (host === "codex") {
+    const refusal = adapter.generationRefusal(where, role, record, generation);
+    if (refusal) return report("refused", refusal);
+  } else if (generation !== undefined) return report("refused", "generation-unsupported");
   if (host === "codex" && adapter.hasWorkflowAcknowledgement(where, role, record)) {
     return report("acknowledged");
   }
-  const response = await adapter.deliverRecord(where.worktree, role, record, text, {expectResult: true});
+  const response = await adapter.deliverRecord(where.worktree, role, record, text, {expectResult: true, generation});
   switch (response.state) {
     case "delivered":
     case "already-delivered":
@@ -43,7 +48,7 @@ async function deliver(where, role, record, text) {
   }
 }
 
-async function observe(where, role, record, observeNative) {
+async function observe(where, role, record, observeNative, expectedHost) {
   const identity = {record, role};
   const nativeEvidence = (receipt = {}) => observeNative ? {
     backgroundTerminals: receipt.backgroundTerminals ?? "unknown",
@@ -59,6 +64,7 @@ async function observe(where, role, record, observeNative) {
   const {host, reason} = route(where, role);
   if (reason === "no-managed-role") return unresolved("unavailable", "no-result-enabled-receipt", "unobserved");
   if (reason) return unresolved("unknown", reason);
+  if (expectedHost && expectedHost !== host) return unresolved("unknown", "original-host-unavailable");
 
   const codex = host === "codex";
   const receipt = codex
@@ -82,6 +88,7 @@ async function observe(where, role, record, observeNative) {
 async function run(args) {
   try {
     const [action, ...options] = args;
+    if (action === "goal") return require("./delivery-goals").run(options, {observe, route});
     const submit = action === "deliver";
     if (action === "--help" || ((submit || action === "result") && options.length === 1 && options[0] === "--help")) {
       process.stdout.write(USAGE + "\n");
@@ -93,15 +100,17 @@ async function run(args) {
       role: {type: "string"},
       record: {type: "string"},
       json: {type: "boolean"},
-      ...(submit ? {text: {type: "string"}} : {observe: {type: "boolean"}}),
+      ...(submit ? {text: {type: "string"}, generation: {type: "string"}} : {observe: {type: "boolean"}}),
     }});
     if (!values.role || !values.record?.trim() || (submit && !values.text?.trim())) throw Error(USAGE);
     store.checkName(values.role, "Role");
     const where = store.locate(path.resolve(values.repo));
     if (!where) throw Error(`workflow ${action} needs a Git worktree`);
+    store.requireExclusive(where);
     if (submit) {
       if (/[\\/]/.test(values.record)) throw Error("workflow attempt ID must not contain path separators");
-      const response = await deliver(where, values.role, values.record, values.text);
+      const generation = require("./codex-generation").parseGeneration(values.generation);
+      const response = await deliver(where, values.role, values.record, values.text, generation);
       const {state, reason} = response.submission;
       const detail = reason ? ` (${reason})` : "";
       process.stdout.write((values.json ? JSON.stringify(response)
@@ -111,9 +120,12 @@ async function run(args) {
     const response = await observe(where, values.role, values.record, values.observe);
     const {delivery, execution, result} = response;
     const detail = result.text ? `\n${result.text}` : result.reason ? ` (${result.reason})` : "";
+    const reason = execution.reason ? ` (${execution.reason})` : "";
+    const advice = result.state === "available" ? ""
+      : "\nCheck the original receipt and external effects with the owner before retrying. No work was resubmitted.";
     const native = values.observe ? `, background terminals ${response.backgroundTerminals}, approval ${response.approval}` : "";
     process.stdout.write((values.json ? JSON.stringify(response)
-      : `Workflow result ${response.record}: delivery ${delivery.state}, execution ${execution.state}, result ${result.state}${native}${detail}`) + "\n");
+      : `Workflow result ${response.record} (role ${response.role}): delivery ${delivery.state}, execution ${execution.state}${reason}, result ${result.state}${native}${detail}${advice}`) + "\n");
     return 0;
   } catch (error) {
     process.stderr.write(`keel workflow: ${error.message}\n`);

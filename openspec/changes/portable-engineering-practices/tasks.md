@@ -1,0 +1,312 @@
+## 1. 产品边界与最小可迁移样例
+
+- [x] 1.1 按项目方法和验收重写双语产品入口，校正异常策略
+  - Covers:
+    - D1
+    - F1
+    - keel-surface-evolution-policy / Evaluate adapters against project outcomes / A reader chooses an execution path
+  - Touch:
+    - README.md
+    - README.zh-CN.md
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: rendered-behavior
+    - M1: 从中英文 README 分别走通已发布的角色查询和原回执查询指引，对照 CLI 帮助逐项区分已发布命令、目标和 manual 入口。检查两版都说明正常 tick 切换、异常由负责人判断、当前 Full 路径及资产归属。
+    - M2: 运行 npm run validate -- --group docs，检查链接、标题对应及既有操作示例。记录改版前 context 和启动提示样本作为后续开销对照。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:1585fb4067b304ba2dfd971378564ba7ba6285afbe392a4d52ca0c019d545e9b (keel 6.1.0)
+    - M1: 双语路径核对 role 无绑定、worktrees 三处、原 package-42.a1 回执 unobserved/unknown/unavailable。帮助与现行命令一致，已标明 Full、资产归属、tick 与异常人工决定及 manual 边界。
+    - M2: docs 23/23，git diff --check 干净。功能改动前 6.1.0 同仓 context 1538 B、空事件 SessionStart 940 B，受任务状态影响，4.2 用固定样例复测。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 双语路径核对 role 无绑定、worktrees 三处、原 package-42.a1 回执 unobserved/unknown/unavailable。M2 docs 23/23，git diff --check 干净
+      - Scope check: 对照 cf7b2425 仅双语 README 与 cli-team。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 1.2 让已有角色按需找到项目方法，先证明项目可独立验证
+  - Covers:
+    - D4
+    - F5
+    - keel-project-practices / Discover project methods on demand
+    - keel-project-practices / Preserve project verification across hosts / An existing project is used without the adapter
+  - Touch:
+    - src/core/context.js
+    - src/core/role-state.js
+    - plugins/keel/scripts/session-start.js
+    - scripts/validation/shift.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 在隔离 Git 仓中用现有 role --set 绑定角色。通过 context 文本、JSON 与实际 SessionStart 输入找到同一相对索引。验证只输出引用，示例脚本的执行标志仍为空。
+    - M2: 从子目录分别试验缺省、目录、不可读和越界索引，核对缺省无噪声、损坏可定位、外部内容不可见、权限和任务选择一致。
+    - M3 (regression): 回归：按文档从未安装插件的干净检出直接运行样例的检查，在已知错误上失败，修正后通过。另跑 session-role-identity 与 stateless-continuity。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:fa2bbd1ff757946bce325501ae56ddf092fd2e4f98a979aab387aa69c886cc53 (keel 6.1.0)
+    - M1: session-role-identity 通过，role --set rtl 后 context 文本、JSON、启动仅含 keel/roles/rtl.md，未执行脚本。
+    - M1.red: session-role-identity: missing or unsafe role guide
+    - M1.green: session-role-identity 通过，role --set rtl 后 context 文本、JSON、启动仅含 keel/roles/rtl.md，未执行脚本。
+    - M2: 子目录下缺省安静，目录、不可读及外链均给出路径且无正文，任务、角色与授权不变。
+    - M2.red: session-role-identity: unsafe guide: directory
+    - M2.green: 子目录下缺省安静，目录、不可读及外链均给出路径且无正文，任务、角色与授权不变。
+    - M3: 无插件 Git 样例 sh check.sh 对 pending 退出 1，ready 退出 0。session-role-identity 与 stateless-continuity 均通过。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 session-role-identity 通过，role --set rtl 后 context 文本、JSON、启动仅含 keel/roles/rtl.md，未执行脚本。M2 子目录下缺省安静，目录、不可读及外链均给出路径且无正文，任务、角色与授权不变。M3 无插件 Git 样例 sh check.sh 对 pending 退出 1，ready 退出 0
+      - Scope check: 1.1 后只改角色、上下文、启动、shift 验证和团队手册，diff --check 通过。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+## 2. 发现工作树与隔离权限（#621）
+
+- [x] 2.1 提供工作树筛选、预期角色核对与宿主切换指引
+  - Covers:
+    - D2
+    - F4
+    - keel-worktree-role / Find candidate worktrees by project role / A session opens in the wrong checkout
+    - keel-stateless-continuity / Show project context without choosing work / The user changes worktrees
+    - keel-stateless-continuity / Show project context without choosing work / Ordinary checkout
+    - keel-surface-evolution-policy / Evaluate adapters against project outcomes / A native command covers only part of the workflow
+  - Touch:
+    - bin/keel.js
+    - src/core/worktrees.js
+    - src/core/role-state.js
+    - src/core/context.js
+    - plugins/keel/scripts/session-start.js
+    - scripts/validation/shift.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+    - README.md
+    - README.zh-CN.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 从未绑定、错误和正确工作树调用 worktrees --role 和 role --expect，比较文本、JSON、退出码和前后 Git 状态。覆盖无匹配、含空格路径、子目录、detached、缺失目录与另一仓。
+    - M2: 以不同检出为 cwd 连续运行 context 和启动投影，核对实际位置、环境覆盖冲突、角色和当前分支，空项目无强制配置。
+    - M3 (regression): 回归：在可用的隔离 Codex CLI 中核对 /cd 前后 pwd、目标规则与可写根。不能证明时记录版本及缺口，验证按路径原生新开会话的手动指引和 manual 声明。运行 worktree-overview、project-local-worktree、native-plugin-session-start。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:c8f0999b4c9c376b216761334bd75dee10aeb64810262d2b677eb3caae81ff55 (keel 6.1.0)
+    - M1: session-role-identity 覆盖未绑定、失配、匹配、子目录、空格、detached、缺失、跨仓排除、无匹配和 Git 状态不变。
+    - M1.red: role filter unavailable: Unknown argument --role
+    - M1.green: session-role-identity 覆盖未绑定、失配、匹配、子目录、空格、detached、缺失、跨仓排除、无匹配和 Git 状态不变。
+    - M2: 两个 cwd 的 context 和 SessionStart 核对路径、分支，环境覆盖单列，空仓无提示。
+    - M2.red: missing actual workspace in projection
+    - M2.green: 两个 cwd 的 context 和 SessionStart 核对路径、分支，环境覆盖单列，空仓无提示。
+    - M3: worktree-overview、project-local-worktree、native-plugin-session-start 通过。Codex CLI 0.177.4 --help 验证 -C 指定工作根，未验证交互 /cd 后规则和可写根，双语指引保留 manual。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 session-role-identity 覆盖未绑定、失配、匹配、子目录、空格、detached、缺失、跨仓排除、无匹配和 Git 状态不变。M2 两个 cwd 的 context 和 SessionStart 核对路径、分支，环境覆盖单列，空仓无提示。M3 worktree-overview、project-local-worktree、native-plugin-session-start 通过
+      - Scope check: diff --check 通过，仅 CLI、角色、工作树、context、启动、shift 场景及双语入口。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 2.2 增加共享角色并验证 CLI、授权、托管与任务归属的一致性
+  - Covers:
+    - D3
+    - F2
+    - keel-worktree-role / Share project responsibilities without implicit authority
+    - keel-worktree-role / Find candidate worktrees by project role / Several worktrees share a role
+  - Touch:
+    - bin/keel.js
+    - src/core/role-state.js
+    - src/core/worktrees.js
+    - src/core/context.js
+    - src/core/config.js
+    - src/core/branches.js
+    - src/core/lock.js
+    - plugins/keel/scripts/pretooluse-guard.js
+    - src/core/managed-role-owner.js
+    - src/core/codex-host.js
+    - src/core/codex-onboarding.js
+    - src/core/agy-host.js
+    - src/core/workflow.js
+    - scripts/validation/shift.py
+    - scripts/validation/guard.py
+    - scripts/test_codex_host.js
+    - scripts/test_codex_onboarding.js
+    - scripts/validation/agy.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+    - README.md
+    - README.zh-CN.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 在已绑定角色旁通过 role --share 创建共享关联，重复读取、并发冲突、重命名、失效及多个新会话均按 D3 处理。验证方法一致、worktrees --role 显示两处，唯一原绑定字节不变。
+    - M2: 经 --doctor、context、PreToolUse、branches prune 和隔离远端的锁检查，验证同名、显式 --role、旧环境覆盖均不能借用角色授权、锁或正式任务。检查只读角色与原有获准动作。
+    - M3: 通过隔离 Codex 和 AGY 的 start、登记、workflow deliver/result 检查错误工作树无接管、无错误确认、零新增回合。原工作树仍能读取旧回执且重复提交仅一回合。
+    - M4 (regression): 回归：运行 authorize-role-scoped、context-per-worktree、read-only-role、branches-prune-under-authorization、codex-managed-host、agy-managed-host 和 worktree-overview，检查既有绑定、历史别名和原宿主策略。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:038fc0c580b37c3232c0728d949fe59ff7cddd7ab967a70489edf105ff898629 (keel 6.1.0)
+    - M1: session-role-identity 两次读取和重复共享成功，两个候选，原 roles.json 字节相同，冲突两次并发仅一成功，重命名可见，失效拒绝。
+    - M1.red: session-role-identity: cannot share: unknown argument --share
+    - M1.green: session-role-identity 两次读取和重复共享成功，两个候选，原 roles.json 字节相同，冲突两次并发仅一成功，重命名可见，失效拒绝。
+    - M2: 两种环境覆盖均无角色授权，PreToolUse 拒绝，prune 返回 3，隔离远端锁未取得，owner 未选，readOnly 保留，原授权通过。
+    - M2.red: authorize-role-scoped: shared checkout inherited role grant，owner 误选
+    - M2.green: 两种环境覆盖均无角色授权，PreToolUse 拒绝，prune 返回 3，隔离远端锁未取得，owner 未选，readOnly 保留，原授权通过。
+    - M3: Codex portable workflow delivery 与 agy-workflow-result 隔离替身验证共享 start、deliver、result 均拒绝，登记与调用记录未变，原回执可读，重复投递一回合。
+    - M3.red: Codex 已有角色和 AGY 唯一绑定诊断未区分共享检出，缺少 shared checkout 拒绝
+    - M3.green: Codex portable workflow delivery 与 agy-workflow-result 隔离替身验证共享 start、deliver、result 均拒绝，登记与调用记录未变，原回执可读，重复投递一回合。
+    - M4: authorize-role-scoped、context-per-worktree、read-only-role、branches-prune-under-authorization、codex-managed-host、agy-managed-host、worktree-overview、session-role-identity 全通过。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 session-role-identity 两次读取和重复共享成功，两个候选，原 roles.json 字节相同，冲突两次并发仅一成功，重命名可见，失效拒绝。M2 两种环境覆盖均无角色授权，PreToolUse 拒绝，prune 返回 3，隔离远端锁未取得，owner 未选，readOnly 保留，原授权通过。M3 Codex portable workflow delivery 与 agy-workflow-result 隔离替身验证共享 start、deliver、result 均拒绝，登记与调用记录未变，原回执可读，重复投递一回合。M4 authorize-role-scoped、context-per-worktree、read-only-role、branches-prune-under-authorization、codex-managed-host、agy-managed-host、worktree-overview、session-role-identity 全通过
+      - Scope check: 核对 git diff --check，限角色、权限、锁、托管入口及契约所列测试与文档。原独占登记保持兼容。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+## 3. 手动交接（#622）
+
+- [x] 3.1 保存和查阅独立工作便条，提供精确清除入口
+  - Covers:
+    - D5
+    - F3
+    - keel-worktree-notes / Inspect and save local handoff decisions
+    - keel-worktree-notes / Read and retire only the selected note
+  - Touch:
+    - bin/keel.js
+    - src/core/worktree-notes.js
+    - scripts/validation/shift.py
+    - scripts/validation/registry.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+    - README.md
+    - README.zh-CN.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 以 note check 检查未提交、仅本地提交、多候选和无上游场景。用 note save --title 加标准输入并发写两份，在新进程 list 和 show 两次仍得到独立原文。中断写入后无半份记录。
+    - M2: 切换分支、基线及角色后逐项核实漂移提示，测试同角色另一工作树、外部链接、非法 ID 与无 ID 的 show/clear 被拒绝，清一份只影响该 ID。
+    - M3 (regression): 回归：对比旧 shift、HANDOFF、回执和 Git 工作区前后内容。旧 shift check 仍按退役契约拒绝。运行 retired-resource-leases 和 docs 验证组。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:0a301c5832ef1357e2e55b6cdc58cd5b08899abd047dcac4934242e29f60c962 (keel 6.1.0)
+    - M1: worktree-notes 无上游为 null，有上游领先 1，显示两个变更和脏状态，并发两份 ID 不同，新进程反复读取原文，残留临时文件不可见。
+    - M1.red: worktree-notes: note check 报 repo path was provided more than once
+    - M1.green: worktree-notes 无上游为 null，有上游领先 1，显示两个变更和脏状态，并发两份 ID 不同，新进程反复读取原文，残留临时文件不可见。
+    - M2: worktree-notes 分支、基线、角色漂移均提示，跨树、链接、路径和缺少或多余 ID 拒绝，clear 仅删除目标。
+    - M2.red: worktree-notes: missing drift
+    - M2.green: worktree-notes 分支、基线、角色漂移均提示，跨树、链接、路径和缺少或多余 ID 拒绝，clear 仅删除目标。
+    - M3: 旧 shift check 退出 2，HANDOFF、旧记录、回执与 Git 状态未变，retired-resource-leases 和 docs 23/23 通过。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 worktree-notes 无上游为 null，有上游领先 1，显示两个变更和脏状态，并发两份 ID 不同，新进程反复读取原文，残留临时文件不可见。M2 worktree-notes 分支、基线、角色漂移均提示，跨树、链接、路径和缺少或多余 ID 拒绝，clear 仅删除目标。M3 旧 shift check 退出 2，HANDOFF、旧记录、回执与 Git 状态未变，retired-resource-leases 和 docs 23/23 通过
+      - Scope check: 变更仅 note CLI、独立模块、shift 与注册表及双语指南，git diff --check 通过。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 3.2 在已有入口提示可读便条并保护原任务选择
+  - Covers:
+    - D5
+    - keel-stateless-continuity / Show project context without choosing work / Several changes or no changes exist
+    - keel-stateless-continuity / Show project context without choosing work / An existing task has authority
+  - Touch:
+    - src/core/context.js
+    - plugins/keel/scripts/session-start.js
+    - src/core/worktree-notes.js
+    - scripts/validation/shift.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 让既有便条分别与 idle、ambiguous、有效 HANDOFF、无效指针和漂移任务共存。对照 context 文本、JSON 和启动消息，只有本树计数及查看入口可见。核对同一选择、阻点、授权、待办和原指纹。
+    - M2 (regression): 回归：清除最后一份便条后对比无便条基线，运行 stateless-continuity、session-role-identity 和 native-plugin-session-start，确认无历史便条注入、无宿主动作。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:50aae8220acf602ed043028fdc1ff23d9672edb7b7e9d40c7c30f40dca65626f (keel 6.1.0)
+    - M1: worktree-notes 对 idle、ambiguous、有效和失效 HANDOFF、契约漂移逐一比较，JSON 仅多 notes 计数和命令，文本与启动均无标题和正文。
+    - M1.red: worktree-notes AssertionError: idle，未提示计数
+    - M1.green: worktree-notes 对 idle、ambiguous、有效和失效 HANDOFF、契约漂移逐一比较，JSON 仅多 notes 计数和命令，文本与启动均无标题和正文。
+    - M2: 清除后 JSON 完全恢复。stateless-continuity、session-role-identity 和 native-plugin-session-start 均通过。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 worktree-notes 对 idle、ambiguous、有效和失效 HANDOFF、契约漂移逐一比较，JSON 仅多 notes 计数和命令，文本与启动均无标题和正文。M2 清除后 JSON 完全恢复
+      - Scope check: 3.1 后仅修改 context、SessionStart、shift 测试和团队手册。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+## 4. 混合协作与可替代性
+
+- [x] 4.1 为异常显示可核实的执行事实与下一步
+  - Covers:
+    - D6
+    - keel-portable-task-execution / Distinguish project acceptance from an execution attempt
+  - Touch:
+    - src/core/workflow.js
+    - scripts/test_codex_host.js
+    - scripts/validation/agy.py
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: vertical-tdd
+    - M1: 用原 record 查询用量耗尽、模型不可用、宿主失联和未知结果。对照原 JSON 检查人工输出的角色、编号、已知原因及核查建议，重复查询后无新请求投递，原声明逐字节保留。
+    - M2 (regression): 回归：在隔离适配器上按先后两个已结束的 tick 显式派工，业务验收相同、记录各自独立。原生子任务的辅助输出无法替代正式回执。运行 codex-managed-host 与 agy-workflow-result。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:5008b1d4efaea96f2c821586d12bc9c9643403c30172dc4875ef4120f26dbae1 (keel 6.1.0)
+    - M1: Codex/AGY 替身的额度、模型、离线与 pending 均展示角色、原编号、已知原因和外部效果核查建议，JSON 相等，登记原件不变，未重发。
+    - M1.red: portable workflow result presents: missing reviewer-worker，blocked 只显示 turn-failed
+    - M1.green: Codex/AGY 替身的额度、模型、离线与 pending 均展示角色、原编号、已知原因和外部效果核查建议，JSON 相等，登记原件不变，未重发。
+    - M2: codex-managed-host 与 agy-workflow-result 通过。连续两笔相同验收不同 record 均有独立结果，错误 attemptId 未被接受。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 Codex/AGY 替身的额度、模型、离线与 pending 均展示角色、原编号、已知原因和外部效果核查建议，JSON 相等，登记原件不变，未重发。M2 codex-managed-host 与 agy-workflow-result 通过
+      - Scope check: 仅 workflow 人工输出、两个宿主场景和团队手册，diff --check 通过。
+      - Findings: none
+    - Blocker: none
+    - Reauthorizations: none
+
+- [x] 4.2 用同一项目验收两种宿主和移除适配后的结果
+  - Covers:
+    - D1
+    - D7
+    - keel-project-practices / Preserve project verification across hosts
+    - keel-surface-evolution-policy / Evaluate adapters against project outcomes / A native capability catches up
+  - Touch:
+    - plugins/keel/codex-hooks/scripts/session-start.js
+    - plugins/keel/codex-hooks/scripts/pretooluse-guard.js
+    - plugins/keel/codex-hooks/.codex-plugin/plugin.json
+    - scripts/validation/agy.py
+    - scripts/validation/shift.py
+    - scripts/validation/hosts.py
+    - scripts/validation/registry.py
+    - README.md
+    - README.zh-CN.md
+    - docs/cli-team.md
+    - docs/cli-team.zh-CN.md
+  - Verify:
+    - Strategy: characterization
+    - M1: 以任务 1.2 的项目为基线，在 Codex 和 AGY 的隔离启动投影中进入同角色，核实同一方法，保存与跨宿主查阅两份便条。检查实际项目脚本在两个入口和脱离 Keel 后均能发现同一缺陷、接受同一修正、产出相同验收字段。
+    - M2: 对照 1.1，记录各入口版本、原生覆盖、剩余项目语义、启动字节、额外宿主调用及可撤销部分。确认普通项目无新增宿主调用，投影通过未提升原生能力等级。运行 npm test 和 keel openspec validate portable-engineering-practices --strict。
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:9b5f453578720c40684e2cdeb36ef3a348ada29eae9cbb5c7fee8c6ea12dd22c (keel 6.1.0)
+    - M1: portable-project-check 通过。Codex 与 AGY 启动投影同基线双检出同指南，交叉提示两份便条且逐份读取；两者与无 Keel 路径均对 pending 退出 1、ready 退出 0，结果字节一致。
+    - M2: npm test -- --jobs 10 通过 baseline + 303 项（224 确定性、79 替身），严格规格校验通过。固定 6.1.0 基线到候选，无角色 context 245 B、启动 501 B 不变，带指南 context 245 到 342 B、两种启动 526 到 625 B，零新增宿主调用。仅投影，原生 manual。
+    - Review:
+      - Status: pass
+      - Acceptance check: M1 portable-project-check 通过。M2 npm test -- --jobs 10 通过 baseline + 303 项（224 确定性、79 替身），严格规格校验通过
+      - Scope check: 按重新记录的 4.2 范围检查两个 hook 副本及独立版本、测试诊断、指南、投影和注册。
+      - Findings: Resolved here: M2 复测确认初次全仓四处失败均修复，打包 109 项均被 Git 跟踪。
+    - Blocker: none
+    - Reauthorizations: 全仓验证发现独立 Codex hook 需按 docs/updating.md 同步脚本和版本，并拆分三处新测试的失败诊断。保持原 M1、M2 验收，重新执行。
+
+## Invalidates
+
+- I1: "recovering automatically" — README.md 产品方向。 Updated by: 1.1
+- I2: "从 usage 耗尽等异常自动续接" — README.zh-CN.md 产品方向。 Updated by: 1.1
+- I3: "Automatic cross-harness continuation remains in implementation" — README.md 对 #544 的引用。 Updated by: 1.1
+- I4: "跨宿主自动接续仍由" — README.zh-CN.md 对 #544 的引用。 Updated by: 1.1
+- I5: "This worktree has no bound role." — src/core/context.js 中未绑定时的指引。 Updated by: 2.1
+- I6: "keel role [--repo <path>] [--set <name>] [--json]" — bin/keel.js 和 src/core/role-state.js 的命令帮助。 Updated by: 2.1, 2.2
+
+## Expectation Coverage
+
+- E1: 工程资产由项目掌握，原生优先，减少重复适配时保留证据（D1）。 Covered by: 1.1, 4.2
+- E2: 同一项目方法可按需发现并独立验证（D4）。 Covered by: 1.2, 4.2
+- E3: 原生新会话可发现并核对正确角色、工作树和方法（D2）。 Covered by: 2.1, 2.2
+- E4: 同角色可共享方法，授权及托管执行端独立，旧记录兼容（D3）。 Covered by: 2.2
+- E5: 多份便条本地并存、精确清除、可核对漂移，不改变任务选择（D5）。 Covered by: 3.1, 3.2
+- E6: 人工、子代理和工作流混用，正常 tick 切换，异常仅提示（D6）。 Covered by: 4.1, 4.2
+- E7: 对比两个宿主与无 Keel 的工程结果，区分投影和实测（D7）。 Covered by: 4.2

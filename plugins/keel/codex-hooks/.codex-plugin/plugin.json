@@ -1,6 +1,6 @@
 {
   "name": "keel-hooks",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Keel session context and write guard for Codex.",
   "author": {
     "name": "TanglmChris",

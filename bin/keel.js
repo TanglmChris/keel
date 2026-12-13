@@ -95,21 +95,29 @@ Usage:
   keel gate change-close [repo] [--change name] --action sync|archive [--base git-ref] [--json]
   keel guard start|status|clear [repo] [--change name] [--task id] [--force] [--json]
   keel lenses list|add [name] [repo] [--force]
-  keel role [--repo <path>] [--set <name>] [--json]     (worktree identity)
+  keel note check | save --title <title> | list | show <id> | clear <id> [--json]
+  keel role [--repo <path>] [--set <name> | --share <name> | --expect <name>] [--json]     (worktree identity)
   keel triage [repo] [--labels <l1,l2>] [--issue <n>] [--json]
   keel agents [name] [--repo path] [--json]   (external model CLIs, read on demand; Keel launches none)
   keel feedback "<one sentence>" [--command <cmd>] [--output-file <file>] [--expected <t>] [--repro <t>] [--impact <t>] [--doctor] [--create [--confirmed]]   (draft a redacted issue for Keel; creates nothing without --create)
+  keel branches inventory [repo] [--json]   review cached branch tips and worktrees without fetching
   keel branches [repo] [--role <role>] [--json]   (a role's merged task branches, with their sha; fetches and deletes nothing)
   keel branches prune [repo] [--role <role>] [--json]   (delete them, local and remote, under authorize: delete-branch:merged; exit 3 without it)
   keel lock list [--repo <path>] [--json]               (Git branch locks as last fetched)
   keel lock acquire|release --branch <b> [--break <reason>] [--push]   (a branch lock kept on the remote; device-sync)
-  keel worktrees [--repo <path>] [--issues <file>] [--json] (read-only worktree overview)
+  keel worktrees [--repo <path>] [--issues <file>] [--role <name>] [--json] (read-only worktree overview)
   keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
-  keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
+  keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--generation <n>] [--json]
   keel workflow result [--repo <path>] --role <role> --record <attempt-id> [--observe] [--json]
+  keel workflow goal --help                          (track repository delivery targets and alerts)
+  keel protocol --help                               (coordinate reviewed worktree protocol upgrades)
+  keel change --help                                 (review or retire superseded OpenSpec changes)
   keel codex refresh-hooks                           (reload shared settings only for stale hooks)
   keel codex skill [name]                            (list or read current skills in an open session)
+  keel codex reset|retire [--repo <path>] --role <name> [--confirm <digest>] [--json]   (preview first)
+  keel codex doctor [--repo <path>] --role <name> [--thread <id>] [--generation <n>] [--json]   (read-only, no resume)
+  keel codex adopt [--repo <path>] --role <name> --thread <id> --generation <n> [--confirm <digest>] [--json]
   keel codex list [--repo <path>] [--json]             (read local managed role registrations offline)
   keel codex status|start|deliver|handover|recover|result|capabilities|view [--repo <path>] [--role <role>] [--socket <path>] [--json]   (managed Codex roles; explicit host identity)
   keel codex status [--repo <path>] --role <role> --record <id> [--json]   (read the durable delivery receipt locally)
@@ -3306,6 +3314,22 @@ function runAction(options) {
   }
 
   if (options.action === "openspec") {
+    const [openSpecAction, ...openSpecFlags] = options.openspecArgs;
+    if (openSpecAction === "archive" &&
+        !openSpecFlags.some(flag => flag === "--store" || flag.startsWith("--store="))) {
+      const name = openSpecFlags.find(flag => !flag.startsWith("-"));
+      const retirements = require("../src/core/change-retirement").decisions(process.cwd());
+      const retirement = retirements.get(name);
+      if (retirement) {
+        process.stderr.write(`keel: change ${name} is ${retirement.state}; see keel change status\n`);
+        return 1;
+      }
+      if (!name && [...retirements.keys()].some(change =>
+        fs.existsSync(path.join(process.cwd(), "openspec", "changes", change)))) {
+        process.stderr.write("keel: name an active change explicitly; this checkout also contains retired changes\n");
+        return 1;
+      }
+    }
     const openspec = findOpenSpecCommand();
     if (!openspec) {
       process.stderr.write(
@@ -3379,6 +3403,9 @@ function runAction(options) {
     process.stdout.write(
       options.json ? `${JSON.stringify(result, null, 2)}\n` : renderGate(result)
     );
+    if (options.gateStage === "change-close" && result.status === "pass" && !options.json) {
+      process.stdout.write("Review temporary branches and worktrees with `keel branches inventory`. Keep long-lived branches under branches.keep.\n");
+    }
     if (result.status === "pass") return 0;
     if (result.status === "needs-review") return 4;
     return 3;
@@ -3586,6 +3613,9 @@ function main() {
     process.stderr.write(`keel ${action}: retired. Use native session controls and explicit workflow delivery.\n`);
     return 2;
   }
+  if (action === "note") return require("../src/core/worktree-notes").run(process.argv.slice(3));
+  if (action === "protocol") return require("../src/core/protocol-upgrade").run(process.argv.slice(3));
+  if (action === "change") return require("../src/core/change-retirement").run(process.argv.slice(3));
   if (process.argv[2] === "role") {
     return require("../src/core/role-state").runRole(process.argv.slice(3));
   }

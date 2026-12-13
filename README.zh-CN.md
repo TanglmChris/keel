@@ -2,7 +2,7 @@
 
 [English](README.md) | **中文**
 
-> 面向 AI 编码 agent 的执行与协作，支持 Claude Code、Codex、OpenCode、DSH 和 AGY。
+> 把工程方法、工具和验收标准留在项目里，让使用 Codex、Claude Code 或 AGY 的团队都能核验同一份交付物。
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/node-%3E%3D22.20.0-brightgreen.svg)
@@ -10,7 +10,23 @@
 
 ## Keel 是做什么的
 
-Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主的原生能力承担，Keel 提供共享的任务协调和证据查询命令。
+先在项目根目录运行 `keel role` 核对职责，用 `keel worktrees` 找到检出，再用 `keel context` 查看任务和下一步。打开仓内项目指南，按相同标准检查交付物。团队把方法、脚本、验收说明和成果保存在 Git，移除 Keel 后仍能直接运行检查。托管登记和执行回执保存在本机，需独立保管。
+
+### 开发版工作树与交接
+
+可用 `keel worktrees --role review` 找候选，用 `keel role --expect review` 核对。手动切换见[团队指南](docs/cli-team.zh-CN.md)。
+
+`keel role --share review` 让未绑定检出共享已有角色的职责和方法。角色限定授权、任务归属和托管执行仍留在原检出。
+
+换会话前运行 `keel note check` 核对本地改动、上游和任务状态。用 `printf '先等试点确认，再重构' | keel note save --title 试点` 保存决定。用 `keel note list` 和 `keel note show <id>` 复核分支、基线或角色变化。仅 `keel note clear <id>` 清除该份。便条保存在工作树私有 Git 目录，独立于提交和旧 shift。删除工作树前先复制需要的内容。
+
+交付后用 `keel branches inventory` 只读盘点。清理联网远端前需由 `gh` 核实 GitHub 开放 PR，核验失败时拒绝删除。
+
+用 `keel protocol status` 查看整仓工作树的共享协议升级状态。执行 `keel protocol apply` 应用维护者审阅过的补丁。
+
+用 `keel change status` 查看活动和已被取代的 OpenSpec 变更。负责人可显式确认退役，保留原合同和证据。
+
+用 `keel codex doctor --role worker` 只读核对已登记角色。对已核验、自有且空闲的托管角色，用 `keel codex reset --role worker` 预览干净换代，或用 `keel codex retire --role worker` 预览退休。检查端点、工作树和代次，确认后在同一命令追加 `--confirm <digest>`。待核回执或队列未清空时暂停。前台接任须单独审批。用 `keel codex adopt --role worker --thread <id> --generation <n>` 预览并确认准确方案。接任后派工必须带当前代次。
 
 ### 派工与查询投递
 
@@ -23,11 +39,9 @@ Keel 让团队按角色派工、查询进度和核验结果。执行由各宿主
 
 ### 产品方向
 
-[#535](https://github.com/TanglmChris/keel/issues/535) 定下的目标是在 tick 边界切换宿主和模型，
-并在已配置的权限和预算内从 usage 耗尽等异常自动续接。普通任务默认轻量，高风险任务加强检查，
-OpenSpec 成为可选工作流之一。上面的任务查询已经发布。
-跨宿主自动接续仍由 [#544](https://github.com/TanglmChris/keel/issues/544) 实施。
-在途任务继续遵守原有契约。
+以上查询已发布。日常工作可用 Lite，Full 继续使用下述 OpenSpec 流程。[#625](https://github.com/TanglmChris/keel/issues/625) 的目标是跨宿主复用项目方法和验收。宿主负责会话和模型，人工会话、原生子代理和托管执行都可提交证据。
+
+正常切换在上一 tick 结束后由调用方决定，新尝试使用独立编号。遇到额度耗尽、模型不可用或结果不明，先查原回执和实际效果，由负责人决定下一步。Keel 不自动续派。目录切换后的规则重载和写入范围需手动核对（manual）。
 
 ### 当前的 OpenSpec 执行流程
 
@@ -805,6 +819,7 @@ keel agents [name] [--json]
 keel agents brief <name> --mode helper|implementation --dir <path> --out <file>
 
 # 本角色已合入的任务分支：列出分支和 sha；不 fetch，也不删除
+keel branches inventory [repo] [--json]
 keel branches [repo] [--role <role>] [--json]
 keel branches prune [repo] [--role <role>] [--json]   # 声明 authorize: delete-branch:merged 后才删除
 

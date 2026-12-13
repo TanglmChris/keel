@@ -238,13 +238,17 @@ test('managed CLI lifecycle, explicit delivery and frame boundaries',async()=>{
  assert.equal(JSON.parse(started.out).role,'test-role');
  const again=await run(['--socket',sock,'--repo',dir,'--role','test-role'],'start');assert.notEqual(again.code,0);assert.match(again.err,/already|exists/);
  const own=await run(['--repo',dir,'--role','test-role','--json']);assert.equal(own.code,0,own.err);
-  assert.deepEqual(requestDetails.find(x=>x.method==='thread/name/set')?.params,{threadId:'fixture-thread-1',name:'test-role'},'successful start must persist its original identity through native naming');
+  const initialName = requestDetails.find(x=>x.method==='thread/name/set')?.params;
+  assert.equal(initialName?.threadId, 'fixture-thread-1');
+  assert.match(initialName?.name, /^test-role · G0 · \d{8}-\d{4} UTC$/);
  assert.equal(requests.filter(x=>x==='thread/start').length,1);
  const message=['--repo',dir,'--role','test-role','--record','fixture-record','--text','Run keel chat unread','--json'];
  const sent=await run(message,'deliver');assert.equal(sent.code,0,sent.err);
  const duplicate=await run(message,'deliver');assert.equal(duplicate.code,0,duplicate.err);assert.equal(requests.filter(x=>x==='turn/start').length,1);
  active=true;const waiting=await run(['--repo',dir,'--role','test-role','--note','finish fixture','--json'],'handover');assert.equal(waiting.code,0,waiting.err);assert.equal(JSON.parse(waiting.out).state,'waiting');assert.equal(serial,1);
- active=false;const handed=await run(['--repo',dir,'--role','test-role','--note','finish fixture','--json'],'handover');assert.equal(handed.code,0,handed.err);assert.equal(serial,2);assert.ok(requestDetails.some(x=>x.method==='thread/name/set'&&x.params.threadId==='fixture-thread-2'&&x.params.name==='test-role'),'successor must be persisted before handover succeeds');
+ active=false;const handed=await run(['--repo',dir,'--role','test-role','--note','finish fixture','--json'],'handover');assert.equal(handed.code,0,handed.err);assert.equal(serial,2);
+ const nextName = requestDetails.find(x=>x.method==='thread/name/set'&&x.params.threadId==='fixture-thread-2')?.params.name;
+ assert.match(nextName, /^test-role · [a-f0-9]{10} · \d{8}-\d{4} UTC$/);
  const receiptFile=path.join(dir,'.git/keel-chat/codex-roles/test-role.json');
  const receiptArgs=['--repo',dir,'--role','test-role','--json'];
  const inspectReceipt=async record=>{
@@ -403,9 +407,17 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
   let buf=Buffer.alloc(0), experimentalApi=false;s.on('end',()=>{for(const t of threads.values()){t.loaded=false;t.reviewer=t.savedReviewer;}});
   s.on('data',chunk=>{buf=Buffer.concat([buf,chunk]);while(buf.length>=6){let n=buf[1]&127,off=2;if(n===126){if(buf.length<8)return;n=buf.readUInt16BE(2);off=4;}else if(n===127){if(buf.length<14)return;n=Number(buf.readBigUInt64BE(2));off=10;}if(buf.length<off+4+n)return;const mask=buf.subarray(off,off+4),data=Buffer.from(buf.subarray(off+4,off+4+n));buf=buf.subarray(off+4+n);for(let i=0;i<data.length;i++)data[i]^=mask[i%4];const x=JSON.parse(data);requests.push(x);if(!x.id)continue;
    let result={},error;const p=x.params||{};let t=threads.get(p.threadId);
-   const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,status:{type:t.status||(t.loaded?'idle':'notLoaded'),activeFlags:t.activeFlags}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
+   const reply=()=>({thread:{id:t.id,cwd:t.cwd||dir,name:t.name,createdAt:Date.UTC(2026,11,13,8,24)/1000,status:{type:t.status||(t.loaded?'idle':'notLoaded'),activeFlags:t.activeFlags}},approvalsReviewer:mismatch?'user':t.reviewer,approvalPolicy:'on-request',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}});
    if(x.method==='initialize'){experimentalApi=p.capabilities?.experimentalApi===true;result={userAgent:userAgent()};}
    else if(x.method==='thread/start'){t={id:'reviewer-'+ ++serial,cwd:p.cwd,reviewer:p.approvalsReviewer||'user',savedReviewer:'user',loaded:true};threads.set(t.id,t);result=reply();}
+   else if(x.method==='thread/list'){
+    const candidate=threads.get(p.includedThreadIds?.[0]);
+    result={data:candidate && !candidate.foreign && p.currentAccountOnly && (candidate.status==='archived')===p.archived
+      ? [{id:candidate.id}] : [],nextCursor:null};
+   }
+   else if(x.method==='thread/read' && t.omitPolicy)result={thread:reply().thread};
+   else if(x.method==='thread/queue/list')result={data:t.queue||[],nextCursor:null};
+   else if(x.method==='thread/goal/get')result={goal:t.goal||null};
    else if(x.method==='thread/turns/list')result={data:t.turns || [],nextCursor:null};
    else if(x.method==='thread/backgroundTerminals/list'){
     t.onBackgroundTerminals?.();
@@ -413,7 +425,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
     else result=t.backgroundTerminals ?? {data:[],nextCursor:null};
    }
    else if(x.method==='thread/items/list')result={data:t.items || [],nextCursor:null};
-   else if(x.method==='thread/name/set'){}
+   else if(x.method==='thread/name/set'){t.name=p.name;}
    else if(x.method==='thread/settings/update'){if(rejectPersistence)error={message:'native reviewer persistence rejected'};else t.savedReviewer=t.reviewer=p.approvalsReviewer;}
    else if(x.method==='thread/read')result=reply();
    else if(x.method==='thread/resume'){if(p.runtimeWorkspaceRoots!==undefined&&!experimentalApi)error={message:'thread/resume.runtimeWorkspaceRoots requires experimentalApi capability'};else if(t.resumeError)error={message:t.resumeError};else {t.loaded=true;t.cwd=p.cwd||t.cwd;t.reviewer=p.approvalsReviewer||t.savedReviewer;result=reply();if(t.longHistory && !p.excludeTurns)result.thread.turns=[{text:"x".repeat(16*1024*1024)}];if(t.wrongResumeCwd)result.thread.cwd='/wrong-resumed-cwd';}}
@@ -434,7 +446,7 @@ async function reviewerHost({onTurnStart,onFinalItems,userAgent=()=>'native-revi
   }});
  });
  await new Promise(r=>server.listen(sock,r));
- return {dir,sock,requests,threads,turnReviewers,dropStartReply:()=>{dropStartReply=true;},rejectPersistence:()=>{rejectPersistence=true;},mismatch:()=>{mismatch=true;},args:(reviewer='auto_review')=>['--socket',sock,'--repo',dir,'--role','reviewer-worker','--approvals-reviewer',reviewer,'--json'],close:async()=>{peers.forEach(p=>p.destroy());await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}};
+ return {dir,sock,requests,threads,turnReviewers,dropStartReply:()=>{dropStartReply=true;},rejectPersistence:()=>{rejectPersistence=true;},allowPersistence:()=>{rejectPersistence=false;},mismatch:()=>{mismatch=true;},args:(reviewer='auto_review')=>['--socket',sock,'--repo',dir,'--role','reviewer-worker','--approvals-reviewer',reviewer,'--json'],close:async()=>{peers.forEach(p=>p.destroy());await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
 test('workflow result delivery enrolls only a new external attempt', async () => {
@@ -507,6 +519,229 @@ async function workflowResultFixture(t, options) {
   };
   return {host, native, thread, registry, deliver, read};
 }
+
+test('role doctor inspects health without activation', async t => {
+  const {host, native, registry} = await workflowResultFixture(t);
+  const role = 'reviewer-worker';
+  const args = ['--repo', host.dir, '--role', role, '--json'];
+  const check = async state => {
+    const bytes = fs.readFileSync(registry);
+    const cursor = host.requests.length;
+    const call = await run(args, 'doctor');
+    assert.equal(call.code, 0, call.err);
+    assert.equal(JSON.parse(call.out).state, state, call.out);
+    assert.deepEqual(fs.readFileSync(registry), bytes);
+    assert.ok(host.requests.slice(cursor).every(x => ['initialize','initialized','thread/read','thread/list',
+      'thread/turns/list','thread/queue/list','thread/goal/get','thread/backgroundTerminals/list'].includes(x.method)));
+  };
+  const original = fs.readFileSync(registry);
+  const change = fields => fs.writeFileSync(registry, JSON.stringify({...JSON.parse(original), ...fields}));
+  for (const state of ['idle', 'active', 'notLoaded', 'archived']) {
+    native.status = state;
+    await check(state);
+  }
+  native.status = 'idle';
+  native.queue = [{}]; await check('queued'); native.queue = [];
+  native.goal = {}; await check('goal'); native.goal = null;
+  native.backgroundTerminals = {data:[{}]}; await check('background'); delete native.backgroundTerminals;
+  change({deliveries: {pending: {state:'pending'}}}); await check('pending');
+  change({role:'wrong'}); await check('conflict');
+  change({state:'retired'}); await check('retired');
+  change({socket:host.sock+'.missing'}); await check('unreachable');
+  change({});
+  native.cwd = host.dir + '/wrong'; await check('identity-drift'); delete native.cwd;
+  host.mismatch(); await check('policy-drift');
+});
+
+test('role adoption confirms an exact foreground successor and fences old callers', async t => {
+  const {host, native, thread, registry, deliver, read} = await workflowResultFixture(t);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const historic = 'old-attempt';
+  assert.equal((await deliver(historic, '--expect-result')).code, 0);
+  native.status = 'idle';
+  native.turns = [{id:'reviewer-turn-1', status:'completed'}];
+  native.items = [{turnId:'reviewer-turn-1', item:{type:'agentMessage', phase:'final_answer',
+    text:JSON.stringify({attemptId:historic, result:'old evidence'})}}];
+  const target = 'chosen-frontend';
+  const foreground = {...native, id:target, turns:[{id:'front-turn',status:'completed'}], items:[]};
+  host.threads.set(target, foreground);
+  const original = fs.readFileSync(registry);
+  const doctor = (...checks) => run([...args, ...checks], 'doctor');
+  const adopt = (...checks) => run([...args, '--thread', target, '--generation', '0', ...checks], 'adopt');
+  const start = host.requests.length;
+  const observed = await doctor('--thread', thread, '--generation', '0');
+  assert.equal(observed.code, 0, observed.err);
+  assert.equal(JSON.parse(observed.out).matches.thread, true);
+  assert.equal(JSON.parse(observed.out).matches.generation, true);
+  assert.equal(JSON.parse((await doctor('--thread', target, '--generation', '1')).out).matches.thread, false);
+  assert.ok(!host.requests.slice(start).some(x => x.method === 'thread/resume'));
+  const preview = await adopt();
+  assert.equal(preview.code, 0, preview.err);
+  const token = JSON.parse(preview.out).confirm;
+  foreground.status = 'active';
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.status = 'idle';
+  foreground.cwd = host.dir + '/other';
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.cwd = native.cwd;
+  foreground.foreign = true;
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.foreign = false;
+  foreground.reviewer = foreground.savedReviewer = native.reviewer === 'user' ? 'auto_review' : 'user';
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  foreground.reviewer = foreground.savedReviewer = native.reviewer;
+  assert.deepEqual(fs.readFileSync(registry), original);
+  const before = host.requests.length;
+  const accepted = await adopt('--confirm', token);
+  assert.equal(accepted.code, 0, accepted.err);
+  assert.equal(JSON.parse(accepted.out).thread, target);
+  assert.ok(!host.requests.slice(before).some(x =>
+    ['thread/start','thread/name/set','thread/settings/update','turn/start'].includes(x.method)));
+  assert.notEqual((await adopt('--confirm', token)).code, 0);
+  assert.equal(JSON.parse((await doctor('--thread', target, '--generation', '1')).out).matches.generation, true);
+  assert.match((await run([...args, '--note', 'must not replace adopted thread'], 'handover')).err, /separate successor authorization/);
+  assert.equal((await read(historic)).resultObservation.state, 'available');
+  const dispatch = (...flags) => run(['deliver', ...args, '--record', 'new-attempt', '--text', 'Work', ...flags], 'workflow');
+  const turnCount = host.turnReviewers.length;
+  assert.equal(JSON.parse((await dispatch()).out).submission.reason, 'generation-required');
+  assert.equal(JSON.parse((await dispatch('--generation', '0')).out).submission.reason, 'generation-mismatch');
+  assert.notEqual((await deliver('old-caller', '--generation', '0')).code, 0);
+  assert.equal(host.turnReviewers.length, turnCount);
+  assert.equal(JSON.parse((await dispatch('--generation', '1')).out).submission.state, 'acknowledged');
+  assert.equal(host.requests.filter(x => x.method === 'turn/start').at(-1).params.threadId, target);
+});
+
+test('new Codex generations have stable UTC titles without renaming on recovery', async t => {
+  const {host, native, thread} = await workflowResultFixture(t);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  assert.equal(native.name, 'reviewer-worker · G0 · 20261213-0824 UTC');
+  let source = thread;
+  for (const generation of [1, 2]) {
+    host.threads.get(source).status = 'idle';
+    const preview = await run(args, 'reset');
+    assert.equal(preview.code, 0, preview.err);
+    const confirmation = await run([...args, '--confirm', JSON.parse(preview.out).confirm], 'reset');
+    assert.equal(confirmation.code, 0, confirmation.err);
+    source = JSON.parse(confirmation.out).thread;
+    assert.equal(host.threads.get(source).name, `reviewer-worker · G${generation} · 20261213-0824 UTC`);
+  }
+  const current = host.threads.get(source);
+  current.name = 'operator title';
+  current.status = undefined;
+  current.loaded = false;
+  const recovered = await run(args, 'recover');
+  assert.equal(recovered.code, 0, recovered.err);
+  assert.equal(current.name, 'operator title');
+});
+
+test('role generation fences concurrent changes, preserves results and retires', async t => {
+  const {host, native, registry, deliver, read} = await workflowResultFixture(t);
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const call = (action, token) => run([...args, ...(token ? ['--confirm', token] : [])], action);
+  const record = () => JSON.parse(fs.readFileSync(registry));
+  const put = entry => fs.writeFileSync(registry, JSON.stringify(entry));
+  const id = 'finished-01';
+  assert.equal((await deliver(id, '--expect-result')).code, 0);
+  native.status = 'idle';
+  native.turns = [{id:'reviewer-turn-1', status:'completed'}];
+  native.items = [{turnId:'reviewer-turn-1', item:{type:'agentMessage',phase:'final_answer',
+    text:JSON.stringify({attemptId:id,result:'checked'})}}];
+  native.omitPolicy = true;
+  const cursor = host.requests.length;
+  const original = record();
+  const preview = await call('reset');
+  assert.equal(preview.code, 0, preview.err);
+  assert.equal(host.requests.slice(cursor).some(x => x.method === 'thread/resume'), false);
+  assert.match(JSON.parse(preview.out).policyCheck, /excludeTurns/);
+  const token = JSON.parse(preview.out).confirm;
+  assert.match(token, /^[0-9a-f]{64}$/);
+  assert.equal(host.threads.size, 1);
+  put({...original, registration:{plan:'frontend'}});
+  assert.notEqual((await call('reset', token)).code, 0);
+  put({...original, note:'other'});
+  assert.notEqual((await call('reset', token)).code, 0);
+  put(original);
+  native.queue = [{}];
+  assert.notEqual((await call('reset', token)).code, 0);
+  native.queue = [];
+  assert.equal(host.threads.size, 1);
+  const current = JSON.parse((await call('reset')).out).confirm;
+  const races = await Promise.all([call('reset',current),call('reset',current)]);
+  assert.equal(races.filter(x => x.code === 0).length, 1, JSON.stringify(races));
+  assert.equal(host.threads.size, 2);
+  const next = record();
+  assert.equal(next.generation, 1);
+  assert.notEqual(next.thread, original.thread);
+  assert.equal(next.socket, original.socket);
+  assert.equal(next.approvalsReviewer, original.approvalsReviewer);
+  assert.deepEqual(next.deliveries, original.deliveries);
+  assert.equal((await read(id)).resultObservation.text, 'checked');
+  assert.equal(host.turnReviewers.length, 1);
+  const portable = async record => {
+    const response = await run(['deliver', ...args, '--record', record, '--text', 'test'], 'workflow');
+    assert.equal(response.code, 0, response.err);
+    return JSON.parse(response.out).submission;
+  };
+  assert.deepEqual(await portable(id), {state:'refused', reason:'historical-attempt'});
+  const duplicate = await deliver(id, '--expect-result');
+  assert.notEqual(duplicate.code, 0);
+  assert.equal(host.turnReviewers.length, 1);
+  const fresh = host.threads.get(next.thread);
+  fresh.status = 'idle';
+  assert.equal((await deliver('new-02', '--expect-result')).code, 0);
+  fresh.turns = [{id:'reviewer-turn-2',status:'completed'}];
+  assert.equal(host.turnReviewers.length, 2);
+  const retire = JSON.parse((await call('retire')).out);
+  assert.equal((await call('retire', retire.confirm)).code, 0);
+  assert.equal(record().state, 'retired');
+  assert.deepEqual(await portable('third'), {state:'refused', reason:'role-retired'});
+  assert.notEqual((await deliver('third')).code, 0);
+  assert.equal((await read(id)).resultObservation.text,'checked');
+  const historical = await run(['result', ...args, '--record', id], 'workflow');
+  assert.equal(JSON.parse(historical.out).result.text, 'checked');
+  assert.equal(JSON.parse((await call('doctor')).out).state,'retired');
+  assert.equal(host.turnReviewers.length, 2);
+});
+
+test('role generation recovers only the exact journaled successor', async t => {
+  const {host, native, registry, deliver} = await workflowResultFixture(t);
+  native.status = 'idle';
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const plan = JSON.parse((await run(args, 'reset')).out);
+  host.rejectPersistence();
+  const failed = await run([...args,'--confirm',plan.confirm], 'reset');
+  assert.notEqual(failed.code, 0);
+  const pending = JSON.parse(fs.readFileSync(registry));
+  assert.ok(pending.generationChange.successor);
+  assert.notEqual((await deliver('during-change')).code, 0);
+  assert.equal(host.turnReviewers.length, 0);
+  host.allowPersistence();
+  const drift = await run([...args,'--confirm',plan.confirm], 'reset');
+  assert.notEqual(drift.code, 0);
+  assert.match(drift.err, /policy mismatch/);
+  // An independent owner restores the previously approved native policy.
+  const staged = host.threads.get(pending.generationChange.successor);
+  staged.savedReviewer = staged.reviewer = 'auto_review';
+  staged.status = 'idle';
+  const recovered = await run([...args,'--confirm',plan.confirm], 'reset');
+  assert.equal(recovered.code, 0, recovered.err);
+  assert.equal(JSON.parse(fs.readFileSync(registry)).thread,pending.generationChange.successor);
+  assert.equal(host.threads.size,2);
+});
+
+test('role generation refuses an unconfirmed successor after lost start', async t => {
+  const {host, native, registry, deliver} = await workflowResultFixture(t);
+  native.status = 'idle';
+  const args = ['--repo', host.dir, '--role', 'reviewer-worker', '--json'];
+  const {confirm} = JSON.parse((await run(args, 'reset')).out);
+  const record = JSON.parse(fs.readFileSync(registry));
+  fs.writeFileSync(registry, JSON.stringify({...record, generationChange:{confirm}}));
+  const attempt = await run([...args,'--confirm',confirm], 'reset');
+  assert.notEqual(attempt.code, 0);
+  assert.equal(JSON.parse(attempt.out).state, 'transition-pending');
+  assert.notEqual((await deliver('held')).code, 0);
+  assert.equal(host.threads.size, 1);
+});
 
 test('workflow result read distinguishes native evidence from delivery', async t => {
   let loseReply = false;
@@ -587,13 +822,23 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(await read(), available);
   assert.deepEqual(await read(), available);
   native.turns = [{id: turn, status: 'failed', error: {codexErrorInfo: 'usageLimitExceeded'}}];
+  async function checkAdvice(repo, observation) {
+    const result = await run(['result', '--repo', repo, '--role', role, '--record', id], 'workflow');
+    assert.equal(result.code, 0, result.err);
+    for (const value of [role, id, observation.execution.reason, observation.result.reason,
+      'original receipt', 'external effects'].filter(Boolean)) {
+      assert.ok(result.out.includes(value), `missing ${value}: ${result.out}`);
+    }
+  }
   const limited = await read();
+  await checkAdvice(host.dir, limited);
   assert.deepEqual(limited.delivery, {state: 'acknowledged'});
   assert.deepEqual(limited.execution, {state: 'blocked', reason: 'resource-exhausted'});
   assert.equal(limited.result.state, 'unavailable');
 
   native.turns = [{id: turn, status: 'failed', error: {codexErrorInfo: 'modelNotFound'}}];
   const unavailableModel = await read();
+  await checkAdvice(host.dir, unavailableModel);
   assert.deepEqual(unavailableModel.delivery, {state: 'acknowledged'});
   assert.deepEqual(unavailableModel.execution, {state: 'failed', reason: 'model-unavailable'},
     'native model unavailability');
@@ -622,6 +867,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.equal(host.requests.length, beforeConflict);
   fs.unlinkSync(host.sock);
   const offline = await read();
+  await checkAdvice(host.dir, offline);
   assert.deepEqual(offline.delivery, {state: 'acknowledged'});
   assert.deepEqual(offline.execution, {state: 'unknown'});
   assert.equal(offline.result.state, 'unknown');
@@ -657,6 +903,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(denied.result, {state: 'unavailable', reason: 'permission-blocked'});
   const pending = save({state: 'pending'});
   const uncertain = await read(agy);
+  await checkAdvice(agy, uncertain);
   assert.deepEqual(uncertain.delivery, {state: 'unknown'});
   assert.deepEqual(uncertain.execution, {state: 'unknown'});
   assert.deepEqual(uncertain.result, {state: 'unknown', reason: 'submission-unknown'});
@@ -757,6 +1004,23 @@ test('portable workflow delivery uses the managed Codex role and original claim'
   assert.equal(turns().length, 0);
   native.status = 'idle';
   assert.deepEqual(await submit(), {state: 'acknowledged'});
+  assert.deepEqual(await submit(), {state: 'acknowledged'});
+  assert.equal(turns().length, 1);
+  const git = (...args) => require('node:child_process').execFileSync('git', ['-C', host.dir, ...args]);
+  git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty');
+  const shared = path.join(host.dir, 'shared');
+  git('worktree', 'add', '-q', '--detach', shared);
+  const target = ['--repo', shared, '--role', 'reviewer-worker'];
+  const share = await run(['--repo', shared, '--share', 'reviewer-worker'], 'role');
+  assert.equal(share.code, 0, share.err);
+  const saved = fs.readFileSync(registry);
+  for (const attempt of [await run(target, 'start'),
+      await run(['deliver', ...target, '--record', id, '--text', 'Review once'], 'workflow'),
+      await run(['result', ...target, '--record', id], 'workflow')]) {
+    assert.notEqual(attempt.code, 0);
+    assert.match(attempt.err, /shared checkout/i);
+  }
+  assert.deepEqual(fs.readFileSync(registry), saved);
   assert.deepEqual(await submit(), {state: 'acknowledged'});
   assert.equal(turns().length, 1);
   assert.match(turns()[0].params.input[0].text, /"attemptId":"portable-dispatch.a1"/);

@@ -1336,6 +1336,63 @@ RESIDENT_SESSION_START_REQUIRED = (
 )
 
 
+def validate_portable_project_scenario() -> int:
+    """Two hook envelopes, two checkouts, one plain project check."""
+    from validation.common import mailbox_repository, chat_worktree, chat_environment
+
+    with tempfile.TemporaryDirectory(prefix="keel-portable-") as raw:
+        base = Path(raw)
+        root = mailbox_repository(base / "project")
+        write_text(root / "openspec/specs/.keep", "")
+        write_text(root / "keel/roles/review.md", "Run sh check.sh and report the exit code.\n")
+        write_text(root / "check.sh", "grep -Fxq ready result.txt\n")
+        write_text(root / "result.txt", "pending\n")
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "baseline"], cwd=root, check=True)
+        env = chat_environment()
+        cli = f'node "{ROOT / "bin/keel.js"}"'
+
+        def project(tree, host):
+            event = {"hookEventName" if host == "agy" else "hook_event_name": "SessionStart",
+                     "source": "startup", "cwd": str(tree)}
+            result = run_session_start_hook(tree, event, keel_cli=cli)
+            if host == "agy":
+                return json.loads(result.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            return session_start_context(result) or ""
+
+        def verify(tree):
+            codes = []
+            for value in ("pending", "ready"):
+                write_text(tree / "result.txt", value+"\n")
+                codes.append(subprocess.run(["sh", "check.sh"], cwd=tree, env={"PATH": os.defpath}).returncode)
+            return codes, (tree / "result.txt").read_bytes()
+
+        trees = [chat_worktree(root, base / host) for host in ("codex", "agy")]
+        assert len({subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=t) for t in [root, *trees]}) == 1
+        for tree, flag in zip(trees, ("--set", "--share")):
+            run_keel(tree, "role", flag, "review", env=env).check_returncode()
+        for tree, host, other in zip(trees, ("codex", "agy"), ("agy", "codex")):
+            prompt = project(tree, host)
+            assert "keel/roles/review.md" in prompt and str(tree) in prompt
+            assert "Run sh check.sh" not in prompt
+            assert "sh check.sh" in (tree / "keel/roles/review.md").read_text()
+            ids = []
+            for title in ("first", "second"):
+                saved = subprocess.run(["node", str(ROOT / "bin/keel.js"), "note", "save",
+                                        "--title", title, "--json"], cwd=tree, env=env, check=True,
+                                       capture_output=True, input=host + title, text=True)
+                ids.append(json.loads(saved.stdout)["id"])
+            next_prompt = project(tree, other)
+            assert "Local notes (2)" in next_prompt and host + "first" not in next_prompt
+            for key, title in zip(ids, ("first", "second")):
+                assert json.loads(run_keel(tree, "note", "show", key, "--json", env=env).stdout)["body"] == host + title
+            assert verify(tree) == ([1, 0], b"ready\n")
+            report(f"{host} projection {len(prompt.encode())} B, {other} with two notes {len(next_prompt.encode())} B")
+        assert verify(root) == ([1, 0], b"ready\n")
+    report("portable-project-check passed (projection only, no native sessions).")
+    return 0
+
+
 def validate_native_plugin_session_start_scenario() -> int:
     real_cli = f'node "{ROOT / "bin/keel.js"}"'
     codex_event = {"hook_event_name": "SessionStart", "source": "startup"}
@@ -2147,6 +2204,10 @@ def validate_runtime_version_drift_scenario() -> int:
             extra_env={"CLAUDE_PLUGIN_ROOT": ""},
         )
         degraded_context = session_start_context(degraded) or ""
+        for text in (degraded_context, session_start_message(degraded) or ""):
+            if "plugin undiscovered, not compared" not in text:
+                report(f"runtime-version-drift missing plugin manifest went unreported: {text!r}")
+                return 1
         if degraded.returncode != 0:
             report(
                 "runtime-version-drift an unreadable plugin manifest stopped "
@@ -2162,6 +2223,34 @@ def validate_runtime_version_drift_scenario() -> int:
                     f"{degraded_context!r}"
                 )
                 return 1
+
+        standalone = tmp / "standalone-hooks"
+        shutil.copytree(ROOT / PLUGIN_ROOT / "codex-hooks", standalone)
+        protocol = repo / "AGENTS.md"
+        cli = fake_keel_cli(tmp / "standalone-cli.js", "6.1.0")
+        for source in ("startup", "compact"):
+            for version in ("6.0.0", "6.1.0"):
+                write_text(protocol, f"<!-- keel:start version={version} -->\n<!-- keel:end -->\n")
+                result = run_session_start_hook(
+                    repo, {**codex_event, "source": source},
+                    keel_cli=cli, plugin_root=standalone,
+                )
+                if result.returncode:
+                    report(f"runtime-version-drift standalone hook failed on {source}: {result.stderr}")
+                    return 1
+                for text in (session_start_context(result) or "", session_start_message(result) or ""):
+                    if version == "6.1.0":
+                        if VERSION_DRIFT_STATEMENT in text:
+                            report(f"runtime-version-drift standalone hook warned on alignment: {text!r}")
+                            return 1
+                    elif (
+                        "CLI 6.1.0, protocol 6.0.0" not in text
+                        or "keel --install --target codex" not in text
+                        or "undiscovered" in text
+                        or "/reload-plugins" in text
+                    ):
+                        report(f"runtime-version-drift standalone hook misdiagnosed {source}: {text!r}")
+                        return 1
 
     report("runtime-version-drift scenario passed.")
     return 0

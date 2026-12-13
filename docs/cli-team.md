@@ -2,6 +2,60 @@
 
 [中文](cli-team.zh-CN.md)
 
+The `portable-project-check` fixture uses Codex and AGY SessionStart envelopes, not live sessions. With Keel 6.1.0 as baseline, an unbound sample stayed at 501 prompt bytes. A review checkout with a guide went from 526 to 625 bytes, including its absolute path. The hook adds no host calls. A guide saves a manual path lookup, and notes still need explicit reading. Remove these hints when native discovery reliably exposes the same checkout, method and local note count. Native rule reload remains manual.
+
+## Check responsibilities and project acceptance
+
+Check the checkout with `keel role` and `keel context`. Version the guide and checks in Git and rerun them on the next host. After a tick ends the caller can switch targets with a fresh record. On exceptions, inspect the original record, external effects and project evidence before the owner decides whether to proceed.
+
+A checkout bound to `review` can link its practices from `keel/roles/review.md`. In the development CLI, context and SessionStart report only the path. Keep the index readable inside the checkout. For example, the reviewer reads the project skill, checks only `result.txt`, and sends the result to the owner for signoff. To try the project check without a plugin, put `grep -Fxq ready result.txt` in `check.sh`. Run `sh check.sh` with one line `pending` in the file (exit 1), then with `ready` (exit 0).
+
+Development CLI (after 6.1.0) — use `keel worktrees --role review` to list paths (* marks the current checkout). Check `keel role --expect review` in the target. A mismatch exits nonzero without switching. In Codex CLI 0.177.4, treat /cd as manual. Rule reload and writable roots are unverified. Start `codex -C "/absolute/path"` if uncertain, check `pwd`, project instructions and write scope, then rerun `keel context`.
+
+Use `keel role --share review` in another checkout for the same responsibilities. Repeating it is safe. Check the original registration if the binding becomes stale. Sharing grants no role-specific access or managed target.
+
+Development CLI · Before changing sessions, run `keel note check` for local changes, upstream and task status. Save a decision with `printf 'Wait for the pilot before refactoring' | keel note save --title Pilot`. Use `keel note list` and `keel note show <id>` to review branch, base or role changes. Only `keel note clear <id>` removes that note. Copy needed notes before removing the worktree. They live in its private Git directory, outside commits and legacy shift.
+
+Context and SessionStart show only the local note count and `keel note list`. Read notes explicitly. They never select a task or replace HANDOFF.
+
+For an unavailable workflow result, read delivery, execution and result separately. A blocked attempt can carry `resource-exhausted`, while a failed attempt can carry `model-unavailable`. Keep unknown outcomes open. Verify the original receipt and external effects with the owner. Subagent observations alone cannot establish completion.
+
+## Track a delivery goal
+
+Start a goal as soon as the owner accepts the work. Use an ISO timestamp with timezone for a firm deadline. The estimate is separate and optional.
+
+```bash
+keel workflow goal start --id package-42 --title 'Deliver package' --owner maint --acceptor release-owner --criteria 'Package smoke test and sign-off' --deadline 2026-12-14T09:30:00+08:00 --estimate-minutes 45
+keel workflow goal attempt --id package-42 --record package-42.a1 --role worker
+keel workflow goal observe --id package-42 --record package-42.a1
+keel workflow goal evidence --id package-42 --evidence qa/run-42.json
+keel workflow goal accept --id package-42 --actor release-owner --evidence qa/run-42.json
+```
+
+Register each attempt from its delivery worktree with its managed role. Observe it from any worktree in the same local repository. The role's original workflow result supplies execution and receipt evidence. For a manual attempt, omit the role and use `observe --phase received --evidence <reference>`, or record a failure with `--phase failed`. The project verifies the named acceptor and the referenced evidence. A receipt alone leaves the goal open.
+
+Set `{"receiptThreshold": 0.5}` in `keel/delivery-goals.json` to choose the default fraction for new goals. Use `goal extend --id <id> --deadline <ISO timestamp> --reason <text>` to revise a deadline while preserving its history. `goal show` and `goal list` report elapsed time and the intervals that cannot be attributed to an attempt. They share the Git common directory across local worktrees and hosts.
+
+An existing trusted host can poll `keel workflow goal alerts --refresh --json`, recheck the alert before sending, use the ID as the channel's deduplication key and run `keel workflow goal ack --id <goal> --alert <alert-id>` after sending. Without host polling, the next `keel context` or alert check surfaces due items. `ack` records a handled alert. Business acceptance is a separate command.
+
+## Review temporary branches
+
+Use `keel branches inventory --json` after delivery to review local branches, cached origin tips, known owners and checkouts. Unknown PRs or stale refs require verification. A matching patch or tree is only a hint. Protect long-lived branches with `branches.keep` in keel/config.yaml. Inventory never fetches or deletes.
+
+Authorized `keel branches prune` checks GitHub open PR heads and bases via `gh` before deleting. Unknown network hosts, different fetch and push URLs, a failed lookup or 1,000 open PRs stop deletion. Local filesystem remotes need no hosting check. Changed tips and checked-out branches are retained. Review the printed restoration commands.
+
+## Managed Codex generations (development CLI)
+
+New managed Codex threads show the role, generation and UTC creation minute. Legacy handover uses a short thread identifier in place of a generation. Existing titles survive recovery and compaction. Dispatch always uses the verified registration.
+
+Run `keel codex doctor --role worker --json` in the registered checkout. This read never resumes a thread. Check the state and the separate policy field. A cold thread, missing identity, pending claim, competing owner, queue, goal or terminal blocks rotation. A frontend or upgraded registration requires separate authorization. A new chat after /clear does not transfer a role.
+
+1. Preview with `keel codex reset --role worker --json` or `keel codex retire --role worker --json`. Check the thread, generation, endpoint and checkout. Pause independent writers first.
+2. Repeat that command with `--confirm <digest>` from the preview. A changed source requires fresh review. When reads omit effective policy, confirmation allows `thread/resume` with `excludeTurns` on the verified idle source to compare policy. No cold source is activated. Reset creates an empty thread on the same host. No login files, old turns or handover note are copied.
+3. Recheck doctor. After retirement, writes stop. Query history with `keel workflow result --role worker --record <original-id> --json`. Never resend a historical attempt. If interrupted, preserve the journal. Only retry the original confirmation for the exact recorded successor after checking the cause. Missing identity, a stale process lock or policy drift requires manual reconciliation. Never delete a claim to retry.
+
+Native evidence covers an isolated Codex 0.177.4 blank thread. History, concurrency and interrupted recovery use an isolated host double. For a separately approved frontend takeover, pause independent writers for both threads. Run `keel codex adopt --role worker --thread <id> --generation <n> --json` and check the target, endpoint and current generation before repeating it with `--confirm <digest>`. Both threads must be idle on the same endpoint and the target must appear in the current account. Confirmation can check an already-loaded thread's effective policy with `thread/resume` and `excludeTurns` when read omits it. The operation preserves the target's settings and turns. Use `keel codex doctor --role worker --thread <id> --generation <n> --json` to match the new registration. Both dispatch commands now require `--generation <n>` for this role. Historical results retain their attempt IDs. Qualify the successor separately before using a deployment-specific workflow contract.
+
 ## Migrate an existing deployment
 
 Chat, mail, chat patrol, session shifts and local resource management are retired.
@@ -305,7 +359,6 @@ different facts. Keel reports stop as `unknown` with
 cannot establish that supervised tool descendants and external effects stopped.
 The deployment proves exit or revocation over its declared writer domain and
 reconciles observed effects. The workflow owns the business decision and signoff.
-Cross-host continuation remains under [Keel #544](https://github.com/TanglmChris/keel/issues/544).
 
 Run the isolated Linux fixture from the candidate checkout with actual native
 binary paths. It uses a neutral temporary repository, verified Unix peer,
