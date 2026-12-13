@@ -149,14 +149,13 @@ function classifyAuthorizationEntry(entry) {
 
 // The chat role of the session reading the declaration (#378 D2): the
 // override, else the worktree's binding, read through any rename.
-function sessionChatRole(repo) {
+function sessionChatRole(where) {
   for (const variable of ["KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE"]) {
     const value = (process.env[variable] || "").trim();
     if (value) return value;
   }
   try {
     const store = require("./role-state");
-    const where = store.locate(repo);
     if (!where) return null;
     const bound = store.readRoles(where.root)[where.worktree];
     return bound ? store.canonicalRole(where.root, bound) : null;
@@ -426,7 +425,10 @@ function standingAuthorizationUnknownMessage(unknown, problems = []) {
 }
 
 function readStandingAuthorization(repo, options = {}) {
-  const role = Object.prototype.hasOwnProperty.call(options, "role") ? options.role : sessionChatRole(repo);
+  const store = require("./role-state");
+  const where = store.locate(repo);
+  const role = store.isShared(where) ? null
+    : Object.prototype.hasOwnProperty.call(options, "role") ? options.role : sessionChatRole(where);
   // Entries for other roles (#378 D2): read, checked, and left out of what
   // this session is granted; `push-protected` prints its own role instead.
   const otherRoles = [];

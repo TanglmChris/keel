@@ -851,6 +851,111 @@ def validate_context_per_worktree_scenario() -> int:
     return 0
 
 
+def validate_worktree_notes_scenario() -> int:
+    with tempfile.TemporaryDirectory(prefix="keel-notes-") as raw:
+        base = Path(raw)
+        repo = mailbox_repository(base / "project")
+        env = chat_environment()
+
+        def call(*args, root=repo, body=None):
+            return subprocess.run(["node", str(ROOT / "bin/keel.js"), "note", *args, "--json"],
+                                  cwd=root, env=env, input=body, text=True, capture_output=True)
+
+        def note(*args, **kwargs):
+            result = call(*args, **kwargs)
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+        write_text(repo / "openspec/specs/.keep", "")
+        def compare_notes(label):
+            def context():
+                return json.loads(run_keel(repo, "context", "--json", env=env).stdout)
+            original = context()
+            if label == "drift":
+                assert "drift" in str(original).lower(), original
+            else:
+                assert original["status"] == {"valid handoff": "ready", "invalid handoff": "blocked"}.get(label, label), original
+            key = note("save", "--title", "private title", body="private decision")["id"]
+            view = context()
+            startup = session_start_context(run_session_start_hook(
+                repo, {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(repo)},
+                keel_cli=f'node "{ROOT / "bin" / "keel.js"}"')) or ""
+            text = run_keel(repo, "context", env=env).stdout
+            assert view.pop("notes", {}) == {"count": 1, "command": "keel note list"}, label
+            assert view == original, label
+            for output in (startup, text, str(view)):
+                assert "private decision" not in output and "private title" not in output
+            assert "keel note list" in startup and "keel note list" in text, label
+            assert note("clear", key)["cleared"] == key
+            assert context() == original
+        compare_notes("idle")
+        assert note("check")["ahead"] is None
+        git("branch", "base")
+        git("branch", "--set-upstream-to=base")
+        git("commit", "--allow-empty", "-qm", "local")
+        for name in ("one", "two"):
+            per_worktree_change(repo, name)
+        durable = [repo / "keel/HANDOFF.md", repo / ".git/keel-chat/shift/legacy.md",
+                   repo / ".git/keel-chat/codex-roles/old.json"]
+        compare_notes("ambiguous")
+        pointer = "---\nschema: keel-handoff/v1\nowner: openspec/changes/one/tasks.md#1.1\naction: task-start\nreason: choose one\n---\n"
+        write_text(durable[0], pointer)
+        compare_notes("valid handoff")
+        write_text(durable[0], pointer.replace("/one/", "/missing/"))
+        compare_notes("invalid handoff")
+        durable[0].unlink()
+        task = repo / "openspec/changes/one/tasks.md"
+        original_task = task.read_text()
+        run_keel(repo, "gate", "task-start", "--change", "one", "--task", "1.1", "--record", env=env).check_returncode()
+        write_text(durable[0], pointer)
+        write_text(task, task.read_text().replace("Reason:", "Reason: changed "))
+        compare_notes("drift")
+        write_text(task, original_task)
+        durable[0].unlink()
+        facts = note("check")
+        for file in durable:
+            write_text(file, '{"original":true}')
+        before = git("status", "--porcelain")
+        assert facts["dirty"] and facts["ahead"] == 1 and "one" in str(facts) and "two" in str(facts), facts
+        with ThreadPoolExecutor(2) as pool:
+            ids = list(pool.map(lambda x: note("save", "--title", x, body=x+" body\n")["id"], ("A", "B")))
+        assert len(set(ids)) == 2
+        folder = repo / ".git/keel-notes"
+        write_text(folder / ".interrupted.tmp", "partial")
+        assert len(note("list")) == 2
+        for _ in range(2):
+            for key, title in zip(ids, ("A", "B")):
+                assert note("show", key)["body"] == title+" body\n"
+        assert "body" not in str(note("list"))
+        assert git("status", "--porcelain") == before
+        assert all(file.read_text() == '{"original":true}' for file in durable)
+        assert run_keel(repo, "shift", "check", env=env).returncode == 2
+        git("switch", "-qc", "next")
+        git("commit", "--allow-empty", "-qm", "advance")
+        run_keel(repo, "role", "--set", "review", env=env).check_returncode()
+        other = chat_worktree(repo, base / "another")
+        run_keel(other, "role", "--share", "review", env=env).check_returncode()
+        assert set(note("show", ids[0]).get("drift", [])) == {"branch", "base", "role"}, "missing drift"
+        assert all(row["drift"] for row in note("list"))
+        external = base / "outside"
+        key = "88888888-8888-4888-8888-888888888888"
+        write_text(external, json.dumps({**note("show", ids[0]), "id": key, "body": "secret"}))
+        (folder / (key + ".json")).symlink_to(external)
+        for action in ("show", "clear"):
+            assert call(action, ids[0], root=other).returncode
+            for args in ((), ("../outside",), (key,), (ids[0], ids[1])):
+                denied = call(action, *args)
+                assert denied.returncode and "secret" not in denied.stdout
+        assert note("clear", ids[0])["cleared"] == ids[0]
+        assert [row["id"] for row in note("list")] == [ids[1]] and external.exists()
+        assert all(file.read_text() == '{"original":true}' for file in durable)
+    report("worktree-notes scenario passed.")
+    return 0
+
+
 def validate_session_role_identity_scenario() -> int:
     """Issue #245: the chat role is the session's identity.
 
@@ -881,6 +986,77 @@ def validate_session_role_identity_scenario() -> int:
             )
             return context, session_start_context(session) or ""
 
+        detached = base / "review copy"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(detached)], cwd=repo, check=True)
+        run_keel(detached, "role", "--set", "review", env=env).check_returncode()
+        other = mailbox_repository(base / "other")
+        run_keel(other, "role", "--set", "review", env=env).check_returncode()
+        sub = detached / "openspec"
+        def snapshot():
+            return [subprocess.check_output(["git", "status", "--porcelain"], cwd=root)
+                    for root in (repo, rtl, detached, plain)]
+        original = snapshot()
+        query = run_keel(sub, "worktrees", "--role", "review", "--json", env=env)
+        if query.returncode:
+            report(f"{label} role filter unavailable: {query.stderr}")
+            return 1
+        rows = json.loads(query.stdout)["worktrees"]
+        assert len(rows) == 1 and rows[0]["current"] and rows[0]["branch"] is None
+        assert "detached" in run_keel(sub, "worktrees", "--role", "review", env=env).stdout
+        for root in (repo, rtl, sub):
+            match = run_keel(root, "role", "--expect", "review", "--json", env=env)
+            assert (match.returncode == 0) == (root == sub)
+            assert json.loads(match.stdout)["candidates"] == [str(detached)]
+        assert not json.loads(run_keel(sub, "worktrees", "--role", "absent", "--json", env=env).stdout)["worktrees"]
+        assert original == snapshot()
+        detached.rename(base / "moved")
+        assert "missing" in run_keel(rtl, "worktrees", "--role", "review", env=env).stdout
+        (base / "moved").rename(detached)
+        for root, branch in ((rtl, "rtl"), (detached, None)):
+            actual, projected = both(root)
+            if actual.get("workspace", {}).get("path") != str(root):
+                report(f"{label} wrong path in context JSON")
+                return 1
+            if str(root) not in projected:
+                report(f"{label} missing actual workspace in projection")
+                return 1
+            assert actual["workspace"]["branch"] == branch
+        override = json.loads(run_keel(rtl, "context", "--json",
+                                      env={**env, "KEEL_CHAT_ROLE": "other"}).stdout)
+        assert override["role"] == "rtl" and override["processRole"] == "other"
+        guide = rtl / "keel/roles/rtl.md"
+        marker = rtl / "ran"
+        write_text(guide, f"PRIVATE GUIDE\ntouch {marker}\n")
+        indexed, startup = both(rtl)
+        text = run_keel(rtl, "context", env=env).stdout
+        if indexed.get("guide") != "keel/roles/rtl.md" or not all(
+                "keel/roles/rtl.md" in view and "PRIVATE GUIDE" not in view
+                for view in (startup, text, json.dumps(indexed))) or marker.exists():
+            report(f"{label} missing or unsafe role guide")
+            return 1
+        guide.unlink()
+        empty = json.loads(run_keel(guide.parent, "context", "--json", env=env).stdout)
+        if "guide" in empty or "guideError" in empty:
+            report(f"{label} unexpected setup prompt")
+            return 1
+        external = base / "outside"
+        write_text(external, "PRIVATE GUIDE")
+        for case in ("directory", "unreadable", "external"):
+            if case == "directory":
+                guide.mkdir()
+            elif case == "unreadable":
+                write_text(guide, "PRIVATE GUIDE")
+                guide.chmod(0)
+            else:
+                guide.symlink_to(external)
+            raw_context = run_keel(guide.parent, "context", "--json", env=env).stdout
+            bad = json.loads(raw_context)
+            assert "guide" not in bad, f"{case} was offered as a guide"
+            assert "rtl.md" in bad.get("guideError", ""), f"missing path: {case}"
+            assert "PRIVATE GUIDE" not in raw_context, f"exposed content: {case}"
+            for key in ("status", "selection", "role", "nextAction", "authorization"):
+                assert bad.get(key) == empty.get(key), f"{case} changed {key}"
+            guide.rmdir() if guide.is_dir() else guide.unlink()
         context, note = both(rtl)
         if context.get("role") != "rtl":
             report(f"{label} rtl's context carries role {context.get('role')!r}, not 'rtl'.")
@@ -913,6 +1089,35 @@ def validate_session_role_identity_scenario() -> int:
         if "worktree role:" in note:
             report(f"{label} a role-less repository's projection has a role line: {note!r}")
             return 1
+        state = mailbox_common_dir(repo) / "keel-chat"
+        original_roles = (state / "roles.json").read_bytes()
+        for _ in range(2):
+            shared = run_keel(loose, "role", "--share", "rtl", env=env)
+            if shared.returncode:
+                report(f"{label} cannot share: {shared.stderr}")
+                return 1
+            assert json.loads(run_keel(loose, "role", "--json", env=env).stdout)["role"] == "rtl"
+        write_text(loose / "keel/roles/rtl.md", "review")
+        assert both(loose)[0]["guide"] == "keel/roles/rtl.md"
+        rows = json.loads(run_keel(repo, "worktrees", "--role", "rtl", "--json", env=env).stdout)
+        assert {item["path"] for item in rows["worktrees"]} == {str(rtl), str(loose)}
+        assert run_keel(loose, "role", "--set", "other", env=env).returncode
+        per_worktree_change(loose, "original", owner="rtl")
+        override = {**env, "KEEL_CHAT_ROLE": "rtl"}
+        assert not json.loads(run_keel(loose, "context", "--json", env=override).stdout).get("selection")
+        write_text(loose / "keel/config.yaml", "read_only_roles:\n  - rtl\n")
+        assert both(loose)[0]["readOnly"]["role"] == "rtl"
+        race = chat_worktree(repo, base / "race")
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(lambda name: run_keel(race, "role", "--share", name, env=env),
+                                     ("rtl", "review")))
+        assert sum(item.returncode == 0 for item in outcomes) == 1
+        write_text(state / "renames.json", '{"rtl":"design"}')
+        assert "design" in run_keel(loose, "role", env=env).stdout
+        assert run_keel(loose, "role", "--share", "rtl", env=env).returncode
+        assert (state / "roles.json").read_bytes() == original_roles
+        (state / "roles.json").write_text("{}")
+        assert run_keel(loose, "role", env=env).returncode
     report("session-role-identity scenario passed.")
     return 0
 

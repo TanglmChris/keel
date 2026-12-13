@@ -4066,6 +4066,23 @@ def validate_authorize_role_scoped_scenario() -> int:
             )
             return pretooluse_decision(result) or {"permissionDecision": "pass"}
 
+        shared = chat_worktree(repo, base / "shared")
+        run_keel(shared, "role", "--share", "rtl", env=env).check_returncode()
+        write_authorize_config(shared, "authorize:\n" + "".join(f"  - {e}\n" for e in
+                               entries + ["delete-branch:merged@rtl"]))
+        remote = base / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=repo, check=True)
+        for variable in ("KEEL_CHAT_ROLE", "KEEL_MAIL_ROLE"):
+            override = {**env, variable: "rtl"}
+            doctor = run_keel(shared, "--doctor", env=override)
+            if "not authorized" not in line(doctor.stdout, "issue"):
+                report(f"{label} shared checkout inherited role grant")
+                return 1
+            assert decide(shared, "git push origin design-x", role="rtl")["permissionDecision"] == "deny"
+            assert run_keel(shared, "branches", "prune", "--role", "rtl", env=override).returncode == 3
+            assert run_keel(shared, "lock", "acquire", "--branch", "shared", env=override).returncode
+        assert not subprocess.check_output(["git", "show-ref", "--head"], cwd=repo).decode().count("refs/keel/lock/")
         if decide(rtl, "git push origin design-x").get("permissionDecision") != "pass":
             report(f"{label} rtl's own design branch was not allowed: {decide(rtl, 'git push origin design-x')!r}")
             return 1

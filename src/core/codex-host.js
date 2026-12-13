@@ -624,6 +624,7 @@ async function run(args) {
       if (!options.role || !options.record) throw Error(`${action} needs --role and --record`);
       store.checkName(options.role, "Role");
       const where = store.requireLocation(path.resolve(options.repo));
+      store.requireExclusive(where);
       const {execution, ...result} = await observeWorkflowResult(where, options.role, options.record, ms, {view: action === "view"});
       if (action === "view") {
         process.stdout.write(JSON.stringify(result) + "\n");
@@ -644,6 +645,7 @@ async function run(args) {
     if (options.role) {
       store.checkName(options.role, "Role");
       where = store.requireLocation(path.resolve(options.repo));
+      store.requireExclusive(where);
       if (action === "start" && options.role === "keel") throw Error("Role name keel is reserved");
       if (action === "start" && store.canonicalRole(where.root, options.role) !== options.role) throw Error("Role was renamed; bind its current name before starting a managed thread");
       if (action === "start") {

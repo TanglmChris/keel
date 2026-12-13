@@ -2,7 +2,7 @@
 
 **English** | [中文](README.zh-CN.md)
 
-> Execution and coordination for AI coding agents — Claude Code, Codex, OpenCode, DSH, and AGY.
+> Keep engineering practices, tools and acceptance checks in the project so teams using Codex, Claude Code or AGY can verify the same deliverable.
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 ![Node](https://img.shields.io/badge/node-%3E%3D22.20.0-brightgreen.svg)
@@ -10,9 +10,15 @@
 
 ## What Keel is for
 
-Keel helps a team assign work, track it by role, and verify what happened. It uses
-native harness capabilities for execution and provides shared commands for task
-coordination and evidence.
+From the project root, run `keel role` to check your role, `keel worktrees` to locate the checkout and `keel context` to find the next step. Follow the project guide and verify the deliverable. Keep methods, scripts, acceptance criteria and artifacts in Git so checks still run after removing Keel. Keep local registrations and receipts separately.
+
+### Worktrees and handoff in the development CLI
+
+Locate candidates with `keel worktrees --role review`, then check `keel role --expect review`. See the [team guide](docs/cli-team.md) for manual directory changes.
+
+`keel role --share review` associates an unbound checkout with an existing role for discovery and project methods only. The original checkout retains scoped grants, task ownership and managed execution.
+
+Before changing sessions, run `keel note check` for local changes, upstream and task status. Save a decision with `printf 'Wait for the pilot before refactoring' | keel note save --title Pilot`. Use `keel note list` and `keel note show <id>` to review branch, base or role changes. Only `keel note clear <id>` removes that note. Copy needed notes before removing the worktree. They live in its private Git directory, outside commits and legacy shift.
 
 ### Assign a task and check delivery
 
@@ -26,13 +32,9 @@ See the [team runbook](docs/cli-team.md).
 
 ### Product direction
 
-[#535](https://github.com/TanglmChris/keel/issues/535) defines the goal of
-switching harnesses and models at tick boundaries and recovering automatically
-from usage exhaustion within configured permissions and budgets. It also calls
-for lightweight ordinary work, stronger checks for higher risk, and OpenSpec
-as one selectable workflow. The task query above has shipped.
-Automatic cross-harness continuation remains in implementation under [#544](https://github.com/TanglmChris/keel/issues/544).
-Active tasks follow their existing contracts.
+The queries above are available today. Use Lite for routine work. Full still follows the OpenSpec path below. [#625](https://github.com/TanglmChris/keel/issues/625) aims to reuse the same methods and checks across hosts. Hosts manage sessions and models. People, native subagents and managed workers can all contribute evidence.
+
+The caller can switch hosts after a tick ends, using a new ID for a new attempt. On quota exhaustion, unavailable models or uncertain results, check the original receipt and actual effects. The owner decides how to proceed. Keel never automatically resubmits. Rechecking rules and write scope after a directory change remains manual.
 
 ### OpenSpec execution today
 

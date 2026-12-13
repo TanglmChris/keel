@@ -1438,6 +1438,20 @@ def validate_agy_workflow_result_scenario() -> int:
             return 1
         before = state_file.read_bytes()
 
+        shared = base / "shared"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(shared)], cwd=repo, check=True)
+        run_keel(shared, "role", "--share", "worker", env=env).check_returncode()
+        for action in [("agy", "start"), ("workflow", "deliver", "--record", record, "--text", "review"),
+                       ("workflow", "result", "--record", record)]:
+            refused = run_keel(shared, *action, "--role", "worker", env=env)
+            if not refused.returncode:
+                report(f"{label} shared checkout unexpectedly accepted {action}")
+                return 1
+            if "shared checkout" not in refused.stderr.lower():
+                report(f"{label} missing shared checkout refusal: {refused.stderr}")
+                return 1
+        assert state_file.read_bytes() == before
+
         receipt = observe(record)
         if receipt.get("sessionId") != original_session:
             report(f"{label} the result changed the original native session: {receipt}")
@@ -1462,6 +1476,13 @@ def validate_agy_workflow_result_scenario() -> int:
         if state_file.read_bytes() != before:
             report(f"{label} an offline query or duplicate reached ACP.")
             return 1
+
+        second = "external-attempt-44b"
+        next_reply(json.dumps({"attemptId": second, "result": "measured fixture result"}))
+        assert portable(second)["submission"]["state"] == "acknowledged"
+        for key in (second, record):
+            tick = observe(key)
+            assert tick["record"] == key and tick["resultObservation"] == receipt["resultObservation"]
 
         next_reply(json.dumps({"attemptId": "wrong-attempt", "result": "must not be reported"}))
         mismatch = deliver("external-attempt-45")

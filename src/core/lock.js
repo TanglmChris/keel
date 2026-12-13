@@ -245,6 +245,7 @@ function pushBranch(cwd, remote, branch) {
 }
 
 function acquireBranch(where, cwd, branch, options) {
+  if (store.isShared(where)) throw new LockRefused("Shared roles cannot claim branch locks.", 3);
   checkBranch(cwd, branch);
   if (options.break !== undefined && options.break !== null && !String(options.break).trim()) {
     throw new LockRefused("--break needs a reason.", 2);
@@ -322,6 +323,7 @@ function acquireBranch(where, cwd, branch, options) {
 }
 
 function releaseBranch(where, cwd, branch, options = {}) {
+  if (store.isShared(where)) throw new LockRefused("Shared roles cannot claim branch locks.", 3);
   checkBranch(cwd, branch);
   requireDeviceSync(cwd);
   const device = deviceId(where);
@@ -367,6 +369,7 @@ function branchLocks(where, cwd) {
 // Automatic renewal never acquires a free, released, expired or foreign lock.
 // Failed attempts are throttled too, so an unreachable remote cannot stall every prompt.
 function renewHeld(where, { prompt = false, now = Date.now() } = {}) {
+  if (store.isShared(where)) return [];
   const config = require("./config").readSyncDeclaration(where.worktree);
   if (!config.lock || !authorization(where.worktree).declared.includes("device-sync")) return [];
   const device = existingDeviceId(where);
@@ -381,6 +384,7 @@ function renewHeld(where, { prompt = false, now = Date.now() } = {}) {
     const worktree = worktrees.find((row) => row.branch === lock.branch && fs.existsSync(row.path));
     if (!worktree) continue;
     const own = store.requireLocation(worktree.path);
+    if (store.isShared(own)) continue;
     const declaration = require("./config").readSyncDeclaration(worktree.path);
     if (!declaration.lock || !authorization(worktree.path).declared.includes("device-sync")) continue;
     const before = state[lock.branch] || {};
@@ -417,6 +421,10 @@ function gateSyncCheck(repo, stage) {
   const problems = [];
   const warnings = [];
   const add = (code, message) => problems.push({ code, message });
+  if (store.isShared(store.locate(repo))) {
+    add("sync-lock-not-held", "Shared roles cannot claim branch locks.");
+    return {problems, warnings};
+  }
   const remotes = run(repo, ["remote"]).out.split("\n").filter(Boolean);
   if (!remotes.length) {
     warnings.push("sync: lock is declared but this repository has no remote, so nothing was checked.");

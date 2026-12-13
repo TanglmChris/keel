@@ -99,6 +99,7 @@ async function run(args) {
     store.checkName(values.role, "Role");
     const where = store.locate(path.resolve(values.repo));
     if (!where) throw Error(`workflow ${action} needs a Git worktree`);
+    store.requireExclusive(where);
     if (submit) {
       if (/[\\/]/.test(values.record)) throw Error("workflow attempt ID must not contain path separators");
       const response = await deliver(where, values.role, values.record, values.text);
@@ -111,9 +112,12 @@ async function run(args) {
     const response = await observe(where, values.role, values.record, values.observe);
     const {delivery, execution, result} = response;
     const detail = result.text ? `\n${result.text}` : result.reason ? ` (${result.reason})` : "";
+    const reason = execution.reason ? ` (${execution.reason})` : "";
+    const advice = result.state === "available" ? ""
+      : "\nCheck the original receipt and external effects with the owner before retrying. No work was resubmitted.";
     const native = values.observe ? `, background terminals ${response.backgroundTerminals}, approval ${response.approval}` : "";
     process.stdout.write((values.json ? JSON.stringify(response)
-      : `Workflow result ${response.record}: delivery ${delivery.state}, execution ${execution.state}, result ${result.state}${native}${detail}`) + "\n");
+      : `Workflow result ${response.record} (role ${response.role}): delivery ${delivery.state}, execution ${execution.state}${reason}, result ${result.state}${native}${detail}${advice}`) + "\n");
     return 0;
   } catch (error) {
     process.stderr.write(`keel workflow: ${error.message}\n`);

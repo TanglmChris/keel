@@ -2,6 +2,24 @@
 
 [English](cli-team.md)
 
+`portable-project-check` 使用 Codex 与 AGY 启动投影，未启动真实会话。对照 Keel 6.1.0，无角色样例的提示保持 501 字节。带指南的评审检出从 526 增至 625 字节，包含绝对路径。未新增宿主调用。指南省去一次人工查路径，便条仍需主动查看。宿主能稳定提供相同检出、方法和本地便条计数后，可移除重复提示。原生规则重载仍需手动核对。
+
+## 核对职责与项目验收
+
+用 `keel role` 和 `keel context` 核对当前检出。把项目指南和验收脚本纳入 Git，换宿主后直接复跑。上一个 tick 结束后可由调用方切换执行端，新尝试分配新 record。遇异常先核对原 record、外部效果和验收证据，由负责人决定是否继续。
+
+绑定 `review` 的检出可在 `keel/roles/review.md` 链接项目方法。开发版 context 和 SessionStart 只提示路径，索引应在检出内且可读。例如评审者阅读项目技能，只检查 `result.txt`，交由负责人签收。在无插件的项目中，把 `grep -Fxq ready result.txt` 写进 `check.sh`，让文件只有一行 `pending`，运行 `sh check.sh` 应退出 1，改成 `ready` 后应退出 0。
+
+开发版（6.1.0 之后）用 `keel worktrees --role review` 列路径，星号指当前检出。到目标目录用 `keel role --expect review` 核对，失配返回非零，目录不变。Codex CLI 0.177.4 的 /cd 按 manual 处理，未证实规则重载和可写根切换。有疑问时用 `codex -C "/绝对路径"` 新开会话，核对 `pwd`、项目指令与可写范围，重跑 `keel context`。
+
+在另一检出执行 `keel role --share review` 可共享职责，可重复执行。失效时核对原绑定。共享不授予角色权限或托管执行身份。
+
+开发版 · 换会话前运行 `keel note check` 核对本地改动、上游和任务状态。用 `printf '先等试点确认，再重构' | keel note save --title 试点` 保存决定。用 `keel note list` 和 `keel note show <id>` 复核分支、基线或角色变化。仅 `keel note clear <id>` 清除该份。便条保存在工作树私有 Git 目录，独立于提交和旧 shift。删除工作树前先复制需要的内容。
+
+context 和 SessionStart 仅提示本地便条数和 `keel note list`。主动查看正文，便条不会选择任务或覆盖 HANDOFF。
+
+工作流结果不可用时，分开核对投递、执行和结果。阻塞原因可能为 `resource-exhausted`，失败原因可能为 `model-unavailable`。未知状态保留待核，和负责人核对原回执及外部效果。子代理的观测不能单独证明完成。
+
 ## 从旧版迁移
 
 聊天、邮件、巡查派工、换班和本地系统资源管理已经退役。停用旧的消息桥和调度入口后再替换生产版本。
@@ -239,7 +257,6 @@ v1 登记、宿主版本不匹配，均拒绝此次 v1 投递。受理回执不�
 投递回执、`resultObservation` 和 `stopObservation` 各自独立。Keel 的停写观测为
 `unknown`，原因为 `deployment-proof-required`。回合结束、终端清单为空或端点掉线，
 仍需部署方证明受控写入域已全量停写或撤权，并核对实际效果。工作流负责业务签收。
-跨宿主接续由 [Keel #544](https://github.com/TanglmChris/keel/issues/544) 跟踪。
 
 使用真实二进制在候选检出复跑隔离 Linux 工装。样本使用临时 Git 仓、已核实归属的 Unix
 端点、专用写目录和回环模型。样本核对部署入口冻结后的前台输入、原回合已完成时仍存活

@@ -721,6 +721,14 @@ function main() {
   if (context.ownerLanguage && context.ownerLanguageRule) {
     lines.push(`- ${context.ownerLanguageRule}`);
   }
+  if (context.notes) lines.push(`Local notes (${context.notes.count}): keel note list`);
+  if (context.workspace) {
+    const {path: root, branch} = context.workspace;
+    lines.push(`Checkout: ${JSON.stringify(root)} (${branch || "detached"}), role: ${context.role || "none"}`);
+    if (context.processRole) lines.push(`Process role differs: ${context.processRole}`);
+  }
+  if (context.guideError) lines.push(`- ${context.guideError}`);
+  if (context.guide) lines.push(`- project guide: ${context.guide}`);
   if (context.role) lines.push(`- worktree role: ${context.role}.`);
   else if (context.roleReminder) lines.push("- This worktree has no bound role. Use `keel role --set <name>` to bind one.");
   const pointer = precedentPointer(cwd);

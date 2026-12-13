@@ -244,6 +244,9 @@ function runBranches(argv) {
   const store = require("./role-state");
   try {
     const where = store.requireLocation(path.resolve(options.positionals[0] || process.cwd()));
+    if (pruning && store.isShared(where)) {
+      throw new BranchesError("A shared role cannot prune another checkout's branches.", 3);
+    }
     const role = options.role || store.currentRole(where);
     if (!role) throw new BranchesError("This worktree is bound to no role; name one with --role.", 2);
     if (!pruning) {

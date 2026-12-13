@@ -587,13 +587,23 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(await read(), available);
   assert.deepEqual(await read(), available);
   native.turns = [{id: turn, status: 'failed', error: {codexErrorInfo: 'usageLimitExceeded'}}];
+  async function checkAdvice(repo, observation) {
+    const result = await run(['result', '--repo', repo, '--role', role, '--record', id], 'workflow');
+    assert.equal(result.code, 0, result.err);
+    for (const value of [role, id, observation.execution.reason, observation.result.reason,
+      'original receipt', 'external effects'].filter(Boolean)) {
+      assert.ok(result.out.includes(value), `missing ${value}: ${result.out}`);
+    }
+  }
   const limited = await read();
+  await checkAdvice(host.dir, limited);
   assert.deepEqual(limited.delivery, {state: 'acknowledged'});
   assert.deepEqual(limited.execution, {state: 'blocked', reason: 'resource-exhausted'});
   assert.equal(limited.result.state, 'unavailable');
 
   native.turns = [{id: turn, status: 'failed', error: {codexErrorInfo: 'modelNotFound'}}];
   const unavailableModel = await read();
+  await checkAdvice(host.dir, unavailableModel);
   assert.deepEqual(unavailableModel.delivery, {state: 'acknowledged'});
   assert.deepEqual(unavailableModel.execution, {state: 'failed', reason: 'model-unavailable'},
     'native model unavailability');
@@ -622,6 +632,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.equal(host.requests.length, beforeConflict);
   fs.unlinkSync(host.sock);
   const offline = await read();
+  await checkAdvice(host.dir, offline);
   assert.deepEqual(offline.delivery, {state: 'acknowledged'});
   assert.deepEqual(offline.execution, {state: 'unknown'});
   assert.equal(offline.result.state, 'unknown');
@@ -657,6 +668,7 @@ test('portable workflow result presents the same evidence on either adapter', as
   assert.deepEqual(denied.result, {state: 'unavailable', reason: 'permission-blocked'});
   const pending = save({state: 'pending'});
   const uncertain = await read(agy);
+  await checkAdvice(agy, uncertain);
   assert.deepEqual(uncertain.delivery, {state: 'unknown'});
   assert.deepEqual(uncertain.execution, {state: 'unknown'});
   assert.deepEqual(uncertain.result, {state: 'unknown', reason: 'submission-unknown'});
@@ -757,6 +769,23 @@ test('portable workflow delivery uses the managed Codex role and original claim'
   assert.equal(turns().length, 0);
   native.status = 'idle';
   assert.deepEqual(await submit(), {state: 'acknowledged'});
+  assert.deepEqual(await submit(), {state: 'acknowledged'});
+  assert.equal(turns().length, 1);
+  const git = (...args) => require('node:child_process').execFileSync('git', ['-C', host.dir, ...args]);
+  git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture', '--allow-empty');
+  const shared = path.join(host.dir, 'shared');
+  git('worktree', 'add', '-q', '--detach', shared);
+  const target = ['--repo', shared, '--role', 'reviewer-worker'];
+  const share = await run(['--repo', shared, '--share', 'reviewer-worker'], 'role');
+  assert.equal(share.code, 0, share.err);
+  const saved = fs.readFileSync(registry);
+  for (const attempt of [await run(target, 'start'),
+      await run(['deliver', ...target, '--record', id, '--text', 'Review once'], 'workflow'),
+      await run(['result', ...target, '--record', id], 'workflow')]) {
+    assert.notEqual(attempt.code, 0);
+    assert.match(attempt.err, /shared checkout/i);
+  }
+  assert.deepEqual(fs.readFileSync(registry), saved);
   assert.deepEqual(await submit(), {state: 'acknowledged'});
   assert.equal(turns().length, 1);
   assert.match(turns()[0].params.input[0].text, /"attemptId":"portable-dispatch.a1"/);

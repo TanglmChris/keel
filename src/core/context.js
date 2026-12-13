@@ -849,7 +849,8 @@ function readOnlyContext(repo, readOnly) {
   let role = null;
   try {
     const store = require("./role-state");
-    role = store.currentRole(store.locate(repo));
+    const where = store.locate(repo);
+    role = store.isShared(where) ? store.boundRole(where) : store.currentRole(where);
   } catch {
     role = null;
   }
@@ -896,7 +897,25 @@ function resolveContext(repo, options) {
   try {
     const store = require("./role-state");
     const where = store.locate(repo);
-    context.role = store.currentRole(where);
+    if (store.isShared(where)) context.sharedRole = true;
+    try {
+      const count = require("./worktree-notes").list(where).length;
+      if (count) context.notes = {count, command: "keel note list"};
+    } catch {
+      // An unavailable advisory store cannot change the task or its permissions.
+    }
+    context.role = store.boundRole(where);
+    if (where) {
+      const override = (process.env.KEEL_CHAT_ROLE || process.env.KEEL_MAIL_ROLE || "").trim();
+      if (override && override !== context.role && store.validName(override)) context.processRole = override;
+      if (context.role || context.processRole || Object.keys(store.readRoles(where.root)).length) {
+        context.workspace = {
+          path: where.worktree,
+          branch: gitOutput(where.worktree, ["symbolic-ref", "--short", "-q", "HEAD"]),
+        };
+      }
+    }
+    Object.assign(context, store.guideFor(where, context.role));
     if (!context.role) {
       const bound = Object.keys(store.readRoles(where.root)).some(worktree => worktree !== where.worktree);
       if (bound) {
@@ -905,6 +924,7 @@ function resolveContext(repo, options) {
       }
     }
   } catch {
+    if (context.sharedRole) context.warnings.push("Invalid shared role. Check original binding.");
     context.role = null;
   }
   // The language every message to the owner is in (#305 D3).
@@ -1068,6 +1088,14 @@ function renderContext(result) {
     `Keel context: ${result.status}`,
     `Next action: ${result.nextAction.kind}`,
   ];
+  if (result.notes) lines.push(`Local notes (${result.notes.count}): keel note list`);
+  if (result.workspace) {
+    const {path: root, branch} = result.workspace;
+    lines.push(`Checkout: ${JSON.stringify(root)} (${branch || "detached"}), role: ${result.role || "none"}`);
+    if (result.processRole) lines.push(`Process role differs: ${result.processRole}`);
+  }
+  if (result.guideError) lines.push(result.guideError);
+  if (result.guide) lines.push(`Project guide: ${result.guide}`);
   if (result.nextAction.command) {
     lines.push(`Run: ${result.nextAction.command}`);
   }

@@ -24,6 +24,8 @@ SCENARIOS: tuple = (
     ("context-per-worktree", shift.validate_context_per_worktree_scenario),
     ("read-only-role", shift.validate_read_only_role_scenario),
     ("idle-recent-issues", shift.validate_idle_recent_issues_scenario),
+    ("portable-project-check", hosts.validate_portable_project_scenario),
+    ("worktree-notes", shift.validate_worktree_notes_scenario),
     ("session-role-identity", shift.validate_session_role_identity_scenario),
     ("core-gates", contract.validate_core_gates_scenario),
     ("scope-rename-attribution", contract.validate_scope_rename_attribution_scenario),

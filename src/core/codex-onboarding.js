@@ -42,6 +42,7 @@ function acquire(file, locks) {
   const fd = fs.openSync(file, 'wx'); fs.closeSync(fd); locks.push(file);
 }
 function binding(where, role) {
+  store.requireExclusive(where);
   store.checkName(role, 'Role');
   if (role === 'keel') throw Error('Role name keel is reserved');
   if (store.canonicalRole(where.root, role) !== role) throw Error('Role was renamed; use its current canonical name');

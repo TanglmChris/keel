@@ -95,7 +95,8 @@ Usage:
   keel gate change-close [repo] [--change name] --action sync|archive [--base git-ref] [--json]
   keel guard start|status|clear [repo] [--change name] [--task id] [--force] [--json]
   keel lenses list|add [name] [repo] [--force]
-  keel role [--repo <path>] [--set <name>] [--json]     (worktree identity)
+  keel note check | save --title <title> | list | show <id> | clear <id> [--json]
+  keel role [--repo <path>] [--set <name> | --share <name> | --expect <name>] [--json]     (worktree identity)
   keel triage [repo] [--labels <l1,l2>] [--issue <n>] [--json]
   keel agents [name] [--repo path] [--json]   (external model CLIs, read on demand; Keel launches none)
   keel feedback "<one sentence>" [--command <cmd>] [--output-file <file>] [--expected <t>] [--repro <t>] [--impact <t>] [--doctor] [--create [--confirmed]]   (draft a redacted issue for Keel; creates nothing without --create)
@@ -103,7 +104,7 @@ Usage:
   keel branches prune [repo] [--role <role>] [--json]   (delete them, local and remote, under authorize: delete-branch:merged; exit 3 without it)
   keel lock list [--repo <path>] [--json]               (Git branch locks as last fetched)
   keel lock acquire|release --branch <b> [--break <reason>] [--push]   (a branch lock kept on the remote; device-sync)
-  keel worktrees [--repo <path>] [--issues <file>] [--json] (read-only worktree overview)
+  keel worktrees [--repo <path>] [--issues <file>] [--role <name>] [--json] (read-only worktree overview)
   keel worktrees add [--repo <path>] --path <path> --branch <new-branch> [--base <ref>] [--json]
   keel sync status [--repo <path>] [--verify] [--remote <name>] [--json]   (what exists only on this machine; fetches nothing, --verify asks the remote its sha)
   keel workflow deliver [--repo <path>] --role <role> --record <attempt-id> --text <prompt> [--json]
@@ -3586,6 +3587,7 @@ function main() {
     process.stderr.write(`keel ${action}: retired. Use native session controls and explicit workflow delivery.\n`);
     return 2;
   }
+  if (action === "note") return require("../src/core/worktree-notes").run(process.argv.slice(3));
   if (process.argv[2] === "role") {
     return require("../src/core/role-state").runRole(process.argv.slice(3));
   }

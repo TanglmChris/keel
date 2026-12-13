@@ -1336,6 +1336,63 @@ RESIDENT_SESSION_START_REQUIRED = (
 )
 
 
+def validate_portable_project_scenario() -> int:
+    """Two hook envelopes, two checkouts, one plain project check."""
+    from validation.common import mailbox_repository, chat_worktree, chat_environment
+
+    with tempfile.TemporaryDirectory(prefix="keel-portable-") as raw:
+        base = Path(raw)
+        root = mailbox_repository(base / "project")
+        write_text(root / "openspec/specs/.keep", "")
+        write_text(root / "keel/roles/review.md", "Run sh check.sh and report the exit code.\n")
+        write_text(root / "check.sh", "grep -Fxq ready result.txt\n")
+        write_text(root / "result.txt", "pending\n")
+        subprocess.run(["git", "add", "."], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-qm", "baseline"], cwd=root, check=True)
+        env = chat_environment()
+        cli = f'node "{ROOT / "bin/keel.js"}"'
+
+        def project(tree, host):
+            event = {"hookEventName" if host == "agy" else "hook_event_name": "SessionStart",
+                     "source": "startup", "cwd": str(tree)}
+            result = run_session_start_hook(tree, event, keel_cli=cli)
+            if host == "agy":
+                return json.loads(result.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            return session_start_context(result) or ""
+
+        def verify(tree):
+            codes = []
+            for value in ("pending", "ready"):
+                write_text(tree / "result.txt", value+"\n")
+                codes.append(subprocess.run(["sh", "check.sh"], cwd=tree, env={"PATH": os.defpath}).returncode)
+            return codes, (tree / "result.txt").read_bytes()
+
+        trees = [chat_worktree(root, base / host) for host in ("codex", "agy")]
+        assert len({subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=t) for t in [root, *trees]}) == 1
+        for tree, flag in zip(trees, ("--set", "--share")):
+            run_keel(tree, "role", flag, "review", env=env).check_returncode()
+        for tree, host, other in zip(trees, ("codex", "agy"), ("agy", "codex")):
+            prompt = project(tree, host)
+            assert "keel/roles/review.md" in prompt and str(tree) in prompt
+            assert "Run sh check.sh" not in prompt
+            assert "sh check.sh" in (tree / "keel/roles/review.md").read_text()
+            ids = []
+            for title in ("first", "second"):
+                saved = subprocess.run(["node", str(ROOT / "bin/keel.js"), "note", "save",
+                                        "--title", title, "--json"], cwd=tree, env=env, check=True,
+                                       capture_output=True, input=host + title, text=True)
+                ids.append(json.loads(saved.stdout)["id"])
+            next_prompt = project(tree, other)
+            assert "Local notes (2)" in next_prompt and host + "first" not in next_prompt
+            for key, title in zip(ids, ("first", "second")):
+                assert json.loads(run_keel(tree, "note", "show", key, "--json", env=env).stdout)["body"] == host + title
+            assert verify(tree) == ([1, 0], b"ready\n")
+            report(f"{host} projection {len(prompt.encode())} B, {other} with two notes {len(next_prompt.encode())} B")
+        assert verify(root) == ([1, 0], b"ready\n")
+    report("portable-project-check passed (projection only, no native sessions).")
+    return 0
+
+
 def validate_native_plugin_session_start_scenario() -> int:
     real_cli = f'node "{ROOT / "bin/keel.js"}"'
     codex_event = {"hook_event_name": "SessionStart", "source": "startup"}

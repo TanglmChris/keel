@@ -2,6 +2,24 @@
 
 [中文](cli-team.zh-CN.md)
 
+The `portable-project-check` fixture uses Codex and AGY SessionStart envelopes, not live sessions. With Keel 6.1.0 as baseline, an unbound sample stayed at 501 prompt bytes. A review checkout with a guide went from 526 to 625 bytes, including its absolute path. The hook adds no host calls. A guide saves a manual path lookup, and notes still need explicit reading. Remove these hints when native discovery reliably exposes the same checkout, method and local note count. Native rule reload remains manual.
+
+## Check responsibilities and project acceptance
+
+Check the checkout with `keel role` and `keel context`. Version the guide and checks in Git and rerun them on the next host. After a tick ends the caller can switch targets with a fresh record. On exceptions, inspect the original record, external effects and project evidence before the owner decides whether to proceed.
+
+A checkout bound to `review` can link its practices from `keel/roles/review.md`. In the development CLI, context and SessionStart report only the path. Keep the index readable inside the checkout. For example, the reviewer reads the project skill, checks only `result.txt`, and sends the result to the owner for signoff. To try the project check without a plugin, put `grep -Fxq ready result.txt` in `check.sh`. Run `sh check.sh` with one line `pending` in the file (exit 1), then with `ready` (exit 0).
+
+Development CLI (after 6.1.0) — use `keel worktrees --role review` to list paths (* marks the current checkout). Check `keel role --expect review` in the target. A mismatch exits nonzero without switching. In Codex CLI 0.177.4, treat /cd as manual. Rule reload and writable roots are unverified. Start `codex -C "/absolute/path"` if uncertain, check `pwd`, project instructions and write scope, then rerun `keel context`.
+
+Use `keel role --share review` in another checkout for the same responsibilities. Repeating it is safe. Check the original registration if the binding becomes stale. Sharing grants no role-specific access or managed target.
+
+Development CLI · Before changing sessions, run `keel note check` for local changes, upstream and task status. Save a decision with `printf 'Wait for the pilot before refactoring' | keel note save --title Pilot`. Use `keel note list` and `keel note show <id>` to review branch, base or role changes. Only `keel note clear <id>` removes that note. Copy needed notes before removing the worktree. They live in its private Git directory, outside commits and legacy shift.
+
+Context and SessionStart show only the local note count and `keel note list`. Read notes explicitly. They never select a task or replace HANDOFF.
+
+For an unavailable workflow result, read delivery, execution and result separately. A blocked attempt can carry `resource-exhausted`, while a failed attempt can carry `model-unavailable`. Keep unknown outcomes open. Verify the original receipt and external effects with the owner. Subagent observations alone cannot establish completion.
+
 ## Migrate an existing deployment
 
 Chat, mail, chat patrol, session shifts and local resource management are retired.
@@ -305,7 +323,6 @@ different facts. Keel reports stop as `unknown` with
 cannot establish that supervised tool descendants and external effects stopped.
 The deployment proves exit or revocation over its declared writer domain and
 reconciles observed effects. The workflow owns the business decision and signoff.
-Cross-host continuation remains under [Keel #544](https://github.com/TanglmChris/keel/issues/544).
 
 Run the isolated Linux fixture from the candidate checkout with actual native
 binary paths. It uses a neutral temporary repository, verified Unix peer,

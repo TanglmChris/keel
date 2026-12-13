@@ -44,6 +44,7 @@ function assertNoCompetingRegistration(where, role, host, names = roleNames(wher
 }
 
 function acquireRegistration(where, role, host) {
+  store.requireExclusive(where);
   const directory = path.join(where.root, "managed-role-registrations");
   fs.mkdirSync(directory, { recursive: true });
   const lock = path.join(directory, `${role}.lock`);
