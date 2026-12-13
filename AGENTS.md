@@ -1,6 +1,6 @@
-# Keel v6.0.1 Agent Protocol
+# Keel v6.1.0 Agent Protocol
 
-<!-- keel:start version=6.0.1 -->
+<!-- keel:start version=6.1.0 -->
 ## Session Start
 Run `keel context` first and follow its versioned result. Report status, selection and next action or failure to the user in your first reply even with SessionStart. Compare its `Keel:` version with this file's `keel:start` protocol version and flag any mismatch. For `Protocol:`, run the named refresh before other work only with standing `protocol-refresh`, never under a write guard. Without authorization ask. Report it and leave changes uncommitted.
 Memory, Git and transcripts inform. `keel context` decides the current task. Optional `keel/HANDOFF.md` is a pointer override only for explicit intent.

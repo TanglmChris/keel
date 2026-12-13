@@ -1,5 +1,12 @@
 # Keel Changelog
 
+## 6.1.0 - Lighter OpenSpec tasks and flexible test order
+
+- Choose `Strategy: behavior` explicitly for ordinary features. Test in either order and record each public outcome once. Missing strategies still fail. Keep regression-first for defects and preserve specialist checks and review.
+- Omit the entire Evidence block on a fresh compact task. `keel context` recommends `task-start --record` when the record can be generated safely. Existing contracts and fingerprints stay valid.
+- Shorter OpenSpec instructions and focused skills leave planning and delegation to the agent within host and task limits. No model performance change is claimed.
+- Upgrade all clients before adopting the new strategy. Run `keel --update` and refresh project templates with `keel --init --target <target>` when no task guard is active. OpenSpec stays at 1.14.0 and the independent Codex hook bundle is unchanged.
+
 ## 6.0.1 - Refresh Codex hooks in an open thread
 
 - After a successful skills update, `keel --update` checks whether the invoking Codex thread sees the installed Keel hooks. Run `keel codex refresh-hooks` inside an affected thread to check separately.
