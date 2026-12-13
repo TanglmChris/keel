@@ -20,6 +20,10 @@
 
 换会话前运行 `keel note check` 核对本地改动、上游和任务状态。用 `printf '先等试点确认，再重构' | keel note save --title 试点` 保存决定。用 `keel note list` 和 `keel note show <id>` 复核分支、基线或角色变化。仅 `keel note clear <id>` 清除该份。便条保存在工作树私有 Git 目录，独立于提交和旧 shift。删除工作树前先复制需要的内容。
 
+交付后用 `keel branches inventory` 只读盘点。清理联网远端前需由 `gh` 核实 GitHub 开放 PR，核验失败时拒绝删除。
+
+用 `keel codex doctor --role worker` 只读核对已登记角色。对已核验、自有且空闲的托管角色，用 `keel codex reset --role worker` 预览干净换代，或用 `keel codex retire --role worker` 预览退休。检查端点、工作树和代次，确认后在同一命令追加 `--confirm <digest>`。待核回执或队列未清空时暂停。前台接任须单独审批。
+
 ### 派工与查询投递
 
 用 `keel workflow deliver --role <role> --record <attempt-id> --text <prompt>`
@@ -811,6 +815,7 @@ keel agents [name] [--json]
 keel agents brief <name> --mode helper|implementation --dir <path> --out <file>
 
 # 本角色已合入的任务分支：列出分支和 sha；不 fetch，也不删除
+keel branches inventory [repo] [--json]
 keel branches [repo] [--role <role>] [--json]
 keel branches prune [repo] [--role <role>] [--json]   # 声明 authorize: delete-branch:merged 后才删除
 

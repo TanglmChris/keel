@@ -20,6 +20,10 @@ Locate candidates with `keel worktrees --role review`, then check `keel role --e
 
 Before changing sessions, run `keel note check` for local changes, upstream and task status. Save a decision with `printf 'Wait for the pilot before refactoring' | keel note save --title Pilot`. Use `keel note list` and `keel note show <id>` to review branch, base or role changes. Only `keel note clear <id>` removes that note. Copy needed notes before removing the worktree. They live in its private Git directory, outside commits and legacy shift.
 
+After delivery, review `keel branches inventory` offline. Network pruning requires `gh` to verify open GitHub PRs. If verification fails, no branches are deleted.
+
+Inspect a registration with `keel codex doctor --role worker` without loading the session. For a verified, idle, self-owned role, preview a clean replacement with `keel codex reset --role worker` or retirement with `keel codex retire --role worker`. Review the endpoint, checkout and generation before repeating the command with `--confirm <digest>`. Pending claims or queued work block the operation. Frontend succession requires separate approval.
+
 ### Assign a task and check delivery
 
 Submit an explicit attempt to a managed Codex or AGY role with
@@ -994,6 +998,7 @@ keel agents [name] [--json]
 keel agents brief <name> --mode helper|implementation --dir <path> --out <file>
 
 # A role's merged task branches: listed with their sha; fetches and deletes nothing
+keel branches inventory [repo] [--json]
 keel branches [repo] [--role <role>] [--json]
 keel branches prune [repo] [--role <role>] [--json]   # deletes them under authorize: delete-branch:merged
 

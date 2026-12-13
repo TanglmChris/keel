@@ -58,6 +58,29 @@
     - Blocker: none
     - Reauthorizations: none
 
+- [x] 1.3 Align both CLI references after integration
+  - Covers:
+    - D2
+    - keel-codex-host-team / Confirm a clean generation or retire a verified role
+  - Touch:
+    - README.md
+    - README.zh-CN.md
+  - Verify:
+    - Strategy: regression-first
+    - M1: Verify both READMEs document --confirm, preview, ownership and review boundaries alongside the actual CLI help. Run readme-states-the-cli and readme-zh-matches-english.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:b7f0ed912e098f0aa22fd0b13827f412c0bcd2513fdf1a4ba8868bdb40254f6c (keel 6.1.0)
+    - M1: Both README checks now match CLI help, including doctor, reset and retire with explicit confirmation.
+    - M1.red: readme-states-the-cli and readme-zh-matches-english: README does not name --confirm.
+    - M1.green: Both public bilingual readme checks passed.
+    - Review:
+      - Status: pass
+      - Acceptance check: Owner-only previews, confirmation, blocking and separate frontend approval are stated in both introductions.
+      - Scope check: Only README.md and README.zh-CN.md product changes relative to 4fe55331.
+      - Findings: Resolved here: M1
+    - Blocker: none
+    - Reauthorizations: none
+
 ## Invalidates
 
 - None.
@@ -65,5 +88,5 @@
 ## Expectation Coverage
 
 - E1: Nonactivating health (D1). Covered by: 1.1
-- E2: Exclusive change with preserved results (D2, D3). Covered by: 1.2
+- E2: Exclusive change with preserved results (D2, D3). Covered by: 1.2, 1.3
 - E3: Separately approved foreground migration and actual deployment. Durable owner: https://github.com/TanglmChris/keel/issues/628
