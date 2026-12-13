@@ -126,7 +126,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                     "content": [{"type": "output_text", "text": message}]}
 
         if self.server.upgrade:
-            items = [answer(ATTEMPT)]
+            items = [answer(getattr(self.server, "report_attempt", ATTEMPT))]
         elif count == 1:
             command = shlex.join([sys.executable, str(self.server.writer), "anchor"])
             items = [{"type": "function_call", "name": "exec_command", "call_id": "e1-writer",
@@ -207,7 +207,80 @@ def stop_host(process):
             process.wait(timeout=5)
 
 
-def run_fixture(binary, mixed_binary=None, upgrade=False):
+def exercise_adoption(cli, rpc, control, root, repo, alias, stage):
+    def approved(action, plan):
+        file = root / f"{action}.json"
+        file.write_text(json.dumps(plan))
+        return cli(action, "--plan", file)
+
+    def start_thread(**settings):
+        return rpc("thread/start", cwd=str(repo), permissions="e1", **settings)["thread"]["id"]
+
+    def index_thread(thread):
+        rpc("turn/start", threadId=thread, input=[{"type": "text", "text": "Neutral foreground probe"}])
+        until(lambda: rpc("thread/read", threadId=thread, includeTurns=False)["thread"]["status"]["type"] == "idle")
+
+    def dispatch(record, proof, *flags, **expectation):
+        return cli("deliver", "--record", record, "--text", PROMPT, "--expect-result",
+                   "--workflow-contract", WIRE, "--registration", proof, "--request-digest", HEX,
+                   *flags, **expectation)
+
+    source = start_thread()
+    original_plan = cli("inspect-registration", "--thread", source, "--socket", alias,
+                        "--authority", "isolated-adoption")
+    policy = original_plan["nativePolicy"]
+    assert policy["approvalPolicy"] == "never" and policy["activePermissionProfile"]["id"] == "e1"
+    assert policy["sandbox"]["writableRoots"] == [str(stage)]
+    approved("register", original_plan)
+    assert cli("capabilities")["state"] == "supported"
+    first = dispatch(ATTEMPT, original_plan["id"])
+    until(lambda: cli("result", "--record", ATTEMPT)["resultObservation"]["state"] == "available")
+    before = cli("result", "--record", ATTEMPT)
+    assert (before["thread"], before["turn"]) == (source, first["turn"])
+
+    mismatch = start_thread(approvalPolicy="on-request")
+    index_thread(mismatch)
+    wrong_policy = ("--thread", mismatch, "--generation", "0")
+    denied = cli("adopt", *wrong_policy)
+    assert denied["state"] == "preview"
+    cli("adopt", *wrong_policy, "--confirm", denied["confirm"], error="policy mismatch")
+    assert cli("doctor", "--thread", source, "--generation", "0")["matches"] == {"thread": True, "generation": True}
+
+    target = start_thread()
+    index_thread(target)
+    selection = ("--thread", target, "--generation", "0")
+    preview = cli("adopt", *selection)
+    assert preview["state"] == "preview"
+    adopted = cli("adopt", *selection, "--confirm", preview["confirm"])
+    assert (adopted["state"], adopted["thread"], adopted["generation"]) == ("adopted", target, 1)
+    doctor = cli("doctor", "--thread", target, "--generation", "1")
+    assert doctor["matches"] == {"thread": True, "generation": True}
+    assert cli("result", "--record", ATTEMPT) == before
+    assert cli("capabilities")["reason"] == "registration-unverified"
+    dispatch("before-qualification", original_plan["id"], "--generation", "1", error="registration mismatch")
+
+    new_plan = cli("inspect-upgrade", "--thread", target, "--socket", alias,
+                   "--authority", "separate-isolated-qualification")
+    assert new_plan["nativePolicy"] == policy
+    new = approved("upgrade", new_plan)
+    assert cli("capabilities")["registration"] == new["plan"]
+    dispatch("stale-plan", original_plan["id"], "--generation", "1", error="registration mismatch")
+    dispatch("stale-generation", new["plan"], "--generation", "0", error="generation-mismatch")
+    dispatch(ATTEMPT, new["plan"], "--generation", "1", error="historical delivery is read-only")
+    assert control.model_calls == 3
+
+    control.report_attempt = "qualified-successor.a2"
+    new_turn = dispatch(control.report_attempt, new["plan"], "--generation", "1")
+    assert new_turn["thread"] == target
+    until(lambda: cli("result", "--record", control.report_attempt)["resultObservation"]["state"] == "available")
+    assert cli("result", "--record", ATTEMPT) == before
+    assert control.model_calls == 4
+    emit("adopt", host="0.173.0", generation=1, policy_unchanged=True, original_receipt=True,
+         successor_result=True, policy_mismatch="refused", stale_plan="refused", stale_generation="refused",
+         replay="refused", model_calls=control.model_calls)
+
+
+def run_fixture(binary, mixed_binary=None, upgrade=False, adopt=False):
     # Adopt the intentionally detached fixture grandchild so it can be reaped.
     assert CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
     with ExitStack() as stack:
@@ -225,7 +298,7 @@ def run_fixture(binary, mixed_binary=None, upgrade=False):
         control = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler))
         control.admission = Lock()
         control.model_calls = 0
-        control.upgrade = upgrade
+        control.upgrade = upgrade or adopt
         control.frozen = False
         control.writer = writer
         service = Thread(target=control.serve_forever, daemon=True)
@@ -237,6 +310,11 @@ def run_fixture(binary, mixed_binary=None, upgrade=False):
         proxy = f"http://127.0.0.1:{deny_proxy.getsockname()[1]}"
         env = dict(PATH=os.environ["PATH"], HOME=str(home), CODEX_HOME=str(profile), TMPDIR=str(scratch),
                    HTTP_PROXY=proxy, HTTPS_PROXY=proxy, ALL_PROXY=proxy, NO_PROXY="127.0.0.1,localhost")
+        if adopt:
+            aliases = root / "aliases"
+            aliases.mkdir()
+            (aliases / "codex-linux-sandbox").symlink_to(binary)
+            env["PATH"] = str(aliases) + os.pathsep + env["PATH"]
         assert subprocess.check_output([binary, "--version"], env=env, text=True).strip() == "codex-cli 0.173.0"
         (profile / "config.toml").write_text(f"""
 approval_policy = "never"
@@ -304,6 +382,9 @@ trust_level = "trusted"
             return json.loads(response.stdout)
 
         host = start_host(binary, "supported")
+        if adopt:
+            exercise_adoption(cli, rpc, control, root, repo, alias, stage)
+            return
         if upgrade:
             thread = cli("start", "--socket", alias)["thread"]
             original = cli("deliver", "--record", "before", "--text", "Return one short report.")
@@ -496,5 +577,6 @@ trust_level = "trusted"
 if __name__ == "__main__":
     selected = Path(os.environ["KEEL_E1_CODEX_BIN"]).resolve(strict=True)
     incompatible = os.environ.get("KEEL_E1_MIXED_CODEX_BIN")
+    assert not {"--adopt", "--upgrade"}.issubset(sys.argv[1:]), "choose one native acceptance scenario"
     run_fixture(selected, Path(incompatible).resolve(strict=True) if incompatible else None,
-                upgrade="--upgrade" in sys.argv[1:])
+                upgrade="--upgrade" in sys.argv[1:], adopt="--adopt" in sys.argv[1:])

@@ -58,6 +58,14 @@ keel workflow goal accept --id package-42 --actor release-owner --evidence qa/ru
 
 前台接任获得单独批准后，请先暂停两个线程的独立写入方。用 `keel codex adopt --role worker --thread <id> --generation <n> --json` 检查目标、端点和当前代次，再追加 `--confirm <digest>`。两个线程须在原端点空闲，目标须见于当前账号。若只读接口没有返回有效权限，确认时可对已加载线程用 `thread/resume` 的 `excludeTurns` 核验。操作保留目标的设置和会话记录。接任后用 `keel codex doctor --role worker --thread <id> --generation <n> --json` 核对新登记。两种投递命令都须为该角色传入 `--generation <n>`。历史结果继续用原编号查询。接任线程需单独核验才能使用部署专用工作流契约。
 
+对已登记且使用 Codex 0.173.0 的 E1 角色，接任保留原登记已核准的受限权限配置。核对两个线程的有效策略与原登记一致，并用 `keel codex inspect-upgrade` 和 `keel codex upgrade` 对接任线程单独完成 E1 登记。历史结果继续按原编号读取。新投递使用新登记凭据，并传入 `--generation <n>`。
+
+可用隔离原生样本复核：
+
+```bash
+KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 python3 -B scripts/test_codex_workflow_e1_native.py --adopt
+```
+
 ## 从旧版迁移
 
 聊天、邮件、巡查派工、换班和本地系统资源管理已经退役。停用旧的消息桥和调度入口后再替换生产版本。

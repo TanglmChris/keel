@@ -56,6 +56,14 @@ Run `keel codex doctor --role worker --json` in the registered checkout. This re
 
 Native evidence covers an isolated Codex 0.177.4 blank thread. History, concurrency and interrupted recovery use an isolated host double. For a separately approved frontend takeover, pause independent writers for both threads. Run `keel codex adopt --role worker --thread <id> --generation <n> --json` and check the target, endpoint and current generation before repeating it with `--confirm <digest>`. Both threads must be idle on the same endpoint and the target must appear in the current account. Confirmation can check an already-loaded thread's effective policy with `thread/resume` and `excludeTurns` when read omits it. The operation preserves the target's settings and turns. Use `keel codex doctor --role worker --thread <id> --generation <n> --json` to match the new registration. Both dispatch commands now require `--generation <n>` for this role. Historical results retain their attempt IDs. Qualify the successor separately before using a deployment-specific workflow contract.
 
+For a previously registered E1 role on Codex 0.173.0, adoption also preserves an explicitly recorded restrictive profile. Verify both threads against the same recorded native policy and independently qualify the successor with `keel codex inspect-upgrade` and `keel codex upgrade` before sending E1 work. Historical results retain their original registration and remain readable by attempt ID. Use the new registration token and `--generation <n>` for new deliveries.
+
+Verify this with the isolated native fixture:
+
+```bash
+KEEL_E1_CODEX_BIN=/absolute/native/codex-0.173.0 python3 -B scripts/test_codex_workflow_e1_native.py --adopt
+```
+
 ## Migrate an existing deployment
 
 Chat, mail, chat patrol, session shifts and local resource management are retired.
