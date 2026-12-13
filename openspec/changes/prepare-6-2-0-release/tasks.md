@@ -31,7 +31,7 @@
     - Blocker: none
     - Reauthorizations: none
 
-- [ ] 1.2 Build and validate the draft release candidate
+- [x] 1.2 Build and validate the draft release candidate
   - Covers:
     - F1
     - D3
@@ -65,6 +65,7 @@
     - plugins/keel/.codex-plugin/plugin.json
     - plugins/keel/plugin.json
     - scripts/validation/common.py
+    - scripts/validation/protocol_upgrade.py
   - Verify:
     - Strategy: evidence-first
     - Reason: This slice packages previously integrated functionality and the verified correction as one candidate.
@@ -76,6 +77,17 @@
   - Stop Rules:
     - Stop the candidate on disagreement between read versions or a failed installed proof. Keep the worktree and record the exact evidence.
     - Stop immediately if publication, tagging, a ready PR or a production operation would be needed. The maintainer reserved each of those decisions.
+  - Evidence:
+    - Contract: keel-task-capsule/v1 sha256:dbe877527fb7a7a7f1fe403a77b4192b02f4d3f81b2f502683e890e5a5c23273 (keel 6.2.0)
+    - M1: The 6.2.0 CLI, protocol and manifests agree. Baseline plus 306 scenarios passed, and strict OpenSpec passed all 53 items. The dependency graph, Node floor, stable publication route and hook manifest are unchanged. The protocol upgrade fixture follows the running candidate version.
+    - M2: The 117-file archive installed offline as Keel 6.2.0 with OpenSpec 1.14.0 and passed isolated native E1 adoption. Tarball SHA-256 is 0b3daa0f8e0affc0925cd89e7941a1a48106150f9bd5aac66fdd101a8a6e0f0c. Clean install and updater dependency acceptance and isolated hook lifecycle passed. Delivery is draft-only.
+    - Review:
+      - Status: pass
+      - Acceptance check: The installed CLI reproduced both native receipts. Stale registration, stale generation, replay and policy mismatch were refused. Full and strict validation passed on a synchronized candidate.
+      - Scope check: Compared the version candidate with 02880256 against the declared upgrade and fixture paths. No publication workflow, release alias, dependency edge or independent hook content changed.
+      - Findings: Resolved here: M1. Durable owner: https://github.com/TanglmChris/keel/issues/628 for the maintainer release decision and separately authorized production verification.
+    - Blocker: none
+    - Reauthorizations: none
 
 ## Invalidates
 

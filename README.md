@@ -12,7 +12,7 @@
 
 From the project root, run `keel role` to check your role, `keel worktrees` to locate the checkout and `keel context` to find the next step. Follow the project guide and verify the deliverable. Keep methods, scripts, acceptance criteria and artifacts in Git so checks still run after removing Keel. Keep local registrations and receipts separately.
 
-### Worktrees and handoff in the development CLI
+### Worktrees and handoff
 
 Locate candidates with `keel worktrees --role review`, then check `keel role --expect review`. See the [team guide](docs/cli-team.md) for manual directory changes.
 

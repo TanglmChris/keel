@@ -8,13 +8,13 @@ The `portable-project-check` fixture uses Codex and AGY SessionStart envelopes, 
 
 Check the checkout with `keel role` and `keel context`. Version the guide and checks in Git and rerun them on the next host. After a tick ends the caller can switch targets with a fresh record. On exceptions, inspect the original record, external effects and project evidence before the owner decides whether to proceed.
 
-A checkout bound to `review` can link its practices from `keel/roles/review.md`. In the development CLI, context and SessionStart report only the path. Keep the index readable inside the checkout. For example, the reviewer reads the project skill, checks only `result.txt`, and sends the result to the owner for signoff. To try the project check without a plugin, put `grep -Fxq ready result.txt` in `check.sh`. Run `sh check.sh` with one line `pending` in the file (exit 1), then with `ready` (exit 0).
+A checkout bound to `review` can link its practices from `keel/roles/review.md`. From Keel 6.2.0, context and SessionStart report only the path. Keep the index readable inside the checkout. For example, the reviewer reads the project skill, checks only `result.txt`, and sends the result to the owner for signoff. To try the project check without a plugin, put `grep -Fxq ready result.txt` in `check.sh`. Run `sh check.sh` with one line `pending` in the file (exit 1), then with `ready` (exit 0).
 
-Development CLI (after 6.1.0) — use `keel worktrees --role review` to list paths (* marks the current checkout). Check `keel role --expect review` in the target. A mismatch exits nonzero without switching. In Codex CLI 0.177.4, treat /cd as manual. Rule reload and writable roots are unverified. Start `codex -C "/absolute/path"` if uncertain, check `pwd`, project instructions and write scope, then rerun `keel context`.
+With Keel 6.2.0 or newer, use `keel worktrees --role review` to list paths (* marks the current checkout). Check `keel role --expect review` in the target. A mismatch exits nonzero without switching. In Codex CLI 0.177.4, treat /cd as manual. Rule reload and writable roots are unverified. Start `codex -C "/absolute/path"` if uncertain, check `pwd`, project instructions and write scope, then rerun `keel context`.
 
 Use `keel role --share review` in another checkout for the same responsibilities. Repeating it is safe. Check the original registration if the binding becomes stale. Sharing grants no role-specific access or managed target.
 
-Development CLI · Before changing sessions, run `keel note check` for local changes, upstream and task status. Save a decision with `printf 'Wait for the pilot before refactoring' | keel note save --title Pilot`. Use `keel note list` and `keel note show <id>` to review branch, base or role changes. Only `keel note clear <id>` removes that note. Copy needed notes before removing the worktree. They live in its private Git directory, outside commits and legacy shift.
+Before changing sessions, run `keel note check` for local changes, upstream and task status. Save a decision with `printf 'Wait for the pilot before refactoring' | keel note save --title Pilot`. Use `keel note list` and `keel note show <id>` to review branch, base or role changes. Only `keel note clear <id>` removes that note. Copy needed notes before removing the worktree. They live in its private Git directory, outside commits and legacy shift.
 
 Context and SessionStart show only the local note count and `keel note list`. Read notes explicitly. They never select a task or replace HANDOFF.
 
@@ -44,7 +44,7 @@ Use `keel branches inventory --json` after delivery to review local branches, ca
 
 Authorized `keel branches prune` checks GitHub open PR heads and bases via `gh` before deleting. Unknown network hosts, different fetch and push URLs, a failed lookup or 1,000 open PRs stop deletion. Local filesystem remotes need no hosting check. Changed tips and checked-out branches are retained. Review the printed restoration commands.
 
-## Managed Codex generations (development CLI)
+## Managed Codex generations in Keel 6.2.0
 
 New managed Codex threads show the role, generation and UTC creation minute. Legacy handover uses a short thread identifier in place of a generation. Existing titles survive recovery and compaction. Dispatch always uses the verified registration.
 

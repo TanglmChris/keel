@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import tempfile
 
-from validation.common import ROOT, report, run_session_start_hook, session_start_context
+from validation.common import PROTOCOL_VERSION, ROOT, report, run_session_start_hook, session_start_context
 from validation.hosts import session_start_message
 
 
@@ -17,7 +17,7 @@ def validate_protocol_upgrade_scenario() -> int:
         main.mkdir()
         cli = ROOT / "bin/keel.js"
         old = "<!-- keel:start version=6.0.0 -->\nOld instructions.\n<!-- keel:end -->\n"
-        new = "<!-- keel:start version=6.1.0 -->\nNew instructions.\n<!-- keel:end -->\n"
+        new = f"<!-- keel:start version={PROTOCOL_VERSION} -->\nNew instructions.\n<!-- keel:end -->\n"
         suffix = "\nProject-specific guidance stays here.\n"
 
         def git(where, *args):
@@ -54,7 +54,8 @@ def validate_protocol_upgrade_scenario() -> int:
         git(main, "commit", "-qam", "reviewed protocol")
         reviewed = git(main, "rev-parse", "HEAD")
         (main / "product.txt").write_text("not protocol\n")
-        (main / "AGENTS.md").write_text(new.replace("6.1.0", "6.2.0") + suffix)
+        unrelated_version = f"{int(PROTOCOL_VERSION.split('.')[0]) + 1}.0.0"
+        (main / "AGENTS.md").write_text(new.replace(PROTOCOL_VERSION, unrelated_version) + suffix)
         git(main, "commit", "-qam", "unrelated changes")
         invalid = git(main, "rev-parse", "HEAD")
         worktrees = {}

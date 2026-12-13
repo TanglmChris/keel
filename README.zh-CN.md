@@ -12,7 +12,7 @@
 
 先在项目根目录运行 `keel role` 核对职责，用 `keel worktrees` 找到检出，再用 `keel context` 查看任务和下一步。打开仓内项目指南，按相同标准检查交付物。团队把方法、脚本、验收说明和成果保存在 Git，移除 Keel 后仍能直接运行检查。托管登记和执行回执保存在本机，需独立保管。
 
-### 开发版工作树与交接
+### 工作树与交接
 
 可用 `keel worktrees --role review` 找候选，用 `keel role --expect review` 核对。手动切换见[团队指南](docs/cli-team.zh-CN.md)。
 
